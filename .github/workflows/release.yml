@@ -154,6 +154,16 @@ jobs:
         id: critical
         if: always()
         run: pnpm mutation:critical
+      # Incremental: starts from the state the nightly workflow saved, so only mutants in code (or tests) changed
+      # since then run again. The score is still that of this commit, and the threshold still blocks the release;
+      # without a nightly state it is a full run (about an hour).
+      - name: Restore the incremental mutation state
+        if: always()
+        uses: actions/cache/restore@v6
+        with:
+          path: verification/reports/stryker-incremental.json
+          key: stryker-incremental-${{ github.run_id }}
+          restore-keys: stryker-incremental-
       - name: Mutation score of the critical modules
         id: stryker
         if: always()

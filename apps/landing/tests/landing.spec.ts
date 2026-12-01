@@ -101,6 +101,36 @@ test('[LAND-007] the page carries its canonical address, a link preview, structu
   expect(await (await request.get('/.well-known/security.txt')).text()).toContain('Canonical: ' + canonical + '.well-known/security.txt');
 });
 
+test('[LAND-004] the header navigation never overlaps the chapter ticker', async ({ page }) => {
+  for (const width of [900, 1000, 1100, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto('/');
+    const gap = await page.evaluate(() => {
+      const ticker = Math.max(...[...document.querySelectorAll('.site-head nav a, .site-head nav span, .ticks')].map((e) => e.getBoundingClientRect().right));
+      return document.querySelector('.head-nav')!.getBoundingClientRect().left - ticker;
+    });
+    expect(gap, `space at ${width}px`).toBeGreaterThanOrEqual(8);
+  }
+});
+
+test('[LAND-006] the hero buttons lay out the same before and after the web fonts load (no layout shift)', async ({ browser }) => {
+  // Lighthouse's phone is 412 px wide; side by side, whether the buttons fit depended on the font in use.
+  const boxes = async (block: boolean) => {
+    const page = await browser.newPage({ viewport: { width: 412, height: 823 }, isMobile: true });
+    if (block) await page.route('**/*.woff2', (r) => r.abort());
+    await page.goto('/');
+    const out = await page.locator('.cta-row .btn').evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect();
+        return [Math.round(r.x), Math.round(r.y), Math.round(r.width)];
+      }),
+    );
+    await page.close();
+    return out;
+  };
+  expect(await boxes(true)).toEqual(await boxes(false));
+});
+
 test('[LAND-003] every review id, SHA and PR title on the page resolves to the provenance manifest', async ({ page }) => {
   await page.goto('/');
   const text = await page.locator('body').innerText();

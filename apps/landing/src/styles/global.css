@@ -72,12 +72,22 @@ html.motion .reveal.in { clip-path: inset(-10% -5% -25% -5%); transform: none; }
 /* ---- Buttons */
 .btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; font-size: 15.5px; font-weight: 500; text-decoration: none; border: 1px solid var(--rule-2); border-radius: 999px; white-space: nowrap; transition: background-color 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease), transform 160ms var(--ease); }
 .btn:active { transform: translateY(1px); }
-.btn.primary { background: var(--bone); color: var(--night); border-color: var(--bone); box-shadow: 0 0 0 0 rgba(191, 244, 255, 0); }
-.btn.primary:hover { box-shadow: 0 0 0 4px rgba(191, 244, 255, .14), 0 0 32px rgba(191, 244, 255, .25); }
+.btn.primary { background: linear-gradient(180deg, #FFFFFF 0%, var(--bone) 60%, #D5DCE2 100%); color: var(--night); font-weight: 600; border-color: #FFFFFF; box-shadow: inset 0 -1px 0 rgba(7, 9, 11, .14), 0 1px 0 rgba(255, 255, 255, .06), 0 12px 32px -14px rgba(191, 244, 255, .55); }
+.btn.primary:hover { box-shadow: inset 0 -1px 0 rgba(7, 9, 11, .14), 0 0 0 4px rgba(191, 244, 255, .14), 0 14px 40px -10px rgba(191, 244, 255, .5); }
+.btn.primary:focus-visible { outline: 2px solid var(--bone); outline-offset: 3px; }
+.btn .arrow { font-family: var(--mono); font-size: 13px; transition: transform 160ms var(--ease); }
+.btn.primary .arrow { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: -10px; border-radius: 999px; background: var(--night); color: var(--bone); font-size: 12px; }
+.btn:hover .arrow { transform: translate(3px, 0); }
+.head-nav a.gh { text-decoration: none; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 1px solid var(--rule-2); border-radius: 999px; color: var(--bone); transition: border-color 160ms var(--ease), background-color 160ms var(--ease); }
+.head-nav a.gh:hover { border-color: var(--bone-muted); background: rgba(234, 238, 241, .05); }
+.head-nav a.gh svg { flex: none; }
+@media (max-width: 1199px) {
+  /* Mid widths: the mark alone, so the nav clears the chapter ticker. The label stays for assistive technology. */
+  .head-nav a.gh { width: 34px; padding: 0; justify-content: center; }
+  .head-nav a.gh span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 .btn.ghost { color: var(--bone); }
 .btn.ghost:hover { border-color: var(--bone); background: rgba(234, 238, 241, .06); }
-.btn .arrow { font-family: var(--mono); font-size: 13px; transition: transform 160ms var(--ease); }
-.btn:hover .arrow { transform: translate(3px, 0); }
 .btn.small { height: 34px; padding: 0 14px; font-size: 13.5px; }
 .link { text-decoration: underline; text-decoration-color: var(--faint); transition: text-decoration-color 160ms var(--ease); }
 .link:hover { text-decoration-color: currentColor; }
@@ -102,14 +112,14 @@ html.motion .mark-anim .mark-moved { animation: mark-moved 900ms cubic-bezier(.3
 .ticks { height: 4px; background-image: repeating-linear-gradient(to right, var(--rule-2) 0 1px, transparent 1px 6px); position: relative; overflow: hidden; }
 .ticks i { position: absolute; inset: 0; background-image: repeating-linear-gradient(to right, var(--signal) 0 1px, transparent 1px 6px); clip-path: inset(0 calc(100% - var(--p, 0) * 100%) 0 0); }
 .head-nav { display: flex; align-items: center; gap: 22px; font-size: 14.5px; }
-.head-nav a:not(.btn) { text-decoration: none; color: var(--muted); } .head-nav a:not(.btn):hover { color: var(--bone); }
+.head-nav a:not(.btn, .gh) { text-decoration: none; color: var(--muted); } .head-nav a:not(.btn, .gh):hover { color: var(--bone); }
 .menu-btn { display: none; height: 34px; padding: 0 14px; border: 1px solid var(--rule-2); border-radius: 999px; font-size: 13.5px; }
 .ticker-mini { display: none; }
 @media (max-width: 519px) { .site-head .head-nav > .btn.primary { display: none; } }
 @media (max-width: 899px) {
   .ticker ol, .ticks { display: none; }
   .ticker-mini { display: block; font-family: var(--mono); font-size: 11.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
-  .head-nav .wide { display: none; }
+  .head-nav .wide, .head-nav a.gh.wide { display: none; }
   .menu-btn { display: inline-flex; align-items: center; }
   .site-head::after { content: ''; position: absolute; left: 0; bottom: -1px; height: 1px; width: 100%; background: var(--signal); transform-origin: left; transform: scaleX(var(--p, 0)); }
 }
@@ -189,7 +199,8 @@ html.motion .mark-anim .mark-moved { animation: mark-moved 900ms cubic-bezier(.3
   .hero h1 { font-size: clamp(44px, 12.4vw, 58px); line-height: .92; margin-top: 12px; }
   .hero .sub { font-size: 16px; }
   .hero-side { margin-top: 16px; }
-  .cta-row { margin-top: 18px; } .cta-row .btn { flex: 1 1 auto; justify-content: center; padding: 0 12px; height: 46px; }
+  /* One button per row: side by side, whether they fit would depend on which font has loaded (a layout shift). */
+  .cta-row { margin-top: 18px; } .cta-row .btn { flex: 1 1 100%; justify-content: center; padding: 0 12px; height: 46px; }
   .scan { margin: 22px calc(-1 * var(--pad) + 6px) 0; }
   .scan-frame { aspect-ratio: 1120 / 840; }
   .scan-head { font-size: 10.5px; } .scan-foot { font-size: 11px; }
