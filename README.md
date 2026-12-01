@@ -1,5 +1,9 @@
 # Yomorai
 
+[![npm](https://img.shields.io/npm/v/yomorai?color=0098FF)](https://www.npmjs.com/package/yomorai)
+[![CI](https://github.com/shashikanth-a/yomorai/actions/workflows/ci.yml/badge.svg)](https://github.com/shashikanth-a/yomorai/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-24bfa5)](LICENSE)
+
 Yomorai reviews frontend pull requests by opening the production site and the
 pull request's preview deployment side by side in a real browser, comparing
 what it sees (pixels, DOM, accessibility tree, behaviour, runtime errors,
@@ -53,8 +57,11 @@ and [`docs/cli.md`](docs/cli.md) lists every command.
 
 ### For coding agents (MCP)
 
-Add Yomorai to your agent's MCP configuration (Claude Code, Cursor, VS Code and
-others use this shape):
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-VS_Code?style=flat-square&label=Install%20Server&color=0098FF)](https://insiders.vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522yomorai%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522yomorai%2522%252C%2522mcp%2522%255D%257D)
+[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-VS_Code_Insiders?style=flat-square&label=Install%20Server&color=24bfa5)](https://insiders.vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522yomorai%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522yomorai%2522%252C%2522mcp%2522%255D%257D)
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=yomorai&config=eyJjb21tYW5kIjoibnB4IC15IHlvbW9yYWkgbWNwIn0%3D)
+
+Or add it to any MCP client's configuration:
 
 ```json
 {
@@ -71,12 +78,28 @@ safety: [`docs/mcp.md`](docs/mcp.md). Agents working *on* this repository:
 
 ### On every pull request
 
-- **GitHub Action:** runs a review in your CI against your preview deployment
-  ([`docs/github-action.md`](docs/github-action.md)).
-- **Self-hosted on Cloudflare:** a GitHub App, reviews on Workers, Durable
-  Objects and Browser Run, a dashboard. It deploys from a clone of this
-  repository: `node apps/cli/src/bin.ts init --cloudflare` walks through the
-  installation ([`docs/self-hosting.md`](docs/self-hosting.md)).
+**GitHub Action**, reviewing two deployed URLs on the runner
+([all inputs](docs/github-action.md)):
+
+```yaml
+on: pull_request
+jobs:
+  yomorai:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: shashikanth-a/yomorai/apps/github-action@v0.0.1
+        with:
+          mode: local
+          production-url: https://www.example.com
+          preview-url: https://pr-${{ github.event.number }}.example.com
+```
+
+**Self-hosted on Cloudflare**: a GitHub App, reviews on Workers, Durable
+Objects and Browser Run, a dashboard. It deploys from a clone of this
+repository: `node apps/cli/src/bin.ts init --cloudflare` walks through the
+installation ([`docs/self-hosting.md`](docs/self-hosting.md)). Several teams,
+each with their own Cloudflare account, each run their own deployment
+([Several teams](docs/self-hosting.md#several-teams)).
 
 ### From a clone (contributors)
 

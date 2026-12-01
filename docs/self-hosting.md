@@ -255,6 +255,34 @@ Chromium, unprivileged user), invoked through the `PerfRunner` Durable Object.
 - The option of running Lighthouse against Browser Run over CDP is disabled
   (`CDP_PROVIDER_ENABLED = false`): it has not been verified.
 
+## Several teams
+
+One deployment serves every repository its GitHub App is installed on: one D1
+database and one R2 bucket, with every row tagged by repository, a Durable
+Object per repository for its reviews and approvals, browser slots per
+repository, and a budget ledger per installation. Its operators (whoever
+controls the Cloudflare account) can see every repository's reviews.
+
+When teams must not see each other's reviews, or pay their own bills, each
+team runs its own deployment:
+
+- **Its own Cloudflare account and deployment.** `init --cloudflare --name
+  <name>` names the Worker, database and bucket; nothing is shared between
+  deployments: data, model keys, budgets and spend are each team's own.
+- **Its own GitHub App.** A GitHub App has exactly one webhook URL, so one
+  App cannot serve two deployments; `init` creates one per deployment from a
+  manifest. An organisation can have many Apps; each team installs its own
+  **only on its own repositories**.
+- **Never two Apps on one repository.** Each deployment knows only its own
+  installation and cannot see another one: a repository with two Yomorai Apps
+  installed gets two reviews and two comments for every push.
+- **The CLI and MCP server per checkout.** `yomorai connect --repo owner/name
+  --url <deployment>` records which deployment a checkout talks to.
+
+Each repository's configuration lives in the repository
+(`.github/yomorai.yaml`), so moving a repository to another team's deployment
+is: uninstall one App, install the other.
+
 ## Cost model
 
 Every metered operation reserves its estimated maximum cost against the
