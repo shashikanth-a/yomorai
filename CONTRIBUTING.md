@@ -51,6 +51,16 @@ Do not add tool attribution to commit messages: no `Co-Authored-By` trailers for
 
 Imperative mood, a short subject line, and a body that explains why when the diff does not. Reference requirement IDs where useful.
 
+## Releases (maintainers)
+
+1. Bump `version` in `package.json` and `server.json` (a test keeps them equal) and add a `CHANGELOG.md` entry.
+2. Push a tag `v<version>` on `main`. The release workflow runs every gate again, then stages the npm package
+   through trusted publishing (no npm token exists).
+3. Approve the staged version on npmjs.com with your second factor. Nothing reaches npm without this.
+4. The workflow then lists the version in the MCP Registry, pushes the Docker image to GHCR and publishes the
+   GitHub release with the verification report. To list the Action on GitHub Marketplace, edit that release and
+   tick "Publish this Action to the GitHub Marketplace".
+
 ## Security issues
 
 Do not open a public issue. See `SECURITY.md`.

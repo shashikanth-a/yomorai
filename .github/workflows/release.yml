@@ -257,19 +257,22 @@ jobs:
         run: |
           version=$(node -p 'require("./package.json").version')
           if npm view "yomorai@$version" version >/dev/null 2>&1; then echo "yes=true" >> "$GITHUB_OUTPUT"; echo "yomorai@$version is already published; a re-run goes on to the GitHub release."; else echo "yes=false" >> "$GITHUB_OUTPUT"; fi
-      - name: Publish with provenance
+      # Staged: the version goes live on npm only after a maintainer approves it on npmjs.com with their second
+      # factor (npm's recommendation for trusted publishers), so nothing reaches npm without a person. The
+      # registry and image jobs below wait for that approval. npm trusts this workflow through OIDC (trusted
+      # publishing, set up for yomorai with release.yml); no npm token exists.
+      - name: Stage the release on npm (a maintainer approves it on npmjs.com)
         if: steps.published.outputs.yes != 'true'
         working-directory: dist/npm/yomorai
-        # Trusted publishing (OIDC) once it is configured on npmjs.com, which needs the package to exist; the first
-        # release, and any release before that, uses the NPM_TOKEN secret.
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        run: npx --yes npm@11.20.0 stage publish . --access public --provenance
+      - name: Say what to approve
+        if: steps.published.outputs.yes != 'true'
+        run: echo "::notice title=Approve the npm release::yomorai@$(node -p 'require(\"./package.json\").version') is staged. Approve it on https://www.npmjs.com/package/yomorai (staged versions) with your second factor; the MCP Registry and Docker jobs continue once npm serves it." 
 
   mcp-registry:
     name: List the MCP server in the MCP Registry
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 360
     # After the npm package exists: the registry lists packages, it does not host them, and it checks that the
     # package's mcpName names this server.
     needs: [npm]
@@ -295,8 +298,9 @@ jobs:
       - name: Wait until npm serves this version
         run: |
           version=$(node -p 'require("./package.json").version')
-          for i in $(seq 1 60); do npm view "yomorai@$version" version >/dev/null 2>&1 && exit 0; sleep 10; done
-          echo "yomorai@$version is not on npm after 10 minutes" >&2; exit 1
+          # Up to about 6 hours: a staged release waits for a maintainer to approve it.
+          for i in $(seq 1 340); do npm view "yomorai@$version" version >/dev/null 2>&1 && exit 0; sleep 60; done
+          echo "yomorai@$version is not on npm after 340 minutes (not approved?)" >&2; exit 1
       - run: ./mcp-publisher login github-oidc
       # Skipped when the registry already lists this version, so a re-run of the release can finish.
       - name: Publish, unless this version is listed already
@@ -311,7 +315,7 @@ jobs:
   docker:
     name: Publish the Docker image
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 360
     # Built from the published npm package, so the image runs exactly what `npx yomorai` runs.
     needs: [npm]
     if: github.event_name == 'push' || inputs.dry_run == false
@@ -326,8 +330,9 @@ jobs:
       - name: Wait until npm serves this version
         run: |
           version=$(node -p 'require("./package.json").version')
-          for i in $(seq 1 60); do npm view "yomorai@$version" version >/dev/null 2>&1 && exit 0; sleep 10; done
-          echo "yomorai@$version is not on npm after 10 minutes" >&2; exit 1
+          # Up to about 6 hours: a staged release waits for a maintainer to approve it.
+          for i in $(seq 1 340); do npm view "yomorai@$version" version >/dev/null 2>&1 && exit 0; sleep 60; done
+          echo "yomorai@$version is not on npm after 340 minutes (not approved?)" >&2; exit 1
       - name: Build the image
         uses: docker/build-push-action@v6
         with:
