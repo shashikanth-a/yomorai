@@ -85,7 +85,7 @@ jobs:
             const a = require("./affected.json");
             const all = a.tests.includes("*");
             const e2e = all ? 1 : a.tests.filter((t) => t.startsWith("verification/e2e/")).length;
-            // The landing page's content and its timing measurements run as two jobs side by side.
+            // The landing content tests and the landing timing measurements run as two jobs side by side.
             const suites = [["web", "playwright-web", "web"], ["landing", "playwright-landing", "landing --phase site"], ["landing-timing", "playwright-landing", "landing --phase timing"], ["sample-app", "playwright-sample", "sample-app"]];
             const out = {
               all: a.all,
