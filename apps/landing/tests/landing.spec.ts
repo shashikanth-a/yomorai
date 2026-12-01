@@ -131,6 +131,46 @@ test('[LAND-006] the hero buttons lay out the same before and after the web font
   expect(await boxes(true)).toEqual(await boxes(false));
 });
 
+test('[LAND-008] the tutorial lists every chapter, loads its images, links home, and loads nothing from another origin', async ({ page, baseURL }) => {
+  const outside: string[] = [];
+  page.on('request', (r) => {
+    if (!r.url().startsWith(baseURL!) && !r.url().startsWith('data:')) outside.push(r.url());
+  });
+  await page.goto('/tutorial/');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Tutorial');
+  const chapters = await page.locator('.sl-markdown-content h2').allTextContents();
+  expect(chapters.length).toBeGreaterThanOrEqual(10);
+  // The contents list names every chapter.
+  const toc = await page.locator('starlight-toc a').allTextContents();
+  for (const c of chapters) expect(toc.map((t) => t.trim())).toContain(c.trim());
+  for (const img of await page.locator('.sl-markdown-content img').all()) {
+    // Lazily loaded: in view first.
+    await img.scrollIntoViewIfNeeded();
+    await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), { message: (await img.getAttribute('src')) ?? '' }).toBe(true);
+    expect(await img.getAttribute('alt')).toBeTruthy();
+  }
+  expect(outside).toEqual([]);
+  // The landing page links to it.
+  await page.goto('/');
+  await expect(page.locator('a[href="/tutorial/"]').first()).toBeAttached();
+});
+
+test('[LAND-008] the tutorial has no serious or critical accessibility violation', async ({ page }) => {
+  await page.goto('/tutorial/');
+  await page.addScriptTag({ content: axe.source });
+  const result = await page.evaluate(() => (window as unknown as { axe: typeof axe }).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }));
+  const serious = result.violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    .map(
+      (v) =>
+        `${v.id}: ${v.nodes
+          .map((n) => n.target.join(' '))
+          .slice(0, 3)
+          .join(', ')}`,
+    );
+  expect(serious).toEqual([]);
+});
+
 test('[LAND-003] every review id, SHA and PR title on the page resolves to the provenance manifest', async ({ page }) => {
   await page.goto('/');
   const text = await page.locator('body').innerText();

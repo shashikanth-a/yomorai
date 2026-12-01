@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 197
+count: 198
 critical: 71
 requirements:
   - id: AUDIT-001
@@ -1637,6 +1637,28 @@ requirements:
       - "1.1"
       - "1.2"
       - "1.3"
+  - id: LAND-008
+    title: Tutorial
+    capability: landing-site
+    critical: false
+    statement: The site SHALL publish a tutorial at `/tutorial/`, rendered from `docs/tutorial.md`. It SHALL cover installing, a first review, reading findings, the dashboard, intent, configuration, the GitHub Action, the MCP server and self-hosting, with a contents list that tracks the reader's position. Its commands and outputs SHALL come from real runs. Like the landing page, it SHALL load nothing from another origin and meet WCAG 2.2 AA.
+    spec: openspec/changes/tutorial/specs/landing-site/spec.md
+    acceptance:
+      - A newcomer reads it
+      - The landing page links it
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LAND-008]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[LAND-008]"
+    tasks:
+      - "1.1"
+      - "1.2"
   - id: MCP-001
     title: Tool set
     capability: mcp-server
