@@ -656,8 +656,28 @@ if (evToggle && evData) {
 onScroll();
 
 // ---- The scenes: loaded after first paint, when idle, only on the live path.
+/**
+ * A software rasteriser (no GPU: some VMs, remote desktops, CI runners) would draw the scenes on the main thread
+ * and freeze the page for seconds; the stills say the same thing. Decided before the scene code (three.js) is even
+ * fetched, so such a visitor never pays for it. `?gl=force` keeps the scenes (tests, the curious).
+ */
+function softwareGl(): boolean {
+  if (new URLSearchParams(location.search).get('gl') === 'force') return false;
+  const c = document.createElement('canvas').getContext('webgl2');
+  if (!c) return false; // no WebGL2 at all: the scene module reports that and the stills are used
+  const info = c.getExtension('WEBGL_debug_renderer_info');
+  const renderer = info ? String(c.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+  c.getExtension('WEBGL_lose_context')?.loseContext();
+  return /swiftshader|llvmpipe|softpipe|software/i.test(renderer);
+}
+
 function startScenes() {
   if (!live()) return;
+  if (softwareGl()) {
+    root.dataset.mode = 'stills';
+    dispatchEvent(new Event('resize'));
+    return;
+  }
   const idle = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 200));
   const go = () =>
     idle(

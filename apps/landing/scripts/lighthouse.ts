@@ -23,16 +23,16 @@ export interface PageResults {
   performance: number;
   lcpElement: string;
   source: string;
+  /** Measured with a hardware GPU (false: software GL, on a machine without one). */
+  gpu: boolean;
 }
 
 export async function measure(url?: string): Promise<PageResults> {
   const server = url ? null : await serve();
   // The real GPU where there is one (macOS: ANGLE on Metal), as the Playwright config does; a phone has a GPU.
   // LIGHTHOUSE_GL=swiftshader forces software GL.
-  const gl =
-    process.platform === 'darwin' && process.env.LIGHTHOUSE_GL !== 'swiftshader'
-      ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']
-      : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+  const gpu = process.platform === 'darwin' && process.env.LIGHTHOUSE_GL !== 'swiftshader';
+  const gl = gpu ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
   // A profile under this process's temporary directory, so a test run can recognise this Chrome (verification/browser-scope.ts).
   const userDataDir = mkdtempSync(join(tmpdir(), 'yomorai-lighthouse-'));
   const chrome = await launch({
@@ -71,6 +71,7 @@ export async function measure(url?: string): Promise<PageResults> {
       performance: Math.round((run!.lhr.categories.performance!.score ?? 0) * 100),
       lcpElement: el,
       source: `Lighthouse ${run!.lhr.lighthouseVersion}, mobile preset, local build`,
+      gpu,
     };
   } finally {
     chrome.kill();
