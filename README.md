@@ -98,7 +98,16 @@ jobs:
 and Chromium ready:
 
 ```sh
-docker run --rm ghcr.io/shashikanth-a/yomorai review --production https://www.example.com --preview https://pr-42.example.com
+docker run --rm ghcr.io/shashikanth-a/yomorai yomorai review --production https://www.example.com --preview https://pr-42.example.com
+```
+
+In GitLab CI, for example:
+
+```yaml
+yomorai:
+  image: ghcr.io/shashikanth-a/yomorai:0.0.2
+  script:
+    - yomorai review --production https://www.example.com --preview "https://mr-$CI_MERGE_REQUEST_IID.example.com"
 ```
 
 **Self-hosted on Cloudflare**: a GitHub App, reviews on Workers, Durable

@@ -1,3 +1,4 @@
+import pkg from '../../../package.json' with { type: 'json' };
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
@@ -25,7 +26,8 @@ const SPEND_NOTICE_SHAPE = new RegExp('^' + SPEND_NOTICE.replace(/[.*+?^${}()|[\
  */
 
 export const SERVER_NAME = 'yomorai';
-export const SERVER_VERSION = '0.0.1';
+/** This release's version: the repository's package.json (inlined into the npm bundle), as the CLI reports it. */
+export const SERVER_VERSION: string = pkg.version;
 export const MAX_IMAGE_BYTES = 1_000_000;
 export const MAX_TEXT_CHARS = 6_000;
 

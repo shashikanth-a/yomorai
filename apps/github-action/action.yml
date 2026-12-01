@@ -1,0 +1,160 @@
+# GENERATED from the action.yml at the repository root by scripts/action-twin.ts: edit that one.
+# Yomorai GitHub Action (DEPLOYOPS-004), at the repository root so GitHub Marketplace can list it. Its code is in
+# apps/github-action; docs/github-action.md explains every input.
+#
+# Safety rules this action enforces:
+# - It refuses to run on `pull_request_target`.
+# - It never checks out, installs, builds or runs the pull request's code.
+#   The only repository content it reads is the Yomorai configuration file,
+#   taken from the default branch (local mode).
+# - Without a token (for example on a pull request from a fork, where GitHub
+#   passes no secrets) forward mode sends nothing and ends neutrally.
+name: Yomorai review
+description: Request a Yomorai review from your own deployment, or run one on the runner against two deployed URLs.
+author: Yomorai contributors
+branding:
+  icon: eye
+  color: gray-dark
+
+inputs:
+  mode:
+    description: '`forward` (default): ask your Yomorai deployment to review the pull request. `local`: run the review on this runner against `production-url` and `preview-url`.'
+    required: false
+    default: forward
+  url:
+    description: 'Forward mode: base URL of your Yomorai deployment, for example https://yomorai.example.workers.dev.'
+    required: false
+    default: ''
+  token:
+    description: 'Forward mode: a deployment API token with the "review" scope, from a repository secret. Empty on fork pull requests; the action then ends neutrally.'
+    required: false
+    default: ''
+  pr-number:
+    description: 'Pull request number. Default: the pull request of the triggering event.'
+    required: false
+    default: ''
+  production-url:
+    description: 'Local mode: the deployed production (baseline) URL.'
+    required: false
+    default: ''
+  preview-url:
+    description: 'Local mode: the deployed preview URL of the pull request.'
+    required: false
+    default: ''
+  categories:
+    description: 'Local mode: comma-separated subset of visual,dom,accessibility,functional,performance,runtime.'
+    required: false
+    default: ''
+  routes:
+    description: 'Local mode: comma-separated routes, for example /,/pricing.'
+    required: false
+    default: ''
+  viewports:
+    description: 'Local mode: comma-separated viewport profiles, for example desktop-1440,mobile-390.'
+    required: false
+    default: ''
+  config-path:
+    description: 'Local mode: path of the configuration file on the default branch. Default: the first of yomorai.config.yaml, yomorai.config.yml, yomorai.config.json, .github/yomorai.yaml.'
+    required: false
+    default: ''
+  models:
+    description: 'Local mode: `true` uses the models named in the configuration, with their API keys from the step environment. Default `false`: deterministic analysis only.'
+    required: false
+    default: 'false'
+  fail-on:
+    description: '`findings` (default): fail the step when the review finds a regression or unintended change at or above report.failOn. `incomplete`: also fail when the review did not finish. `never`: only report.'
+    required: false
+    default: findings
+  github-token:
+    description: 'Local mode: token used to read the configuration from the default branch and the pull request title, description and diff (as data). Read access is enough.'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  review-id:
+    description: Identifier of the review (empty when none was created).
+    value: ${{ steps.run.outputs.review-id }}
+  conclusion:
+    description: 'Forward mode: the review state on the deployment (usually `pending_approval`), or `skipped` / `error`. Local mode: `success`, `neutral`, `failure`, `incomplete` or `error`.'
+    value: ${{ steps.run.outputs.conclusion }}
+
+runs:
+  using: composite
+  steps:
+    - name: Refuse unsafe triggers
+      if: github.event_name == 'pull_request_target'
+      shell: bash
+      run: |
+        echo "::error title=Yomorai::This action does not run on pull_request_target. Trigger the workflow on pull_request; for pull requests from forks a maintainer starts the review with /yomorai review."
+        exit 1
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v5
+      with:
+        node-version: '26'
+
+    # Local mode only: the configuration, from the default branch of the base repository. Never the pull request's head.
+    - name: Fetch the configuration from the default branch
+      if: inputs.mode == 'local'
+      uses: actions/checkout@v5
+      with:
+        repository: ${{ github.repository }}
+        ref: ${{ github.event.repository.default_branch }}
+        path: .yomorai-default-branch
+        token: ${{ inputs.github-token }}
+        persist-credentials: false
+        sparse-checkout: |
+          yomorai.config.yaml
+          yomorai.config.yml
+          yomorai.config.json
+          .github/yomorai.yaml
+          ${{ inputs.config-path }}
+        sparse-checkout-cone-mode: false
+
+    - name: Locate the configuration file
+      if: inputs.mode == 'local'
+      id: config
+      shell: bash
+      env:
+        CONFIG_PATH: ${{ inputs.config-path }}
+      run: |
+        dir="$GITHUB_WORKSPACE/.yomorai-default-branch"
+        file=""
+        if [ -n "$CONFIG_PATH" ]; then
+          case "$CONFIG_PATH" in /*|*..*) echo "::error title=Yomorai::config-path must be a relative path inside the repository"; exit 1;; esac
+          if [ -f "$dir/$CONFIG_PATH" ]; then file="$dir/$CONFIG_PATH"; else echo "::error title=Yomorai::$CONFIG_PATH does not exist on the default branch"; exit 1; fi
+        else
+          for name in yomorai.config.yaml yomorai.config.yml yomorai.config.json .github/yomorai.yaml; do
+            if [ -f "$dir/$name" ]; then file="$dir/$name"; break; fi
+          done
+        fi
+        echo "file=$file" >> "$GITHUB_OUTPUT"
+
+    # Local mode only: the dependencies of this action's own repository, at the ref the workflow pinned. Not the pull request's.
+    - name: Install Yomorai and Chromium
+      if: inputs.mode == 'local'
+      shell: bash
+      working-directory: ${{ github.action_path }}/../..
+      run: |
+        npx --yes pnpm@10.34.9 install --frozen-lockfile --ignore-scripts
+        npx --yes pnpm@10.34.9 exec playwright install --with-deps chromium
+
+    - name: Run
+      id: run
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        YOMORAI_INPUT_MODE: ${{ inputs.mode }}
+        YOMORAI_INPUT_URL: ${{ inputs.url }}
+        YOMORAI_INPUT_TOKEN: ${{ inputs.token }}
+        YOMORAI_INPUT_PR_NUMBER: ${{ inputs.pr-number }}
+        YOMORAI_INPUT_PRODUCTION_URL: ${{ inputs.production-url }}
+        YOMORAI_INPUT_PREVIEW_URL: ${{ inputs.preview-url }}
+        YOMORAI_INPUT_CATEGORIES: ${{ inputs.categories }}
+        YOMORAI_INPUT_ROUTES: ${{ inputs.routes }}
+        YOMORAI_INPUT_VIEWPORTS: ${{ inputs.viewports }}
+        YOMORAI_INPUT_CONFIG_FILE: ${{ steps.config.outputs.file }}
+        YOMORAI_INPUT_MODELS: ${{ inputs.models }}
+        YOMORAI_INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        GITHUB_TOKEN: ${{ inputs.mode == 'local' && inputs.github-token || '' }}
+      run: node src/run.ts

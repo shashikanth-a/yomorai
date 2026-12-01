@@ -33,8 +33,11 @@ export interface LintOptions {
   action?: RegExp;
 }
 
-/** `owner/yomorai@ref` (the action at the repository root), `owner/yomorai/apps/github-action@ref` (v0.0.1), or either from a checkout of this repository. */
-export const YOMORAI_ACTION = /(^|\/)yomorai(\/apps\/github-action)?(@|\/?$)|^\.\/(apps\/github-action\/?)?$/i;
+/**
+ * `owner/yomorai@ref` (the action at the repository root), `owner/yomorai/apps/github-action@ref`, or
+ * `./apps/github-action` from a checkout of this repository. A bare `uses: ./` is a repository's own action.
+ */
+export const YOMORAI_ACTION = /(^|\/)yomorai(\/apps\/github-action)?(@|\/?$)|^\.\/apps\/github-action\/?$/i;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
