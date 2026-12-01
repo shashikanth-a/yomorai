@@ -14,6 +14,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { Finding, PullRequestInfo, RepoConfigInput, SpendEntryInput } from '@yomorai/schemas';
+import type { BrowserProvider } from '@yomorai/core';
+import { localChromiumProvider } from '../../../packages/adapters-node/src/browser.ts';
 import { createLocalEngine, type LocalEngine } from '../../../packages/adapters-node/src/local.ts';
 import { startLocalServer, type LocalServer } from '../../../packages/adapters-node/src/server.ts';
 import { observationFingerprint, rememberFinding, removeMemoryEntry } from '../../../packages/engine/src/memory.ts';
@@ -91,11 +93,16 @@ async function live(variant: string, route: string): Promise<Running> {
     isDraft: false,
     files: [],
   };
+  // DASH-003 watches a review's stages change on an open page. Each browser execution waits a second first, so the
+  // review cannot finish before the page has loaded (on a fast runner it did, and there was nothing left to see).
+  const chromium = localChromiumProvider();
+  const paced: BrowserProvider = { ...chromium, execute: async (request) => (await new Promise((r) => setTimeout(r, 1000)), chromium.execute(request)) };
   const engine = await createLocalEngine({
     repository,
     configVersion: 'test',
     actor: 'local:reviewer',
     models: { reasoning: fixtureModel(variant) },
+    browser: paced,
     config: sampleConfig({ production: production.url, preview: preview.url }, { routes: { framework: 'react-router', include: [{ path: route, critical: true }] } }),
   });
   const server = await startLocalServer({ engine, staticDir, port: 0, resolvePullRequest: async (n) => (n === pr.number ? pr : null) });
@@ -103,7 +110,7 @@ async function live(variant: string, route: string): Promise<Running> {
     info: { url: server.url, token: server.token, repository, reviewId: null, prNumber: pr.number },
     engine,
     server,
-    close: async () => void (await Promise.all([server.close(), engine.close(), production.close(), preview.close()])),
+    close: async () => void (await Promise.all([server.close(), engine.close(), production.close(), preview.close(), chromium.close()])),
   };
 }
 
