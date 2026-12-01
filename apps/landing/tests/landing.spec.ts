@@ -359,7 +359,19 @@ test.describe('scenes', { tag: '@timing' }, () => {
       await page.evaluate(
         `(() => { const el = document.querySelector("[data-pin]"); const hd = document.querySelector(".site-head").offsetHeight; const top = el.getBoundingClientRect().top + scrollY - hd; scrollTo(0, top + ${s} * (el.offsetHeight - (innerHeight - hd))); })()`,
       );
-      await page.waitForTimeout(700);
+      // The timeline eases towards the scroll position; read it once it has settled (a fixed wait was too short on
+      // a CI runner rendering without a GPU).
+      await page.waitForTimeout(300);
+      await expect
+        .poll(
+          async () => {
+            const a = (await page.evaluate('window.__yomorai.progress()')) as number;
+            await page.waitForTimeout(150);
+            return Math.abs(((await page.evaluate('window.__yomorai.progress()')) as number) - a);
+          },
+          { timeout: 10_000 },
+        )
+        .toBeLessThan(0.0005);
       samples.push(
         (await page.evaluate(
           `(() => { const y = window.__yomorai; const c = y.capture.camera.position; return { s: ${s}, p: y.progress(), k: document.querySelector('.rail-item[data-on="true"]').dataset.key, cam: c.x.toFixed(3) + ',' + c.y.toFixed(3) + ',' + c.z.toFixed(3), top: document.querySelector('[data-stage="capture"]').getBoundingClientRect().top }; })()`,

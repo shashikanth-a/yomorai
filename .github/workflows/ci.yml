@@ -98,6 +98,9 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '21' }
+      # The TLC runner tests (VERIFY-003) run the model checker.
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '21' }
       - run: pnpm install --frozen-lockfile
       # The isolation conformance test in the property project drives a real browser.
       # Browsers are cached per Playwright version; their system packages are not, so install-deps always runs.

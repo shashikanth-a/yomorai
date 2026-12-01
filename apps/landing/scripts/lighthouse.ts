@@ -35,7 +35,12 @@ export async function measure(url?: string): Promise<PageResults> {
       : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
   // A profile under this process's temporary directory, so a test run can recognise this Chrome (verification/browser-scope.ts).
   const userDataDir = mkdtempSync(join(tmpdir(), 'yomorai-lighthouse-'));
-  const chrome = await launch({ chromePath: chromium.executablePath(), chromeFlags: ['--headless=new', '--no-first-run', ...gl], userDataDir, logLevel: 'silent' });
+  const chrome = await launch({
+    chromePath: chromium.executablePath(),
+    chromeFlags: ['--headless=new', '--no-first-run', ...gl, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
+    userDataDir,
+    logLevel: 'silent',
+  });
   // chrome-launcher starts Chrome detached (its own process group): stop the group however this process ends.
   const stop = () => {
     try {

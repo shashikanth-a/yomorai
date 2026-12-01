@@ -36,8 +36,13 @@ export type FormFactor = 'desktop' | 'mobile';
 export type MeasureInput = Parameters<PerformanceProvider['measure']>[0];
 type PuppeteerPage = NonNullable<Parameters<typeof startFlow>[0]>;
 
-/** Chrome flags used for every run. `--no-sandbox` is added only where asked for (containers). */
-export const DEFAULT_CHROME_FLAGS = ['--headless=new', '--disable-dev-shm-usage', '--no-first-run', '--disable-extensions', '--mute-audio'];
+/**
+ * Chrome flags used for every run. On Linux, `--no-sandbox` as well: Playwright launches the same Chromium that
+ * way, and Ubuntu 24.04 and later refuse the sandbox's user namespaces to unprivileged processes, so Chrome would
+ * not start at all (chrome-launcher: "waiting for dynamic debugging port"). Measurement is of pages the review is
+ * already loading in that Chromium.
+ */
+export const DEFAULT_CHROME_FLAGS = ['--headless=new', '--disable-dev-shm-usage', '--no-first-run', '--disable-extensions', '--mute-audio', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])];
 
 /** Upper bound for one run, including Chrome start-up. A run that exceeds it is recorded as failed. */
 export const RUN_TIMEOUT_MS = 150_000;
