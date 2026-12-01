@@ -30,6 +30,19 @@ export const PUBLISHED: Readonly<Record<string, string>> = {
   'docs/status.md': '/docs/status/',
 };
 
+/** Short sidebar labels; a page's own title is used where none is given. */
+const LABELS: Readonly<Record<string, string>> = {
+  'docs/tutorial.md': 'Tutorial',
+  'docs/README.md': 'Overview',
+  'docs/quick-start.md': 'Sample shop walkthrough',
+  'docs/self-hosting.md': 'Self-hosting on Cloudflare',
+  'docs/cli.md': 'CLI',
+  'docs/configuration.md': 'Configuration',
+  'docs/security/threat-model.md': 'Threat model',
+  'docs/security.md': 'Security model',
+  'docs/status.md': 'Status and limitations',
+};
+
 /** Folders whose files are copied beside the pages, for relative images. */
 const ASSET_DIRS = ['docs/tutorial'];
 
@@ -51,6 +64,7 @@ export function toStarlight(path: string, markdown: string, repo: string): strin
     front = `title: ${JSON.stringify(h1[1]!.trim())}\n` + front;
     body = body.slice(0, h1.index) + body.slice(h1.index + h1[0].length);
   }
+  if (LABELS[path] && !/^sidebar:/m.test(front)) front += `\nsidebar:\n  label: ${JSON.stringify(LABELS[path])}`;
   const dir = posix.dirname(path);
   body = body.replace(/\]\((?!https?:|mailto:|#)([^)\s]+)\)/g, (whole, target: string) => {
     const [file, anchor] = target.split('#') as [string, string | undefined];
