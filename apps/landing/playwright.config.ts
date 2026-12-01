@@ -33,7 +33,11 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
     // The real GPU where there is one (macOS: ANGLE on Metal); otherwise software GL, where frame rate is recorded but not judged.
     launchOptions: {
-      args: process.platform === 'darwin' ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+      // LIGHTHOUSE_GL=swiftshader runs the suite with software GL on a Mac too, as on a CI runner without a GPU.
+      args:
+        process.platform === 'darwin' && process.env.LIGHTHOUSE_GL !== 'swiftshader'
+          ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']
+          : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
     },
   },
   projects: [

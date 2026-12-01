@@ -125,7 +125,7 @@ test.describe('set pieces by keyboard, with equivalents', () => {
   });
 
   test('[LAND-005] capture: rail buttons, findings and the table view work from the keyboard', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/?gl=force'); // the live capture (its rail), also on a runner without a GPU
     const dom = page.locator('.rail-btn[data-jump="dom"]');
     await dom.focus();
     await page.keyboard.press('Enter');
