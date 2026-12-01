@@ -219,7 +219,7 @@ Each milestone is a coherent increment; its acceptance criteria are checked in C
 - [DO single-writer becomes a bottleneck for very active repos] → per-repo sharding is natural; reviews' heavy work runs in Workflows, DO only does short transactions.
 - [TLA+ models drift from code] → transcription-based conformance tests fail when either side changes; model and code changes must land together (traceability check links them).
 - [Customer setup complexity] → `yomorai init` automates GitHub App manifest flow and `wrangler` provisioning; `doctor` diagnoses.
-- [Mutation testing runtime] → Stryker restricted to critical modules, incremental mode on PRs, full run on release.
+- [Mutation testing runtime] → Stryker restricted to critical modules. It runs nightly, incrementally, keeping its state in the Actions cache; a release runs it incrementally from that state, so the score is always that of the released commit while only mutants affected since the last nightly run again.
 
 ## Migration Plan
 
