@@ -553,7 +553,7 @@ wireFindings(trays, $$('[data-pin-id]', trays ?? undefined), (b) => b.dataset.pi
 const report = $('[data-report]');
 wireFindings(report, $$('[data-f-btn]', report ?? undefined), (b) => b.dataset.fBtn!);
 
-// ---- Classify: the pins left on the page by the capture fly into their trays as the chapter scrolls in.
+// ---- Classify: the pins left on the page by the live capture fly into their trays as the chapter scrolls in.
 const slab = trays ? $('[data-slab]', trays) : null;
 const pins = trays ? $$('[data-pin-id]', trays) : [];
 let homes: { el: HTMLElement; dx: number; dy: number }[] | null = null;
@@ -569,6 +569,12 @@ function measureHomes() {
 let flightOn = false;
 function flight() {
   if (!homes || !trays || !flightOn) return;
+  // The flight continues the live capture; with the stills (reduced motion, no GPU) the pins rest in their trays,
+  // where nothing moves them over one another.
+  if (!live()) {
+    for (const h of homes) h.el.style.transform = '';
+    return;
+  }
   const r = trays.getBoundingClientRect();
   const q = clamp01((innerHeight * 0.95 - r.top) / (innerHeight * 0.6));
   const n = homes.length;

@@ -6,7 +6,7 @@ TLA+ models of Yomorai's five critical protocols, checked with TLC. Run everythi
 ./run-tlc.sh
 ```
 
-The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 or newer. For each model it runs these configurations:
+The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum-pinned; the rolling v1.8.0 pre-release rebuilds its jar, which broke the pin) and needs Java 11 or newer. For each model it runs these configurations:
 
 - `MC.cfg` — the protocol as specified. Must pass.
 - `MC_<name>.cfg` (optional, not `MC_bug…`) — further properties checked on another instance of the model. Must pass. `isolation/MC_live.cfg` checks the liveness property on two contexts: checking it on `MC.cfg`'s four took eight minutes, the invariants alone take seconds.
@@ -15,7 +15,7 @@ The script downloads `tla2tools.jar` v1.8.0 (checksum-pinned) and needs Java 11 
 
 **What these models establish, and what they do not.** They show that the *design* of each protocol keeps its invariants over every reachable state within the stated bounds. They say nothing by themselves about the TypeScript implementation. Implementation conformance is separate evidence: property-based tests that drive the real code with generated event sequences and compare it with a transcription of each model's `Next` relation (VERIFY-004).
 
-## Results (2026-12-01, tla2tools 1.8.0)
+## Results (2026-12-01, tla2tools 1.7.4; identical with 1.8.0)
 
 | Model | `MC.cfg` | Distinct states | `MC_bug.cfg` counterexample |
 |---|---|---|---|

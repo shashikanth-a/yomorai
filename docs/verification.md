@@ -32,7 +32,7 @@ context, the CLASS-005 severity thresholds). Each model's assumptions and
 limits are listed in `formal/README.md`.
 
 ```sh
-pnpm tlc          # downloads tla2tools 1.8.0 (checksum-pinned); needs Java 11+
+pnpm tlc          # downloads tla2tools 1.7.4 (checksum-pinned); needs Java 11+
 ```
 
 ## Conformance testing

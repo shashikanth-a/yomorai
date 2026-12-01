@@ -337,8 +337,9 @@ test.describe('scenes', { tag: '@timing' }, () => {
     expect(seen.size, 'distinct colours in the scene').toBeGreaterThan(40);
     const fps = (await page.evaluate(`(async () => {
       const el = document.querySelector('[data-pin]'); const top = el.getBoundingClientRect().top + scrollY - 56; const span = el.offsetHeight - innerHeight + 56;
-      const times = []; let i = 0; const N = 180;
-      await new Promise((done) => { function tick(t) { times.push(t); scrollTo(0, top + span * (0.05 + 0.9 * (i++ / N))); if (i < N) requestAnimationFrame(tick); else done(); } requestAnimationFrame(tick); });
+      // 180 frames, or 8 s when frames are slow (software GL draws about 2 a second): enough for a median either way.
+      const times = []; let i = 0; const N = 180; let t0 = 0;
+      await new Promise((done) => { function tick(t) { t0 ||= t; times.push(t); scrollTo(0, top + span * (0.05 + 0.9 * (i++ / N))); if (i < N && t - t0 < 8000) requestAnimationFrame(tick); else done(); } requestAnimationFrame(tick); });
       const d = times.slice(1).map((t, k) => t - times[k]).sort((a, b) => a - b);
       return { median: 1000 / d[Math.floor(d.length / 2)], p95: 1000 / d[Math.floor(d.length * 0.95)] };
     })()`)) as { median: number; p95: number };

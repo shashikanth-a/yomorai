@@ -21,7 +21,7 @@ JAR=.tools/tla2tools.jar
 # Writes <outdir>/<index>.json (one report entry) and <outdir>/<index>.txt (one console line).
 if [ "${1:-}" = "--one" ]; then
   i=$2; dir=$3; mod=$4; cfg=$5; workers=$6; outdir=$7
-  out=$(cd "$dir" && java -XX:+UseParallelGC -cp "../$JAR" tlc2.TLC -deadlock -noGenerateSpecTE -workers "$workers" \
+  out=$(cd "$dir" && java -XX:+UseParallelGC -cp "../$JAR" tlc2.TLC -deadlock -workers "$workers" \
         -metadir "../.tools/states/$dir-$cfg" -config "$cfg.cfg" "$mod.tla" 2>&1)
   # The states TLC kept on disk (up to gigabytes for the larger models) are not needed once it has reported.
   rm -rf ".tools/states/$dir-$cfg"
@@ -48,12 +48,21 @@ if [ "${1:-}" = "--one" ]; then
   exit 0
 fi
 
-SHA=df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469
-URL=https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+SHA=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+# v1.7.4, the latest stable release: its file is never rebuilt (v1.8.0 is a rolling pre-release whose jar changes).
+URL=https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
 REPORT="${TLC_REPORT:-$PWD/../verification/reports/tlc.json}"
 mkdir -p .tools ../verification/reports
-[ -f "$JAR" ] || curl -sSL -o "$JAR" "$URL"
-echo "$SHA  $JAR" | shasum -a 256 -c - >/dev/null || { echo "tla2tools.jar checksum mismatch"; exit 2; }
+# Downloaded to a temporary name, retried, and installed only once its checksum matches: a throttled or failed
+# download (GitHub answers with an error page) never becomes the jar. A jar that does not match is fetched again.
+verify() { echo "$SHA  $1" | shasum -a 256 -c - >/dev/null 2>&1; }
+if ! { [ -f "$JAR" ] && verify "$JAR"; }; then
+  rm -f "$JAR"
+  tmp="$JAR.download.$$"
+  curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$tmp" "$URL" || { rm -f "$tmp"; echo "could not download tla2tools.jar from $URL"; exit 2; }
+  verify "$tmp" || { rm -f "$tmp"; echo "tla2tools.jar checksum mismatch"; exit 2; }
+  mv "$tmp" "$JAR"
+fi
 
 MODELS="${TLC_MODELS:-approval:Approval execution:Execution budget:Budget isolation:Isolation classification:Classification cache:Cache}"
 
