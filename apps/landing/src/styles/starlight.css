@@ -1,7 +1,5 @@
 /* The tutorial in the site's type and colours. Signal and intended keep their meanings, so neither is the accent. */
-@font-face { font-family: 'Instrument Serif'; src: url('/fonts/instrument-serif-regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'Geist'; src: url('/fonts/geist-var.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
-@font-face { font-family: 'Geist Mono'; src: url('/fonts/geist-mono-var.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+@import './fonts.css';
 
 :root {
   --sl-font: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;

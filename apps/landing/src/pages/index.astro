@@ -24,8 +24,7 @@ const chapters = [
   { id: 'yours', n: '06', label: 'Yours' }, { id: 'proven', n: '07', label: 'Proven' }, { id: 'start', n: '08', label: 'Start' },
 ];
 // The documentation is the Markdown in the repository's docs/ folder, read on GitHub.
-const doc = (path: string) => `${repoUrl}/blob/main/docs/${path}`;
-const docs = { home: `${repoUrl}/tree/main/docs`, quick: doc('quick-start.md'), cloudflare: doc('self-hosting.md'), cli: doc('cli.md'), mcp: doc('mcp.md'), threat: doc('security/threat-model.md'), verify: doc('verification.md'), security: doc('security.md') };
+const docs = { home: '/docs/', quick: '/tutorial/', cloudflare: '/docs/self-hosting/', cli: '/docs/cli/', mcp: '/docs/mcp/', threat: '/docs/security/threat-model/', verify: '/docs/verification/', security: '/docs/security/' };
 const mcpConfig = JSON.stringify({ mcpServers: { yomorai: { command: 'npx', args: ['-y', 'yomorai', 'mcp'] } } }, null, 2);
 const tone = (c: Classification) => CLASS[c].tone;
 
@@ -720,7 +719,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
                 <li class="cfg"><code>{mcpConfig}</code><button class="copy" type="button" data-copy={mcpConfig}>Copy</button></li>
               </ol>
             </div>
-            <p class="start-say">Node 26.12 and a Chromium: that is all. <b>review</b> compares two URLs, local or deployed, and prints the findings with an exit code your CI can use; <b>init</b> writes a configuration for your repository; <b>serve</b> opens the dashboard on what it stored. Coding agents get the same reviews over MCP: add the MCP configuration to theirs, and they can check what their change did to the page, fix it, and check again.<br /><br /><a class="link" href="/tutorial/">Tutorial</a> · <a class="link" href={docs.quick}>Quick start guide</a> · <a class="link" href={repoUrl}>Source on GitHub</a></p>
+            <p class="start-say">Node 26.12 and a Chromium: that is all. <b>review</b> compares two URLs, local or deployed, and prints the findings with an exit code your CI can use; <b>init</b> writes a configuration for your repository; <b>serve</b> opens the dashboard on what it stored. Coding agents get the same reviews over MCP: add the MCP configuration to theirs, and they can check what their change did to the page, fix it, and check again.<br /><br /><a class="link" href="/tutorial/">Tutorial</a> · <a class="link" href={docs.home}>Documentation</a> · <a class="link" href={repoUrl}>Source on GitHub</a></p>
             <div class="doors">
               <a class="door" href={docs.cloudflare}><h3>Self-host on Cloudflare</h3><p>Worker, Workflows, a per-repository Agent, Browser Run, D1 and R2 in your account, behind your own GitHub App.</p><span class="go">Deployment guide →</span></a>
               <a class="door" href={docs.cli}><h3>Run it locally with the CLI</h3><p>The same engine in one process. Nothing to deploy, nothing leaves the machine unless you configure a model.</p><span class="go">CLI reference →</span></a>

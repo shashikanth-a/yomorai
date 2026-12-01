@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Tutorial
-ID LAND-008. The site SHALL publish a tutorial at `/tutorial/`, rendered from `docs/tutorial.md`. It SHALL cover installing, a first review, reading findings, the dashboard, intent, configuration, the GitHub Action, the MCP server and self-hosting, with a contents list that tracks the reader's position. Its commands and outputs SHALL come from real runs. Like the landing page, it SHALL load nothing from another origin and meet WCAG 2.2 AA.
+ID LAND-008. The site SHALL publish a tutorial at `/tutorial/`, rendered from `docs/tutorial.md`. It SHALL cover installing, a first review, reading findings, the dashboard, intent, configuration, the GitHub Action, the MCP server and self-hosting, with a contents list that tracks the reader's position. Its outputs SHALL come from real runs; addresses in its commands are placeholders and say so. Like the landing page, it SHALL load nothing from another origin and meet WCAG 2.2 AA.
 
 #### Scenario: A newcomer reads it
 - **WHEN** someone opens `/tutorial/`

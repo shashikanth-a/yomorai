@@ -11,7 +11,7 @@ You need **Node.js 26.12 or later** and two addresses of the same site: producti
 (any deployment of the pull request, or two local builds). No account and no server. The first chapters take about
 ten minutes.
 
-Every command and every output on this page was run and copied from a real session. Paths and times are shortened.
+Every output on this page was copied from a real session; paths and times are shortened. In the commands, `example.com` and `your-org/your-site` stand for your own addresses and repository.
 
 ## 1. Install and check
 
@@ -191,7 +191,7 @@ report:
 ```
 
 Change the origins to yours, add your important routes, then run `npx yomorai doctor` again. Every option is in
-the [configuration reference](https://github.com/shashikanth-a/yomorai/blob/main/docs/configuration.md).
+the [configuration reference](configuration.md).
 
 ## 8. On every pull request
 
@@ -238,18 +238,18 @@ Yomorai is also an MCP server. Add it to your agent's MCP configuration:
 The agent can then call `verify_change` with a baseline and a changed address (for example its dev server) after
 it edits your frontend, read the findings, fix what it broke, and check again. Everything a page says reaches the
 agent marked as untrusted data. All seven tools are in the
-[MCP reference](https://github.com/shashikanth-a/yomorai/blob/main/docs/mcp.md).
+[MCP reference](mcp.md).
 
 ## 10. Run it for your team
 
 For a shared deployment, with reviews on every pull request, approvals, a dashboard for the team, budgets and
 an audit log, Yomorai runs in your own Cloudflare account: there is no Yomorai server and nothing to sign up for.
-[Self-hosting on Cloudflare](https://github.com/shashikanth-a/yomorai/blob/main/docs/self-hosting.md) covers it
+[Self-hosting on Cloudflare](self-hosting.md) covers it
 step by step.
 
 ## Where next
 
-- [CLI reference](https://github.com/shashikanth-a/yomorai/blob/main/docs/cli.md): every command and flag
-- [Concepts: how a review works](https://github.com/shashikanth-a/yomorai/blob/main/docs/concepts.md)
-- [Security and the threat model](https://github.com/shashikanth-a/yomorai/blob/main/docs/security.md)
+- [CLI reference](cli.md): every command and flag
+- [Concepts: how a review works](concepts.md)
+- [Security and the threat model](security.md)
 - [Questions and bugs](https://github.com/shashikanth-a/yomorai/issues)

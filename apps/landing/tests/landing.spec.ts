@@ -67,13 +67,14 @@ test('[LAND-001] the page covers the required content', async ({ page }) => {
     ['install CTA', /Self-host on Cloudflare.*Run it locally with the CLI/],
   ];
   for (const [what, re] of must) expect(text, what).toMatch(re);
-  // Every documentation link opens a file that exists in the repository.
-  // The repository the built page links to (its header GitHub link), whatever configured it.
+  // Every documentation link opens a page of the site's docs, and every link into the repository a file that exists.
   const repo = (await page.locator('header a.wide', { hasText: 'GitHub' }).first().getAttribute('href'))!;
   expect(repo).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+$/);
-  const docLinks = await page.locator(`a[href^="${repo}/blob/main/"], a[href^="${repo}/tree/main/"]`).evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
+  const docLinks = [...new Set(await page.locator('a[href^="/docs/"], a[href^="/tutorial/"]').evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).getAttribute('href')!.split('#')[0]!)))];
   expect(docLinks.length).toBeGreaterThan(5);
-  for (const href of docLinks) expect(existsSync(join(repoRoot, href.replace(/^.*\/(blob|tree)\/main\//, ''))), href).toBe(true);
+  for (const href of docLinks) expect((await page.request.get(href)).status(), href).toBe(200);
+  const repoLinks = await page.locator(`a[href^="${repo}/blob/main/"], a[href^="${repo}/tree/main/"]`).evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
+  for (const href of repoLinks) expect(existsSync(join(repoRoot, href.replace(/^.*\/(blob|tree)\/main\//, ''))), href).toBe(true);
   expect(await page.locator('#start details').count()).toBeGreaterThanOrEqual(6);
   await expect(page.locator('#report .md h3').first()).toBeAttached();
 });
@@ -94,10 +95,11 @@ test('[LAND-007] the page carries its canonical address, a link preview, structu
   expect(og.status()).toBe(200);
   const png = await og.body();
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
-  for (const path of ['/robots.txt', '/sitemap.xml', '/llms.txt', '/.well-known/security.txt']) expect((await request.get(path)).status(), path).toBe(200);
+  for (const path of ['/robots.txt', '/sitemap-index.xml', '/sitemap-0.xml', '/llms.txt', '/.well-known/security.txt']) expect((await request.get(path)).status(), path).toBe(200);
   // Every absolute address in them is this build's site, never another domain.
-  expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: ' + canonical + 'sitemap.xml');
-  expect(await (await request.get('/sitemap.xml')).text()).toContain('<loc>' + canonical + '</loc>');
+  expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: ' + canonical + 'sitemap-index.xml');
+  expect(await (await request.get('/sitemap-index.xml')).text()).toContain(canonical + 'sitemap-0.xml');
+  expect(await (await request.get('/sitemap-0.xml')).text()).toContain('<loc>' + canonical + '</loc>');
   expect(await (await request.get('/.well-known/security.txt')).text()).toContain('Canonical: ' + canonical + '.well-known/security.txt');
 });
 
@@ -150,7 +152,13 @@ test('[LAND-008] the tutorial lists every chapter, loads its images, links home,
     expect(await img.getAttribute('alt')).toBeTruthy();
   }
   expect(outside).toEqual([]);
-  // The landing page links to it.
+  // The contents list follows the reader.
+  await page.locator('[id="5-open-the-dashboard"]').scrollIntoViewIfNeeded();
+  await expect(page.locator('starlight-toc a[aria-current="true"]')).toHaveText(/Open the dashboard/);
+  // The landing page, the sitemap and llms.txt link to it.
+  const tutorial = new URL('/tutorial/', (await page.locator('link[rel="canonical"]').getAttribute('href')) ?? baseURL).href;
+  expect(await (await page.request.get('/sitemap-0.xml')).text()).toContain('<loc>' + tutorial + '</loc>');
+  expect(await (await page.request.get('/llms.txt')).text()).toContain(tutorial);
   await page.goto('/');
   await expect(page.locator('a[href="/tutorial/"]').first()).toBeAttached();
 });
