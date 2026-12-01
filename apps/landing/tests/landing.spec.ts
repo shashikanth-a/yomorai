@@ -153,8 +153,13 @@ test('[LAND-008] the tutorial lists every chapter, loads its images, links home,
   }
   expect(outside).toEqual([]);
   // The contents list follows the reader.
-  await page.locator('[id="5-open-the-dashboard"]').scrollIntoViewIfNeeded();
-  await expect(page.locator('starlight-toc a[aria-current="true"]')).toHaveText(/Open the dashboard/);
+  // A chapter is current once its heading reaches the top of the window, at any window height.
+  for (const height of [600, 900, 1300]) {
+    await page.setViewportSize({ width: 1280, height });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('[id="5-open-the-dashboard"]').evaluate((h) => window.scrollTo(0, h.getBoundingClientRect().top + window.scrollY - 8));
+    await expect(page.locator('starlight-toc a[aria-current="true"]'), `at ${height}px`).toHaveText(/Open the dashboard/);
+  }
   // The landing page, the sitemap and llms.txt link to it.
   const tutorial = new URL('/tutorial/', (await page.locator('link[rel="canonical"]').getAttribute('href')) ?? baseURL).href;
   expect(await (await page.request.get('/sitemap-0.xml')).text()).toContain('<loc>' + tutorial + '</loc>');
