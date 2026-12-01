@@ -162,7 +162,7 @@ describe('documentation', () => {
           .map((l) => /^\s*([A-Z0-9_]*(KEY|SECRET|TOKEN|PASSWORD)[A-Z0-9_]*)\s*=\s*"?([^"\n]*)"?\s*$/.exec(l)?.[3] ?? '')
           .filter((v) => v.length >= 8)
       : [];
-    const files = [...documents, ...exampleConfigs, join(root, 'examples', 'workflows', 'yomorai.yml'), join(root, 'apps', 'github-action', 'action.yml')];
+    const files = [...documents, ...exampleConfigs, join(root, 'examples', 'workflows', 'yomorai.yml'), join(root, 'action.yml'), join(root, 'server.json'), join(root, 'docker', 'Dockerfile')];
     const hits: string[] = [];
     for (const file of files) {
       const body = text(file);

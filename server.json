@@ -1,0 +1,24 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.shashikanth-a/yomorai",
+  "title": "Yomorai",
+  "description": "Review a frontend change in real browsers: what it changed, what it broke, what was intended.",
+  "websiteUrl": "https://yomorai.pages.dev",
+  "repository": { "url": "https://github.com/shashikanth-a/yomorai", "source": "github" },
+  "version": "0.0.2",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "yomorai",
+      "version": "0.0.2",
+      "runtimeHint": "npx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "positional", "value": "mcp" }],
+      "environmentVariables": [
+        { "name": "YOMORAI_URL", "description": "A Yomorai deployment to use instead of reviewing locally", "isRequired": false },
+        { "name": "YOMORAI_TOKEN", "description": "API token for YOMORAI_URL", "isRequired": false, "isSecret": true }
+      ]
+    }
+  ]
+}

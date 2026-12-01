@@ -6,6 +6,12 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+## [0.0.2]
+
+- The GitHub Action is at the repository root (`shashikanth-a/yomorai@v0.0.2`), so GitHub Marketplace can list it; `apps/github-action@v0.0.1` still works at that tag.
+- The MCP server is listed in the MCP Registry as `io.github.shashikanth-a/yomorai` (the npm package carries `mcpName`).
+- A Docker image with the CLI and Chromium, `ghcr.io/shashikanth-a/yomorai`, for CI systems other than GitHub Actions.
+
 ## [0.0.1]
 
 First public release.
@@ -19,5 +25,6 @@ First public release.
 
 Known limitations: [docs/status.md](docs/status.md).
 
-[Unreleased]: https://github.com/shashikanth-a/yomorai/compare/v0.0.1...HEAD
+[Unreleased]: https://github.com/shashikanth-a/yomorai/compare/v0.0.2...HEAD
+[0.0.2]: https://github.com/shashikanth-a/yomorai/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/shashikanth-a/yomorai/releases/tag/v0.0.1

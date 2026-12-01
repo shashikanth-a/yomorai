@@ -87,11 +87,18 @@ jobs:
   yomorai:
     runs-on: ubuntu-latest
     steps:
-      - uses: shashikanth-a/yomorai/apps/github-action@v0.0.1
+      - uses: shashikanth-a/yomorai@v0.0.2
         with:
           mode: local
           production-url: https://www.example.com
           preview-url: https://pr-${{ github.event.number }}.example.com
+```
+
+**Any other CI** (GitLab, Jenkins, Buildkite): the Docker image has the CLI
+and Chromium ready:
+
+```sh
+docker run --rm ghcr.io/shashikanth-a/yomorai review --production https://www.example.com --preview https://pr-42.example.com
 ```
 
 **Self-hosted on Cloudflare**: a GitHub App, reviews on Workers, Durable

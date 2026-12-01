@@ -16,7 +16,7 @@ action must ship a bundled `dist/` and this repository has no build step for
 it. Its entry point, `src/run.ts`, is executed by plain `node` 26, which strips
 TypeScript types; `src/run.ts`, `io.ts`, `forward.ts` and `local.ts` import only
 Node's own modules and each other, so **forward mode needs no install at
-all**. When a workflow uses `OWNER/yomorai/apps/github-action@<sha>`, GitHub
+all**. When a workflow uses `OWNER/yomorai@<sha>` (the `action.yml` at the repository root, which runs this directory's scripts), GitHub
 downloads this repository at that commit, so the scripts are the reviewed,
 pinned Yomorai code, never the pull request's.
 

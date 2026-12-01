@@ -1,4 +1,5 @@
-# Yomorai GitHub Action (DEPLOYOPS-004). README.md in this directory explains every input.
+# Yomorai GitHub Action (DEPLOYOPS-004), at the repository root so GitHub Marketplace can list it. Its code is in
+# apps/github-action; docs/github-action.md explains every input.
 #
 # Safety rules this action enforces:
 # - It refuses to run on `pull_request_target`.
@@ -132,7 +133,7 @@ runs:
     - name: Install Yomorai and Chromium
       if: inputs.mode == 'local'
       shell: bash
-      working-directory: ${{ github.action_path }}/../..
+      working-directory: ${{ github.action_path }}
       run: |
         npx --yes pnpm@10.34.9 install --frozen-lockfile --ignore-scripts
         npx --yes pnpm@10.34.9 exec playwright install --with-deps chromium
@@ -140,7 +141,7 @@ runs:
     - name: Run
       id: run
       shell: bash
-      working-directory: ${{ github.action_path }}
+      working-directory: ${{ github.action_path }}/apps/github-action
       env:
         YOMORAI_INPUT_MODE: ${{ inputs.mode }}
         YOMORAI_INPUT_URL: ${{ inputs.url }}

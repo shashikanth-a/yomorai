@@ -8,6 +8,10 @@ secrets. Example workflow: [`examples/workflows/yomorai.yml`](../examples/workfl
 > and were run locally in both modes with `node src/run.ts`. The composite
 > `action.yml` has not yet run on a GitHub-hosted runner.
 
+Use it as `shashikanth-a/yomorai@<tag or commit>`: the `action.yml` at the
+repository root runs the scripts in `apps/github-action`. Tag `v0.0.1` also has
+it at `shashikanth-a/yomorai/apps/github-action@v0.0.1`.
+
 ## Two modes
 
 ### `forward` (default)

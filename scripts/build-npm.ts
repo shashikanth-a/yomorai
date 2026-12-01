@@ -78,6 +78,8 @@ const pkg = {
   homepage: rootPkg.homepage,
   bugs: rootPkg.bugs,
   keywords: ['code-review', 'pull-request', 'visual-regression', 'playwright', 'accessibility', 'mcp', 'frontend'],
+  // The MCP Registry verifies that this package belongs to the server it lists (server.json at the repository root).
+  mcpName: (JSON.parse(readFileSync(join(root, 'server.json'), 'utf8')) as { name: string }).name,
   dependencies: Object.fromEntries(RUNTIME.map((p) => [p, version(p)])),
 };
 writeFileSync(join(out, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');

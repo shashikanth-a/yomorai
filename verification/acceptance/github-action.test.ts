@@ -128,7 +128,7 @@ describe('GitHub Action', () => {
   });
 
   it('[DEPLOYOPS-004] action.yml refuses pull_request_target and its local mode checks out only the default branch', () => {
-    const action = parse(read('apps/github-action/action.yml')) as { runs: { using: string; steps: { if?: string; uses?: string; with?: Record<string, unknown>; run?: string }[] } };
+    const action = parse(read('action.yml')) as { runs: { using: string; steps: { if?: string; uses?: string; with?: Record<string, unknown>; run?: string }[] } };
     expect(action.runs.using).toBe('composite');
     const guard = action.runs.steps[0]!;
     expect(guard.if).toBe("github.event_name == 'pull_request_target'");

@@ -33,7 +33,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - id: yomorai
-        uses: OWNER/yomorai/apps/github-action@0000000000000000000000000000000000000000
+        uses: OWNER/yomorai@0000000000000000000000000000000000000000
         with:
           mode: forward
           url: ${{ vars.YOMORAI_URL }}
@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - id: yomorai
-        uses: OWNER/yomorai/apps/github-action@0000000000000000000000000000000000000000
+        uses: OWNER/yomorai@0000000000000000000000000000000000000000
         with:
           mode: local
           production-url: https://app.example.com
