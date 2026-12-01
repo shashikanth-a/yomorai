@@ -72,16 +72,15 @@ html.motion .reveal.in { clip-path: inset(-10% -5% -25% -5%); transform: none; }
 /* ---- Buttons */
 .btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; font-size: 15.5px; font-weight: 500; text-decoration: none; border: 1px solid var(--rule-2); border-radius: 999px; white-space: nowrap; transition: background-color 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease), transform 160ms var(--ease); }
 .btn:active { transform: translateY(1px); }
-.btn.primary { position: relative; background: linear-gradient(180deg, #FF7349 0%, var(--signal) 52%, #E2380E 100%); color: #140603; font-weight: 600; border-color: rgba(255, 150, 120, .6); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), inset 0 -1px 0 rgba(0, 0, 0, .18), 0 10px 28px -12px rgba(255, 74, 28, .85); }
-.btn.primary:hover { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), inset 0 -1px 0 rgba(0, 0, 0, .18), 0 0 0 4px rgba(255, 74, 28, .18), 0 14px 40px -10px rgba(255, 74, 28, .9); filter: saturate(1.08) brightness(1.04); }
+.btn.primary { background: linear-gradient(180deg, #FFFFFF 0%, var(--bone) 60%, #D5DCE2 100%); color: var(--night); font-weight: 600; border-color: #FFFFFF; box-shadow: inset 0 -1px 0 rgba(7, 9, 11, .14), 0 1px 0 rgba(255, 255, 255, .06), 0 12px 32px -14px rgba(191, 244, 255, .55); }
+.btn.primary:hover { box-shadow: inset 0 -1px 0 rgba(7, 9, 11, .14), 0 0 0 4px rgba(191, 244, 255, .14), 0 14px 40px -10px rgba(191, 244, 255, .5); }
 .btn.primary:focus-visible { outline: 2px solid var(--bone); outline-offset: 3px; }
 .btn .arrow { font-family: var(--mono); font-size: 13px; transition: transform 160ms var(--ease); }
-.btn.primary .arrow { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: -10px; border-radius: 999px; background: rgba(7, 9, 11, .9); color: #FF8F6B; font-size: 12px; }
+.btn.primary .arrow { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: -10px; border-radius: 999px; background: var(--night); color: var(--bone); font-size: 12px; }
 .btn.small.primary .arrow { width: 20px; height: 20px; margin-right: -7px; font-size: 11px; }
 .btn:hover .arrow { transform: translate(3px, 0); }
-.head-nav a.gh:not(.btn) { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 1px solid var(--rule-2); border-radius: 999px; color: var(--bone); transition: border-color 160ms var(--ease), background-color 160ms var(--ease); }
-.head-nav a.gh:not(.btn):hover { border-color: var(--bone-muted); background: rgba(234, 238, 241, .05); color: var(--bone); }
-.head-nav a.gh .gh-stars { padding-left: 8px; border-left: 1px solid var(--rule-2); font-family: var(--mono); font-size: 12px; color: var(--bone-muted); }
+.head-nav a.gh { text-decoration: none; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 1px solid var(--rule-2); border-radius: 999px; color: var(--bone); transition: border-color 160ms var(--ease), background-color 160ms var(--ease); }
+.head-nav a.gh:hover { border-color: var(--bone-muted); background: rgba(234, 238, 241, .05); }
 .btn.ghost { color: var(--bone); }
 .btn.ghost:hover { border-color: var(--bone); background: rgba(234, 238, 241, .06); }
 .btn.small { height: 34px; padding: 0 14px; font-size: 13.5px; }
@@ -108,7 +107,7 @@ html.motion .mark-anim .mark-moved { animation: mark-moved 900ms cubic-bezier(.3
 .ticks { height: 4px; background-image: repeating-linear-gradient(to right, var(--rule-2) 0 1px, transparent 1px 6px); position: relative; overflow: hidden; }
 .ticks i { position: absolute; inset: 0; background-image: repeating-linear-gradient(to right, var(--signal) 0 1px, transparent 1px 6px); clip-path: inset(0 calc(100% - var(--p, 0) * 100%) 0 0); }
 .head-nav { display: flex; align-items: center; gap: 22px; font-size: 14.5px; }
-.head-nav a:not(.btn) { text-decoration: none; color: var(--muted); } .head-nav a:not(.btn):hover { color: var(--bone); }
+.head-nav a:not(.btn, .gh) { text-decoration: none; color: var(--muted); } .head-nav a:not(.btn, .gh):hover { color: var(--bone); }
 .menu-btn { display: none; height: 34px; padding: 0 14px; border: 1px solid var(--rule-2); border-radius: 999px; font-size: 13.5px; }
 .ticker-mini { display: none; }
 @media (max-width: 519px) { .site-head .head-nav > .btn.primary { display: none; } }
