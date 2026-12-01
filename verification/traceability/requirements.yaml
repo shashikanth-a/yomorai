@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 197
+count: 198
 critical: 71
 requirements:
   - id: AUDIT-001
@@ -517,6 +517,28 @@ requirements:
         ref: "[CLI-005]"
     tasks:
       - "18.3"
+  - id: CLI-006
+    title: Local dashboard
+    capability: cli
+    critical: false
+    statement: "`yomorai serve` SHALL serve the local API and, when a built dashboard is available, the dashboard for the local data directory. It SHALL print a link that opens the dashboard with the run's token in the URL fragment. The npm package SHALL include the built dashboard."
+    spec: openspec/changes/serve-dashboard/specs/cli/spec.md
+    acceptance:
+      - Installed from npm
+      - No built dashboard
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLI-006]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[CLI-006]"
+    tasks:
+      - "1.1"
+      - "1.2"
   - id: DEPLOY-001
     title: Supported discovery sources
     capability: deployment-discovery

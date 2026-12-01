@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import { createLocalEngine } from '@yomorai/adapters-node';
 import { YomoraiError } from '@yomorai/schemas';
@@ -5,6 +7,18 @@ import { envSecrets, LOCAL_REPOSITORY, modelsFromConfig } from '../local.ts';
 import { loadLighthouse, loadLocalServer } from '../optional.ts';
 import { dataDirFor, findConfigFile, readConfigFile, readProject } from '../project.ts';
 import type { Ctx } from './context.ts';
+
+/**
+ * The built dashboard: `web/` beside the bundle in the npm package, or apps/web/dist in a clone (after
+ * `pnpm --filter @yomorai/web build`). Null when neither exists; the API then runs without it.
+ */
+export function dashboardDir(candidates = [new URL('./web/', import.meta.url), new URL('../../../web/dist/', import.meta.url)]): string | null {
+  for (const url of candidates) {
+    const dir = fileURLToPath(url);
+    if (existsSync(dir + 'index.html')) return dir;
+  }
+  return null;
+}
 
 export function registerServe(program: Command, ctx: Ctx): void {
   program
@@ -40,11 +54,16 @@ export function registerServe(program: Command, ctx: Ctx): void {
         performance: (await loadLighthouse()).provider,
         secrets: envSecrets(io.env),
       });
-      const server = await start({ engine, ...(port === undefined ? {} : { port }), host: flags.host });
+      const staticDir = dashboardDir();
+      const server = await start({ engine, ...(port === undefined ? {} : { port }), host: flags.host, ...(staticDir ? { staticDir } : {}) });
       // The token is generated for this run and shown once, to the person who started the server.
-      if (flags.json) io.stdout.write(JSON.stringify({ url: server.url, token: server.token }, null, 2) + '\n');
+      // The dashboard reads the token from the URL fragment once, which never reaches the server or its logs.
+      const dashboard = staticDir ? server.url.replace(/\/?$/, '/') + '#token=' + server.token : null;
+      if (flags.json) io.stdout.write(JSON.stringify({ url: server.url, token: server.token, dashboard }, null, 2) + '\n');
       else {
-        io.stdout.write('Yomorai is serving ' + dataDirFor(io, flags.dataDir) + '\n  URL:   ' + server.url + '\n  Token: ' + server.token + '\n');
+        io.stdout.write('Yomorai is serving ' + dataDirFor(io, flags.dataDir) + '\n  URL:       ' + server.url + '\n  Token:     ' + server.token + '\n');
+        io.stdout.write(dashboard ? '  Dashboard: ' + dashboard + '\n' : '');
+        if (!staticDir) out.err('note: The dashboard is not built in this installation; the API is available. In a clone: pnpm --filter @yomorai/web build.');
         for (const n of notes) out.err('note: ' + n);
         out.err('Press Ctrl+C to stop.');
       }
