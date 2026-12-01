@@ -28,9 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
@@ -63,10 +63,10 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - id: plan
@@ -121,15 +121,15 @@ jobs:
         shard: [1, 2]
     steps:
       # Full history: the pre-implementation gate test (VERIFY-008) reads the approved commit.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: '21' }
       # The TLC runner tests (VERIFY-003) run the model checker.
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: '21' }
       - run: pnpm install --frozen-lockfile
       # The isolation conformance test in the property project drives a real browser.
@@ -138,7 +138,7 @@ jobs:
         id: playwright
         run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
       - name: Cache the Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -150,7 +150,7 @@ jobs:
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
       - name: Cache the sample variant builds
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/yomorai-variants
           key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
@@ -158,7 +158,7 @@ jobs:
         env:
           AFFECTED: ${{ needs.plan.outputs.base && format('--affected {0}', needs.plan.outputs.base) || '' }}
         run: pnpm test $AFFECTED --shard=${{ matrix.shard }}/2 --junit verification/reports/junit-tests-shard-${{ matrix.shard }}-of-2.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: 'reports-tests-shard-${{ matrix.shard }}', path: 'verification/reports/junit-tests-shard-${{ matrix.shard }}-of-2.xml', if-no-files-found: warn }
 
@@ -177,10 +177,10 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # Browsers are cached per Playwright version; their system packages are not, so install-deps always runs.
@@ -188,7 +188,7 @@ jobs:
         id: playwright
         run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
       - name: Cache the Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -200,7 +200,7 @@ jobs:
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
       - name: Cache the sample variant builds
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/yomorai-variants
           key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
@@ -211,7 +211,7 @@ jobs:
         run: >-
           pnpm test e2e $AFFECTED --shard=${{ matrix.shard }}/3
           --junit verification/reports/junit-e2e-shard-${{ matrix.shard }}-of-3.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: reports-e2e-shard-${{ matrix.shard }}
@@ -233,9 +233,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.playwright) }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # Browsers are cached per Playwright version; their system packages are not, so install-deps always runs.
@@ -243,7 +243,7 @@ jobs:
         id: playwright
         run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
       - name: Cache the Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -255,7 +255,7 @@ jobs:
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
       - name: Cache the sample variant builds
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/yomorai-variants
           key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
@@ -263,13 +263,13 @@ jobs:
       # with repo-relative test paths.
       - name: Playwright suite ${{ matrix.suite }}
         run: pnpm test:playwright ${{ matrix.args }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: reports-playwright-${{ matrix.suite }}
           path: verification/reports/junit-*.xml
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: playwright-results-${{ matrix.suite }}
@@ -283,12 +283,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: '21' }
       # The runs are independent: half the cores run TLC processes, two threads each.
       - run: bash formal/run-tlc.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: reports-tlc, path: verification/reports/tlc.json, if-no-files-found: warn }
 
@@ -299,9 +299,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # Two critical mutations are detected by tests that drive a real browser.
@@ -310,7 +310,7 @@ jobs:
         id: playwright
         run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
       - name: Cache the Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -322,7 +322,7 @@ jobs:
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
       - name: Cache the sample variant builds
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/yomorai-variants
           key: sample-variants-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'apps/sample-app/**', '!apps/sample-app/node_modules/**', '!apps/sample-app/test-results/**', 'fixtures/variants/**') }}
@@ -330,7 +330,7 @@ jobs:
       - name: Named critical mutations (every pull request)
         run: pnpm mutation:critical
       # The broad Stryker score runs nightly (nightly.yml): a trend, not a gate, and about 40 minutes cold.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: reports-mutation
@@ -342,9 +342,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
@@ -356,16 +356,16 @@ jobs:
     needs: [tests, e2e, playwright, tlc, mutation]
     if: always()
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with: { pattern: reports-*, path: verification/reports, merge-multiple: true }
       - run: pnpm verify:report
       - run: cat verification/reports/verification.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: verification-report, path: verification/reports/verification.* }
 
   # The published package, built and installed as a user would install it, on every push and pull request:
@@ -375,15 +375,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - id: pw
         run: echo "version=$(node -p 'require(\"playwright/package.json\").version')" >> "$GITHUB_OUTPUT"
       - name: Cache the browser install-browser fetches
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}

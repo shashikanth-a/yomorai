@@ -17,9 +17,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # Browsers are cached per Playwright version; their system packages are not, so install-deps always runs.
@@ -27,7 +27,7 @@ jobs:
         id: playwright
         run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
       - name: Cache the Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -37,7 +37,7 @@ jobs:
           pnpm exec playwright install-deps chromium
       # The previous night's result is the baseline: more than 20% slower fails, as does a total over 60 s.
       - name: Restore the previous result
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: latency-baseline.json
           key: latency-baseline-${{ github.run_id }}
@@ -47,12 +47,12 @@ jobs:
       - name: Keep this result as the next baseline
         if: success()
         run: cp verification/reports/latency.json latency-baseline.json
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: success()
         with:
           path: latency-baseline.json
           key: latency-baseline-${{ github.run_id }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: latency-${{ github.sha }}
@@ -66,9 +66,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - name: Run the evaluations
@@ -79,7 +79,7 @@ jobs:
           LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
           LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
         run: pnpm exec tsx verification/evals/nightly.ts --bakeoff --out verification/reports/evals.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: evals-${{ github.sha }}
@@ -94,13 +94,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - name: Restore the incremental mutation state
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: verification/reports/stryker-incremental.json
           key: stryker-incremental-${{ github.run_id }}
@@ -109,11 +109,11 @@ jobs:
       # Saved also when the score is under the threshold, so the next night starts from this run's results.
       - name: Save the incremental mutation state
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: verification/reports/stryker-incremental.json
           key: stryker-incremental-${{ github.run_id }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: stryker-${{ github.sha }}
