@@ -146,6 +146,12 @@ jobs:
         id: sample
         if: always()
         run: pnpm exec playwright test -c apps/sample-app/playwright.config.ts
+      # The dashboard's browser tests are the e2e evidence for DASH-001 and DASH-007 (critical); CI runs them on
+      # every pull request, and the release gate needs their results too (junit-web.xml).
+      - name: Dashboard end-to-end
+        id: web
+        if: always()
+        run: pnpm test:playwright web
       - name: Model checking (TLC)
         id: tlc
         if: always()
@@ -191,6 +197,7 @@ jobs:
             echo '| Unit, acceptance, contract, property, integration, security | ${{ steps.tests.outcome }} |'
             echo '| Browser end-to-end | ${{ steps.e2e.outcome }} |'
             echo '| Sample application end-to-end | ${{ steps.sample.outcome }} |'
+            echo '| Dashboard end-to-end | ${{ steps.web.outcome }} |'
             echo '| Model checking (TLC) | ${{ steps.tlc.outcome }} |'
             echo '| Critical mutations | ${{ steps.critical.outcome }} |'
             echo '| Mutation score | ${{ steps.stryker.outcome }} |'
