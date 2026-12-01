@@ -11,24 +11,21 @@ import type { ReviewReport, TestCandidate } from '@yomorai/schemas';
 
 type Fn = (...args: never[]) => unknown;
 
-async function load(specifier: string): Promise<Record<string, unknown> | null> {
-  try {
-    return (await import(/* @vite-ignore */ specifier)) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-/** The import failed because the module itself does not exist (not because something it imports is missing). */
+/**
+ * The import failed because the module itself does not exist. Node names the missing module first
+ * ("Cannot find module '/path/perf.js' imported from ..."); a module that exists but whose own dependency is
+ * missing names that dependency instead ("Cannot find package 'lighthouse' imported from /path/perf.js").
+ */
 const missing = (error: unknown, specifier: string): boolean => {
   const code = (error as { code?: string } | null)?.code;
   const text = error instanceof Error ? error.message : String(error);
-  return (code === 'ERR_MODULE_NOT_FOUND' || /Cannot find module/.test(text)) && text.includes(new URL(specifier).pathname.split('/').pop()!);
+  const path = decodeURIComponent(new URL(specifier).pathname);
+  return (code === 'ERR_MODULE_NOT_FOUND' || /Cannot find module/.test(text)) && new RegExp(`^Cannot find module ['"]${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]`).test(text);
 };
 
 /**
- * Imports the first of `candidates` (sibling paths: the source in a clone, the bundle in the npm package) that
- * exists. A candidate that exists but fails to load is an error, reported with its cause.
+ * Imports the first of `candidates` that exists. List the npm bundle's sibling first: from an installed package,
+ * a clone-relative path points into the user's own project. A candidate that exists but fails to load is an error, reported with its cause.
  */
 export async function loadFirst(candidates: string[]): Promise<{ mod: Record<string, unknown> } | { mod: null; error: string | null }> {
   for (const relative of candidates) {
@@ -58,9 +55,8 @@ export async function loadReporting(): Promise<Reporting> {
 
 /** The Lighthouse runner, when the performance application is present and its dependencies load. */
 export async function loadLighthouse(): Promise<{ provider: PerformanceProvider | null; detail: string }> {
-  // From a clone: the performance application's source. From the npm package: perf.js beside the bundle
-  // (scripts/build-npm.ts).
-  const found = await loadFirst(['../../perf-runner/src/lighthouse.ts', './perf.js']);
+  // From the npm package: perf.js beside the bundle (scripts/build-npm.ts). From a clone: the application's source.
+  const found = await loadFirst(['./perf.js', '../../perf-runner/src/lighthouse.ts']);
   const make = fn<(options?: Record<string, unknown>) => PerformanceProvider>(found.mod, 'lighthousePerformanceProvider');
   if (!make)
     return { provider: null, detail: found.mod === null && found.error ? 'the Lighthouse runner could not be loaded: ' + found.error : 'the Lighthouse runner is not part of this installation' };
@@ -91,5 +87,9 @@ export type StartLocalServer = (options: { engine: LocalEngine; port?: number; h
 
 export async function loadLocalServer(): Promise<StartLocalServer | null> {
   const adapters = (await import('@yomorai/adapters-node')) as Record<string, unknown>;
-  return fn<StartLocalServer>(adapters, 'startLocalServer') ?? fn<StartLocalServer>(await load(sibling('../../../packages/adapters-node/src/server.ts')), 'startLocalServer');
+  const direct = fn<StartLocalServer>(adapters, 'startLocalServer');
+  if (direct) return direct;
+  const found = await loadFirst(['../../../packages/adapters-node/src/server.ts']);
+  if (!found.mod && found.error) throw new Error('the local API server could not be loaded: ' + found.error);
+  return fn<StartLocalServer>(found.mod, 'startLocalServer');
 }

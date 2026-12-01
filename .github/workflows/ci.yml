@@ -357,7 +357,16 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      - id: pw
+        run: echo "version=$(node -p 'require(\"playwright/package.json\").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache the browser install-browser fetches
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
       - run: pnpm build:npm --pack
+      # Installs the package into an empty project, installs its browser, and checks that the CLI, Chromium,
+      # the Lighthouse runner and the MCP server work.
       - run: pnpm exec tsx scripts/smoke-npm.ts --install-browser
 
   # The one check branch protection requires. Jobs a pull request does not need are skipped (plan) and count as

@@ -49,6 +49,12 @@ try {
   const lighthouse = checks.find((c) => c.name === 'lighthouse');
   if (lighthouse?.status !== 'pass') fail('doctor does not find the Lighthouse runner: ' + JSON.stringify(lighthouse ?? checks));
   process.stdout.write('lighthouse runner: found\n');
+  // After install-browser, the package's own Playwright must launch the browser it installed.
+  if (process.argv.includes('--install-browser')) {
+    const chromium = checks.find((c) => c.name === 'chromium');
+    if (chromium?.status !== 'pass') fail('Chromium does not launch after install-browser: ' + JSON.stringify(chromium ?? checks));
+    process.stdout.write(`chromium: ${chromium?.reason ?? 'launches'}\n`);
+  }
 
   const tools = await new Promise<string[]>((resolve, reject) => {
     const child = spawn(bin, ['mcp'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });

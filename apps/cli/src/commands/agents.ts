@@ -12,8 +12,8 @@ export function registerMcp(program: Command, _ctx: Ctx): void {
     .command('mcp')
     .description('Start the MCP server for coding agents on stdio (YOMORAI_URL and YOMORAI_TOKEN select the remote backend)')
     .action(async () => {
-      // From a clone: the MCP application's entry. From the npm package: mcp.js beside the bundle.
-      const found = await loadFirst(['../../mcp/src/main.ts', './mcp.js']);
+      // From the npm package: mcp.js beside the bundle. From a clone: the MCP application's entry.
+      const found = await loadFirst(['./mcp.js', '../../mcp/src/main.ts']);
       if (!found.mod) throw new YomoraiError('invalid_config', 'The MCP server could not be started: ' + (found.error ?? 'it is not part of this installation') + '.');
       // The server owns stdin and stdout; the command ends when the client closes the connection.
       await new Promise<void>((resolve) => process.stdin.once('close', resolve).once('end', resolve));

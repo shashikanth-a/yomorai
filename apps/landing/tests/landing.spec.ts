@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import axe from 'axe-core';
-import { DEFAULT_REPO_URL } from '../src/lib/repo.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
@@ -69,18 +68,12 @@ test('[LAND-001] the page covers the required content', async ({ page }) => {
   ];
   for (const [what, re] of must) expect(text, what).toMatch(re);
   // Every documentation link opens a file that exists in the repository.
-  // As the site reads it: the environment, then apps/landing/.env.production.local, .env.production, .env.local and
-  // .env (the order Astro reads them in), then the default.
-  const fromFiles = ['.env.production.local', '.env.production', '.env.local', '.env']
-    .map((f) => join(root, f))
-    .filter((f) => existsSync(f))
-    .map((f) => /^\s*PUBLIC_REPO_URL\s*=\s*["']?([^"'\s]+)/m.exec(readFileSync(f, 'utf8'))?.[1])
-    .find(Boolean);
-  const repo = process.env.PUBLIC_REPO_URL || fromFiles || DEFAULT_REPO_URL;
+  // The repository the built page links to (its header GitHub link), whatever configured it.
+  const repo = (await page.locator('header a.wide', { hasText: 'GitHub' }).first().getAttribute('href'))!;
+  expect(repo).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+$/);
   const docLinks = await page.locator(`a[href^="${repo}/blob/main/"], a[href^="${repo}/tree/main/"]`).evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
   expect(docLinks.length).toBeGreaterThan(5);
   for (const href of docLinks) expect(existsSync(join(repoRoot, href.replace(/^.*\/(blob|tree)\/main\//, ''))), href).toBe(true);
-  await expect(page.locator(`header a[href="${repo}"]`).first()).toBeAttached();
   expect(await page.locator('#start details').count()).toBeGreaterThanOrEqual(6);
   await expect(page.locator('#report .md h3').first()).toBeAttached();
 });

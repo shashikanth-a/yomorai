@@ -10,7 +10,8 @@ import { registerReview } from './commands/review.ts';
 import { registerServe } from './commands/serve.ts';
 
 export type { Io } from './io.ts';
-export const VERSION = '0.0.1';
+export { VERSION } from './release.ts';
+import { VERSION } from './release.ts';
 
 /** The whole command tree, bound to the given streams and environment so tests can run it in-process. */
 export function buildProgram(io: Io): Command {

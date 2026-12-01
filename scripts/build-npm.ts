@@ -28,7 +28,13 @@ const version = (name: string): string => (JSON.parse(readFileSync(join(root, 'n
 // zod and the MCP SDK stay installed too: bundled, zod's classes initialise out of order ("Class is not a
 // constructor" when the MCP server starts).
 const RUNTIME = ['playwright', '@playwright/test', 'lighthouse', 'chrome-launcher', 'axe-core', 'pixelmatch', 'typescript', 'zod', '@modelcontextprotocol/sdk'];
-const rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string; engines: { node: string } };
+const rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+  version: string;
+  engines: { node: string };
+  repository: { type: string; url: string };
+  homepage: string;
+  bugs: { url: string };
+};
 
 rmSync(join(root, 'dist', 'npm'), { recursive: true, force: true }); // and any older tarball
 mkdirSync(out, { recursive: true });
@@ -67,9 +73,10 @@ const pkg = {
   bin: { yomorai: 'bin.js', 'yomorai-mcp': 'mcp-bin.js' },
   files: ['bin.js', 'mcp-bin.js', 'cli.js', 'mcp.js', 'perf.js', 'README.md', 'LICENSE'],
   engines: { node: rootPkg.engines.node },
-  repository: { type: 'git', url: 'git+https://github.com/shashikanth-a/yomorai.git' },
-  homepage: 'https://github.com/shashikanth-a/yomorai#readme',
-  bugs: 'https://github.com/shashikanth-a/yomorai/issues',
+  // The repository's own package.json is the one place these are kept.
+  repository: rootPkg.repository,
+  homepage: rootPkg.homepage,
+  bugs: rootPkg.bugs,
   keywords: ['code-review', 'pull-request', 'visual-regression', 'playwright', 'accessibility', 'mcp', 'frontend'],
   dependencies: Object.fromEntries(RUNTIME.map((p) => [p, version(p)])),
 };

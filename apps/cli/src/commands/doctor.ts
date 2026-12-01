@@ -20,7 +20,7 @@ export interface Check {
   optional?: true;
 }
 
-const MIN_NODE = [22, 5];
+import { MIN_NODE } from '../release.ts';
 const keyName = (role: NonNullable<RepoConfig['models']['visual']>): string =>
   role.apiKeySecret ?? (role.provider === 'deepseek' ? 'DEEPSEEK_API_KEY' : role.provider === 'workers-ai' ? 'CLOUDFLARE_API_TOKEN' : 'MODEL_API_KEY');
 
@@ -32,7 +32,7 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
   // Node: the local store uses the built-in SQLite module.
   const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
   const nodeOk = major > MIN_NODE[0]! || (major === MIN_NODE[0] && minor >= MIN_NODE[1]!);
-  add('node', nodeOk ? 'pass' : 'fail', 'Node ' + process.versions.node + (nodeOk ? '' : ' is too old: ' + MIN_NODE.join('.') + ' or newer is needed for the built-in SQLite module'));
+  add('node', nodeOk ? 'pass' : 'fail', 'Node ' + process.versions.node + (nodeOk ? '' : ' is too old: ' + MIN_NODE.join('.') + ' or newer is needed (this release requires it)'));
 
   let config: RepoConfig | null = null;
   try {

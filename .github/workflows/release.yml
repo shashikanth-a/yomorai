@@ -248,7 +248,13 @@ jobs:
       - run: pnpm build:npm --pack
       - name: The package works when installed
         run: pnpm exec tsx scripts/smoke-npm.ts --install-browser
+      - name: Is this version already on npm?
+        id: published
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if npm view "yomorai@$version" version >/dev/null 2>&1; then echo "yes=true" >> "$GITHUB_OUTPUT"; echo "yomorai@$version is already published; a re-run goes on to the GitHub release."; else echo "yes=false" >> "$GITHUB_OUTPUT"; fi
       - name: Publish with provenance
+        if: steps.published.outputs.yes != 'true'
         working-directory: dist/npm/yomorai
         # Trusted publishing (OIDC) once it is configured on npmjs.com, which needs the package to exist; the first
         # release, and any release before that, uses the NPM_TOKEN secret.

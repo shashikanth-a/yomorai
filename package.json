@@ -64,5 +64,13 @@
     "lighthouse": "^13.6.0",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shashikanth-a/yomorai.git"
+  },
+  "homepage": "https://yomorai.pages.dev",
+  "bugs": {
+    "url": "https://github.com/shashikanth-a/yomorai/issues"
   }
 }
