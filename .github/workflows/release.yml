@@ -52,7 +52,9 @@ jobs:
       - name: Install Chromium and its system dependencies
         run: |
           pnpm exec playwright install chromium
-          pnpm exec playwright install-deps chromium
+          # GitHub's Ubuntu image already has what Chromium needs (it ships Google Chrome); the system packages
+          # are installed only when Chromium does not start without them (apt took about 5 minutes per job).
+          node -e "require('playwright').chromium.launch().then((b) => b.close())" || pnpm exec playwright install-deps chromium
       # Sample-application builds, one directory per content hash of their inputs (verification/e2e/variant-cache.ts).
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
@@ -99,7 +101,9 @@ jobs:
       - name: Install Chromium and its system dependencies
         run: |
           pnpm exec playwright install chromium
-          pnpm exec playwright install-deps chromium
+          # GitHub's Ubuntu image already has what Chromium needs (it ships Google Chrome); the system packages
+          # are installed only when Chromium does not start without them (apt took about 5 minutes per job).
+          node -e "require('playwright').chromium.launch().then((b) => b.close())" || pnpm exec playwright install-deps chromium
       # Sample-application builds, one directory per content hash of their inputs (verification/e2e/variant-cache.ts).
       - name: Use the cached sample variant builds
         run: echo "YOMORAI_VARIANT_CACHE_DIR=$HOME/.cache/yomorai-variants" >> "$GITHUB_ENV"
