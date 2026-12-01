@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 198
+count: 199
 critical: 71
 requirements:
   - id: AUDIT-001
