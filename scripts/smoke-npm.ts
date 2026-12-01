@@ -98,7 +98,13 @@ try {
   const served = await new Promise<{ url: string; dashboard: string | null }>((done, reject) => {
     const child = spawn(bin, ['serve', '--port', '0', '--json'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
     let text = '';
-    const timer = setTimeout(() => (child.kill(), reject(new Error('smoke: serve printed no address within 30 s'))), 30_000);
+    let stderr = '';
+    child.stderr.on('data', (b: Buffer) => (stderr += b.toString()));
+    const timer = setTimeout(() => (child.kill(), reject(new Error('smoke: serve printed no address within 30 s; stderr: ' + stderr))), 30_000);
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`smoke: serve exited (${code}) before answering; stderr: ${stderr}`));
+    });
     child.stdout.on('data', (b: Buffer) => {
       text += b.toString();
       try {
@@ -115,7 +121,7 @@ try {
       } catch {}
     });
   });
-  if (!served.dashboard?.includes('#token=')) fail('serve printed no dashboard link: ' + JSON.stringify(served));
+  if (!served.dashboard?.includes('/?token=')) fail('serve printed no dashboard link: ' + JSON.stringify(served));
   process.stdout.write('serve: the dashboard loads\n');
 } finally {
   rmSync(dir, { recursive: true, force: true });

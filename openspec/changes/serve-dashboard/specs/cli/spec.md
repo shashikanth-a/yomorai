@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Local dashboard
-ID CLI-006. `yomorai serve` SHALL serve the local API and, when a built dashboard is available, the dashboard for the local data directory. It SHALL print a link that opens the dashboard with the run's token in the URL fragment. The npm package SHALL include the built dashboard.
+ID CLI-006. `yomorai serve` SHALL serve the local API and, when a built dashboard is available, the dashboard for the local data directory. It SHALL print a link that opens the dashboard signed in: the server exchanges the link's token for an HttpOnly cookie and drops it from the address. The npm package SHALL include the built dashboard.
 
 #### Scenario: Installed from npm
 - **WHEN** `yomorai serve` runs from the npm package after `yomorai init`

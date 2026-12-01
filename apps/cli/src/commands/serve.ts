@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import { createLocalEngine } from '@yomorai/adapters-node';
@@ -9,15 +10,29 @@ import { dataDirFor, findConfigFile, readConfigFile, readProject } from '../proj
 import type { Ctx } from './context.ts';
 
 /**
- * The built dashboard: `web/` beside the bundle in the npm package, or apps/web/dist in a clone (after
- * `pnpm --filter @yomorai/web build`). Null when neither exists; the API then runs without it.
+ * The built dashboard: `web/` beside the bundle in the npm package, or apps/web/dist when running from the
+ * sources of a clone (after `pnpm --filter @yomorai/web build`). The clone's path is only considered from the
+ * sources: from the bundle it would point outside the package. Null when there is none; the API then runs alone.
  */
-export function dashboardDir(candidates = [new URL('./web/', import.meta.url), new URL('../../../web/dist/', import.meta.url)]): string | null {
+const FROM_SOURCES = fileURLToPath(import.meta.url).endsWith(join('apps', 'cli', 'src', 'commands', 'serve.ts'));
+export function dashboardDir(candidates = FROM_SOURCES ? [new URL('../../../web/dist/', import.meta.url)] : [new URL('./web/', import.meta.url)]): string | null {
   for (const url of candidates) {
     const dir = fileURLToPath(url);
     if (existsSync(dir + 'index.html')) return dir;
   }
   return null;
+}
+
+/**
+ * The link that opens the dashboard signed in: the server answers `/?token=…` by setting an HttpOnly cookie
+ * and redirecting to `/` (packages/adapters-node/src/server.ts). An unspecified bind address becomes 127.0.0.1.
+ */
+export function dashboardLink(serverUrl: string, token: string): string {
+  const url = new URL(serverUrl);
+  if (url.hostname === '0.0.0.0' || url.hostname === '[::]') url.hostname = '127.0.0.1';
+  url.pathname = '/';
+  url.search = '?token=' + encodeURIComponent(token);
+  return url.href;
 }
 
 export function registerServe(program: Command, ctx: Ctx): void {
@@ -57,13 +72,12 @@ export function registerServe(program: Command, ctx: Ctx): void {
       const staticDir = dashboardDir();
       const server = await start({ engine, ...(port === undefined ? {} : { port }), host: flags.host, ...(staticDir ? { staticDir } : {}) });
       // The token is generated for this run and shown once, to the person who started the server.
-      // The dashboard reads the token from the URL fragment once, which never reaches the server or its logs.
-      const dashboard = staticDir ? server.url.replace(/\/?$/, '/') + '#token=' + server.token : null;
+      const dashboard = staticDir ? dashboardLink(server.url, server.token) : null;
+      if (!staticDir) out.err('note: The dashboard is not built in this installation; the API is available. In a clone: pnpm --filter @yomorai/web build.');
       if (flags.json) io.stdout.write(JSON.stringify({ url: server.url, token: server.token, dashboard }, null, 2) + '\n');
       else {
         io.stdout.write('Yomorai is serving ' + dataDirFor(io, flags.dataDir) + '\n  URL:       ' + server.url + '\n  Token:     ' + server.token + '\n');
         io.stdout.write(dashboard ? '  Dashboard: ' + dashboard + '\n' : '');
-        if (!staticDir) out.err('note: The dashboard is not built in this installation; the API is available. In a clone: pnpm --filter @yomorai/web build.');
         for (const n of notes) out.err('note: ' + n);
         out.err('Press Ctrl+C to stop.');
       }

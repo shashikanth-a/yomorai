@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { dashboardDir } from './serve.ts';
+import { dashboardDir, dashboardLink } from './serve.ts';
 
 describe('serve', () => {
   it('[CLI-006] finds the first built dashboard: beside the bundle before the clone', () => {
@@ -28,5 +28,11 @@ describe('serve', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('[CLI-006] links to the cookie sign-in, on a reachable address', () => {
+    expect(dashboardLink('http://127.0.0.1:4319', 'a b')).toBe('http://127.0.0.1:4319/?token=a%20b');
+    expect(dashboardLink('http://0.0.0.0:4319', 't')).toBe('http://127.0.0.1:4319/?token=t');
+    expect(dashboardLink('http://[::]:4319', 't')).toBe('http://127.0.0.1:4319/?token=t');
   });
 });

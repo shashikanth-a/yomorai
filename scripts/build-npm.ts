@@ -50,7 +50,7 @@ for (const [entry, name] of [
 }
 
 // The dashboard, served by `yomorai serve` from web/ beside the bundle.
-execFileSync('pnpm', ['--filter', '@yomorai/web', 'build'], { cwd: root, stdio: 'inherit' });
+execFileSync(join(root, 'apps', 'web', 'node_modules', '.bin', 'vite'), ['build'], { cwd: join(root, 'apps', 'web'), stdio: 'inherit' });
 cpSync(join(root, 'apps', 'web', 'dist'), join(out, 'web'), { recursive: true });
 
 // `yomorai mcp` goes straight to the MCP server (no CLI to load first, a clean exit when the client closes);
