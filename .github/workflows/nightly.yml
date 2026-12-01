@@ -84,3 +84,31 @@ jobs:
         with:
           name: evals-${{ github.sha }}
           path: verification/reports/evals.json
+
+  stryker:
+    # The Stryker mutation score of the critical modules (packages/core, security, browser's guard): which tests
+    # would let a small change of behaviour through. Incremental: only mutants in changed code, or whose covering
+    # tests changed, run again; the state is kept in the Actions cache. The named critical mutations, which the
+    # release gate needs, run on every pull request in ci.yml.
+    name: Mutation score (Stryker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Restore the incremental mutation state
+        uses: actions/cache@v4
+        with:
+          path: verification/reports/stryker-incremental.json
+          key: stryker-incremental-${{ github.sha }}
+          restore-keys: stryker-incremental-
+      - run: pnpm mutation
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stryker-${{ github.sha }}
+          path: verification/reports/stryker/
+          if-no-files-found: warn

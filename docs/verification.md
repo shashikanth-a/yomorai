@@ -56,14 +56,15 @@ TLA+ (it is written by hand), or that untried sequences behave.
   entries, such as removing approval validation, allowing a stale publish,
   skipping the budget reservation, removing the production guard, removing
   prompt redaction, skipping the webhook signature check). Each is applied
-  alone and the test suite must fail. The last recorded run killed all 11.
+  alone and the test suite must fail. The last recorded run killed all 14.
 - **Stryker** mutation score for `core` (coordinator, budget, classification,
   lifecycle, triggers, stage runner), `security` and the production guard,
-  with a break threshold of 70 percent; on CI it runs on `main` only.
+  with a break threshold of 70 percent; on CI it runs nightly (`nightly.yml`),
+  incrementally: only mutants in changed code, or whose tests changed, run again.
 
 ```sh
 pnpm mutation:critical       # named mutations
-pnpm mutation                # Stryker (slow)
+pnpm mutation                # Stryker (slow; CI runs it nightly)
 ```
 
 **What it establishes:** these specific defects would be detected. **What it
@@ -217,7 +218,7 @@ starved timed tests and hooks, and a run took 14m43s and failed.
 
 `.github/workflows/ci.yml` runs typecheck, lint and boundary checks,
 traceability, OpenSpec validation, every test project, the browser end-to-end
-tests, TLC, the named mutations (and Stryker on `main`), a build, and finally
+tests, TLC, the named mutations, a build, and finally
 the verification report from the collected artifacts.
 
 On a pull request it runs only what the change can reach

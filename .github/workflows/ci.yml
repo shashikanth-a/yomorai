@@ -298,23 +298,12 @@ jobs:
       # Mutants run concurrently, each in its own copy (half the cores at a time).
       - name: Named critical mutations (every pull request)
         run: pnpm mutation:critical
-      - name: Restore the incremental mutation state
-        if: github.event_name == 'push' && always()
-        uses: actions/cache@v4
-        with:
-          path: verification/reports/stryker-incremental.json
-          key: stryker-incremental-${{ github.sha }}
-          restore-keys: stryker-incremental-
-      - name: Mutation score of the critical modules (main only)
-        if: github.event_name == 'push' && always()
-        run: pnpm mutation
+      # The broad Stryker score runs nightly (nightly.yml): a trend, not a gate, and about 40 minutes cold.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: reports-mutation
-          path: |
-            verification/reports/mutations.json
-            verification/reports/stryker/
+          path: verification/reports/mutations.json
           if-no-files-found: warn
 
   build:
