@@ -16,7 +16,7 @@
  *   pnpm build:npm --pack      build, then `npm pack` it (a .tgz to install and try)
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -49,6 +49,10 @@ for (const [entry, name] of [
   execFileSync(bun, ['build', join(root, entry), '--target=node', '--format=esm', '--outfile', join(out, `${name}.js`), ...RUNTIME.flatMap((p) => ['--external', p])], { cwd: root, stdio: 'inherit' });
 }
 
+// The dashboard, served by `yomorai serve` from web/ beside the bundle.
+execFileSync(join(root, 'apps', 'web', 'node_modules', '.bin', 'vite'), ['build'], { cwd: join(root, 'apps', 'web'), stdio: 'inherit' });
+cpSync(join(root, 'apps', 'web', 'dist'), join(out, 'web'), { recursive: true });
+
 // `yomorai mcp` goes straight to the MCP server (no CLI to load first, a clean exit when the client closes);
 // everything else, `install-browser` included, is the CLI.
 writeFileSync(
@@ -71,7 +75,7 @@ const pkg = {
   license: 'MIT',
   type: 'module',
   bin: { yomorai: 'bin.js', 'yomorai-mcp': 'mcp-bin.js' },
-  files: ['bin.js', 'mcp-bin.js', 'cli.js', 'mcp.js', 'perf.js', 'README.md', 'LICENSE'],
+  files: ['bin.js', 'mcp-bin.js', 'cli.js', 'mcp.js', 'perf.js', 'web', 'README.md', 'LICENSE'],
   engines: { node: rootPkg.engines.node },
   // The repository's own package.json is the one place these are kept.
   repository: rootPkg.repository,
