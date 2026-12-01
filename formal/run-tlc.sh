@@ -21,12 +21,13 @@ JAR=.tools/tla2tools.jar
 # Writes <outdir>/<index>.json (one report entry) and <outdir>/<index>.txt (one console line).
 if [ "${1:-}" = "--one" ]; then
   i=$2; dir=$3; mod=$4; cfg=$5; workers=$6; outdir=$7
-  # Each run works in a copy of its model's folder: runs of one model at the same time must not see each other's
-  # files (TLC 1.7 writes beside the model; two of them once read each other's half-written output).
+  # Each run works in a copy of its model's folder, with its own Java temporary directory: TLC 1.7 writes beside
+  # the model and extracts its standard modules (Naturals.tla, ...) into java.io.tmpdir, and runs at the same time
+  # once read each other's half-written files there.
   jar="$(pwd)/$JAR"
   work=$(mktemp -d "${TMPDIR:-/tmp}/tlc-$dir-$cfg.XXXXXX")
   cp "$dir"/*.tla "$dir"/*.cfg "$work"/
-  out=$(cd "$work" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -deadlock -workers "$workers" \
+  out=$(cd "$work" && java -XX:+UseParallelGC -Djava.io.tmpdir="$work" -cp "$jar" tlc2.TLC -deadlock -workers "$workers" \
         -metadir "$work/states" -config "$cfg.cfg" "$mod.tla" 2>&1)
   # The states TLC kept on disk (up to gigabytes for the larger models) are not needed once it has reported.
   rm -rf "$work"
