@@ -239,11 +239,15 @@ describe('requirement status under attack', () => {
 /* ----------------------------------------------------- the TLC runner */
 
 /**
- * The repository's TLC jar, downloaded and checksum-verified by the runner itself on first use (a fresh checkout,
- * such as a CI job, has none; the copies below link to it).
+ * The repository's TLC jar, verified (and downloaded when missing or of another version) by the runner itself
+ * (a fresh checkout, such as a CI job, has none; the copies below link to it).
  */
+let tlcJarChecked = false;
 function ensureTlcJar(): void {
-  if (existsSync(join(root, 'formal/.tools/tla2tools.jar'))) return;
+  // The runner itself checks the jar against its pinned checksum and fetches it again when it does not match (a
+  // jar of another version left in the checkout); once per test process.
+  if (tlcJarChecked && existsSync(join(root, 'formal/.tools/tla2tools.jar'))) return;
+  tlcJarChecked = true;
   const report = join(fresh('tlc-jar'), 'tlc.json');
   const r = spawnSync('bash', [join(root, 'formal/run-tlc.sh')], { encoding: 'utf8', timeout: 240_000, env: { ...process.env, TLC_MODELS: 'selftest:Trivial', TLC_REPORT: report } });
   if (!existsSync(join(root, 'formal/.tools/tla2tools.jar'))) throw new Error('could not fetch the TLC jar: ' + (r.stderr || r.stdout).slice(-600));

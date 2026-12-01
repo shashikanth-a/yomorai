@@ -13,9 +13,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its older run. Runs on main are never cancelled (each green one vouches
+# for main up to its commit, see plan), and the nightly and manual runs have groups of their own.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CI: 'true'
@@ -44,7 +46,7 @@ jobs:
 
   # Pull requests run only what their changes can reach (scripts/affected.ts): the test files whose
   # imports reach a changed file, and the stages whose paths changed. Anything no test reaches, and any
-  # toolchain change, selects everything. Pushes to main run everything.
+  # toolchain change, selects everything. A push to main is compared with the last commit whose CI passed on main.
   plan:
     name: What this change can reach
     runs-on: ubuntu-latest
@@ -56,6 +58,10 @@ jobs:
       e2e: ${{ steps.plan.outputs.e2e }}
       playwright: ${{ steps.plan.outputs.playwright }}
       base: ${{ steps.plan.outputs.base }}
+    # Reads the list of runs to find main's last green commit.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }
@@ -67,13 +73,18 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          # A pull request is compared with its target branch, a push to main with the commit before it (a merged
-          # pull request already passed on exactly this code); the nightly run and a manual run check everything.
+          # A pull request is compared with its target branch. A push to main is compared with the last commit whose
+          # CI passed on main: every green run then vouches for main up to its commit, so a run that was cancelled or
+          # failed leaves no change untested. With no such commit, and for the nightly and manual runs: everything.
           base=""
           if [ "$EVENT" = pull_request ]; then base="origin/$BASE_REF";
-          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -Eq '^0+$' && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then base="$BEFORE"; fi
+          elif [ "$EVENT" = push ]; then
+            green=$(gh run list -R "$REPO" --workflow ci.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)
+            if [ -n "$green" ] && git merge-base --is-ancestor "$green" HEAD 2>/dev/null; then base="$green"; fi
+          fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
           if [ -n "$base" ]; then
             pnpm exec tsx scripts/affected.ts "$base" > affected.json
@@ -86,13 +97,13 @@ jobs:
             const all = a.tests.includes("*");
             const e2e = all ? 1 : a.tests.filter((t) => t.startsWith("verification/e2e/")).length;
             // The landing content tests and the landing timing measurements run as two jobs side by side.
-            const suites = [["web", "playwright-web", "web"], ["landing", "playwright-landing", "landing --phase site"], ["landing-timing", "playwright-landing", "landing --phase timing"], ["sample-app", "playwright-sample", "sample-app"]];
+            const suites = [["web", "playwright-web", "web", "web"], ["landing", "playwright-landing", "landing --phase site", "landing"], ["landing-timing", "playwright-landing", "landing --phase timing", "landing"], ["sample-app", "playwright-sample", "sample-app", "sample-app"]];
             const out = {
               all: a.all,
               stages: JSON.stringify(a.stages),
               tests: all ? 1 : a.tests.length - e2e,
               e2e,
-              playwright: JSON.stringify(suites.filter(([, stage]) => a.stages.includes(stage)).map(([suite, stage, args]) => ({ suite, stage, args }))),
+              playwright: JSON.stringify(suites.filter(([, stage]) => a.stages.includes(stage)).map(([suite, stage, args, app]) => ({ suite, stage, args, app }))),
             };
             for (const [k, v] of Object.entries(out)) require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
           '
@@ -218,7 +229,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      # Only the suites the change can reach (plan); every suite on a push to main.
+      # Only the suites the change can reach (plan); every suite in the nightly run.
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.playwright) }}
     steps:
@@ -262,7 +273,7 @@ jobs:
         if: always()
         with:
           name: playwright-results-${{ matrix.suite }}
-          path: apps/${{ matrix.suite }}/test-results/
+          path: apps/${{ matrix.app }}/test-results/
           if-no-files-found: ignore
 
   tlc:

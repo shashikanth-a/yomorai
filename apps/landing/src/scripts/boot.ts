@@ -567,14 +567,17 @@ function measureHomes() {
   });
 }
 let flightOn = false;
+let pinsAtRest = false;
 function flight() {
   if (!homes || !trays || !flightOn) return;
   // The flight continues the live capture; with the stills (reduced motion, no GPU) the pins rest in their trays,
   // where nothing moves them over one another.
   if (!live()) {
-    for (const h of homes) h.el.style.transform = '';
+    if (!pinsAtRest) for (const h of homes) h.el.style.transform = '';
+    pinsAtRest = true;
     return;
   }
+  pinsAtRest = false;
   const r = trays.getBoundingClientRect();
   const q = clamp01((innerHeight * 0.95 - r.top) / (innerHeight * 0.6));
   const n = homes.length;

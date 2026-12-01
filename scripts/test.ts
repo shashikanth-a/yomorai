@@ -30,12 +30,11 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const bunBin = join(root, 'node_modules', '.bin', 'bun');
 
 /** Runs one group of files that share a timeout. Resolves with the exit code. */
-function runBun(files: string[], o: { timeout: number; workers: number; junit?: string; shard?: string; updateTimings: boolean; extra?: string[] }): Promise<number> {
+function runBun(files: string[], o: { timeout: number; workers: number; junit?: string; updateTimings: boolean; extra?: string[] }): Promise<number> {
   const args = ['test', `--timeout=${o.timeout}`, '--preload=./verification/bun-preload.ts', '--timings=verification/test-timings.json'];
   if (o.workers > 1) args.push(`--parallel=${o.workers}`);
-  if (o.shard) args.push(`--shard=${o.shard}`);
   // Only on request (pnpm test:timings): runs in parallel would overwrite each other's durations.
-  else if (o.updateTimings) args.push('--update-timings');
+  if (o.updateTimings) args.push('--update-timings');
   if (o.junit) args.push('--reporter=junit', `--reporter-outfile=${o.junit}`);
   args.push(...(o.extra ?? []), ...files.map((f) => './' + f));
   return new Promise((done) => {
@@ -70,6 +69,35 @@ export function recordUnloaded(report: string, files: string[]): string[] {
   });
   writeFileSync(report, text.replace(/<\/testsuites>\s*$/, suites.join('\n') + '\n</testsuites>\n'));
   return missing;
+}
+
+/**
+ * The files of shard `index` (1-based) of `count`: every file goes to the shard with the least recorded time so
+ * far, slowest first, so the shards finish together. Computed here rather than by `bun test --shard`, so the run
+ * knows which files it was given, and a file that fails to load is recorded as failed (recordUnloaded).
+ */
+export function shardFiles(files: string[], index: number, count: number, durations: Record<string, number>): string[] {
+  const known = files
+    .map((f) => durations[f])
+    .filter((d): d is number => typeof d === 'number')
+    .sort((a, b) => a - b);
+  const median = known.length ? known[Math.floor(known.length / 2)]! : 1;
+  const ms = (f: string) => durations[f] ?? median;
+  const shards = Array.from({ length: count }, () => ({ total: 0, files: [] as string[] }));
+  for (const f of [...files].sort((a, b) => ms(b) - ms(a) || (a < b ? -1 : 1))) {
+    const least = shards.reduce((m, sh) => (sh.total < m.total ? sh : m));
+    least.files.push(f);
+    least.total += ms(f);
+  }
+  return shards[index - 1]!.files.sort();
+}
+
+function recordedDurations(): Record<string, number> {
+  try {
+    return (JSON.parse(readFileSync(join(root, 'verification', 'test-timings.json'), 'utf8')) as { files: Record<string, number> }).files;
+  } catch {
+    return {};
+  }
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -131,19 +159,23 @@ async function main(argv: string[]): Promise<number> {
   let code = 0;
   try {
     if ([...groups.values()].some((g) => g.variants)) await prebuildVariants({ log: (line) => process.stderr.write(line + '\n') });
+    const [shardIndex, shardCount] = shard ? shard.split('/').map(Number) : [1, 1];
+    if (!Number.isInteger(shardIndex) || !Number.isInteger(shardCount) || shardIndex! < 1 || shardIndex! > shardCount!) throw new Error(`--shard takes i/n with 1 <= i <= n, not ${shard}`);
+    const durations = recordedDurations();
     for (const [key, g] of groups) {
       // One report per bun process: <name>.xml, or <name>-rest.xml and <name>-e2e.xml when both run.
       const out = junit && groups.size > 1 ? junit.replace(/\.xml$/, `-${key}.xml`) : junit;
-      const rc = await runBun(g.files, {
+      const files = shardCount === 1 ? g.files : shardFiles(g.files, shardIndex!, shardCount!, durations);
+      if (!files.length) continue;
+      const rc = await runBun(files, {
         timeout: TIMEOUT[key],
         workers: g.workers,
         extra: g.extra,
         updateTimings: argv.includes('--update-timings'),
         ...(out ? { junit: out } : {}),
-        ...(shard ? { shard } : {}),
       });
       if (out) {
-        const unloaded = recordUnloaded(out, shard ? [] : g.files);
+        const unloaded = recordUnloaded(out, files);
         if (unloaded.length) {
           process.stderr.write(`did not load (recorded as failed in ${out}): ${unloaded.join(', ')}\n`);
           code ||= 1;

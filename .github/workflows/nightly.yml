@@ -100,12 +100,19 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - name: Restore the incremental mutation state
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: verification/reports/stryker-incremental.json
-          key: stryker-incremental-${{ github.sha }}
+          key: stryker-incremental-${{ github.run_id }}
           restore-keys: stryker-incremental-
       - run: pnpm mutation
+      # Saved also when the score is under the threshold, so the next night starts from this run's results.
+      - name: Save the incremental mutation state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: verification/reports/stryker-incremental.json
+          key: stryker-incremental-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -96,7 +96,16 @@ async function live(variant: string, route: string): Promise<Running> {
   // DASH-003 watches a review's stages change on an open page. Each browser execution waits a second first, so the
   // review cannot finish before the page has loaded (on a fast runner it did, and there was nothing left to see).
   const chromium = localChromiumProvider();
-  const paced: BrowserProvider = { ...chromium, execute: async (request) => (await new Promise((r) => setTimeout(r, 1000)), chromium.execute(request)) };
+  let closed = false;
+  const paced: BrowserProvider = {
+    ...chromium,
+    execute: async (request) => {
+      await new Promise((r) => setTimeout(r, 1000));
+      // A review still running when the backend closes must not relaunch the browser it just closed.
+      if (closed) throw new Error('the test backend is closed');
+      return chromium.execute(request);
+    },
+  };
   const engine = await createLocalEngine({
     repository,
     configVersion: 'test',
@@ -110,7 +119,10 @@ async function live(variant: string, route: string): Promise<Running> {
     info: { url: server.url, token: server.token, repository, reviewId: null, prNumber: pr.number },
     engine,
     server,
-    close: async () => void (await Promise.all([server.close(), engine.close(), production.close(), preview.close(), chromium.close()])),
+    close: async () => {
+      closed = true;
+      await Promise.all([server.close(), engine.close(), production.close(), preview.close(), chromium.close()]);
+    },
   };
 }
 
