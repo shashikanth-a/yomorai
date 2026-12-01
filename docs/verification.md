@@ -227,7 +227,13 @@ files whose imports, transitively, or named entry points reach a changed file,
 and the Playwright suites, TLC and the mutations only when their paths changed.
 Documentation alone runs no tests. A changed file that no test reaches, and any
 change to the toolchain (package manifests, the lockfile, TypeScript or test
-configuration, the workflows), runs everything. Pushes to `main` and releases
-always run everything, and only they produce release evidence. The e2e shards
+configuration, the workflows), runs everything. A push to `main` is compared
+with the commit before it the same way: a merged pull request already passed
+on exactly that code, since branch protection requires it to be up to date.
+CI runs everything every night (the safety net under the selection), and a
+release runs every gate again from scratch; releases alone produce release
+evidence. The non-e2e suites run as two parallel jobs and the e2e suite as
+three, cut by recorded file durations; the landing page's content and its
+timing measurements run as two jobs side by side. The e2e shards
 are cut by recorded file durations (`verification/test-timings.json`,
 refreshed by `pnpm test:timings`).
