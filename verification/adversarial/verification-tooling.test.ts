@@ -6,7 +6,7 @@
  * the repository's own reports.
  */
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -238,11 +238,23 @@ describe('requirement status under attack', () => {
 
 /* ----------------------------------------------------- the TLC runner */
 
+/**
+ * The repository's TLC jar, downloaded and checksum-verified by the runner itself on first use (a fresh checkout,
+ * such as a CI job, has none; the copies below link to it).
+ */
+function ensureTlcJar(): void {
+  if (existsSync(join(root, 'formal/.tools/tla2tools.jar'))) return;
+  const report = join(fresh('tlc-jar'), 'tlc.json');
+  const r = spawnSync('bash', [join(root, 'formal/run-tlc.sh')], { encoding: 'utf8', timeout: 240_000, env: { ...process.env, TLC_MODELS: 'selftest:Trivial', TLC_REPORT: report } });
+  if (!existsSync(join(root, 'formal/.tools/tla2tools.jar'))) throw new Error('could not fetch the TLC jar: ' + (r.stderr || r.stdout).slice(-600));
+}
+
 /** A copy of formal/ with the given models, the real runner and the real (checksummed) TLC jar. */
 function formalCopy(models: [dir: string, module: string][], edit?: (dir: string) => void): string {
   const dir = fresh('formal');
   copy(join(root, 'formal/run-tlc.sh'), join(dir, 'formal/run-tlc.sh'));
   mkdirSync(join(dir, 'formal/.tools'), { recursive: true });
+  ensureTlcJar();
   symlinkSync(join(root, 'formal/.tools/tla2tools.jar'), join(dir, 'formal/.tools/tla2tools.jar'));
   for (const [model, module] of models) {
     for (const f of ['MC.cfg', 'MC_bug.cfg', `${module}.tla`]) copy(join(root, 'formal', model, f), join(dir, 'formal', model, f));

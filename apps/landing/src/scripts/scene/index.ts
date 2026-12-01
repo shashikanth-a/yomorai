@@ -108,7 +108,13 @@ export async function start(): Promise<void> {
   const canvas = $<HTMLCanvasElement>('#gl');
   if (!canvas) return;
   const narrowMQ = matchMedia('(max-width: 699px)');
-  if (!canvas.getContext('webgl2', { antialias: false, alpha: true })) throw new Error('WebGL2 is not available');
+  const probe = canvas.getContext('webgl2', { antialias: false, alpha: true });
+  if (!probe) throw new Error('WebGL2 is not available');
+  // A software rasteriser (no GPU: some VMs, remote desktops, CI runners) draws the scenes on the main thread and
+  // freezes the page for seconds; the stills say the same thing. `?gl=force` keeps the scenes (tests, the curious).
+  const info = probe.getExtension('WEBGL_debug_renderer_info');
+  const rasteriser = info ? String(probe.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+  if (/swiftshader|llvmpipe|softpipe|software/i.test(rasteriser) && new URLSearchParams(location.search).get('gl') !== 'force') throw new Error('software WebGL (' + rasteriser + ')');
   const renderer = new WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' });
   const dpr = Math.min(devicePixelRatio || 1, narrowMQ.matches ? 1.5 : 2);
   renderer.setPixelRatio(dpr);

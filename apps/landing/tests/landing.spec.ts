@@ -317,7 +317,7 @@ test('[LAND-005] colour tokens meet the contrast ratios in the design table', ()
 
 test.describe('scenes', { tag: '@timing' }, () => {
   test('[LAND-006] the shared WebGL canvas draws the capture scene and holds its frame rate', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/?gl=force'); // the scenes, also on a runner without a GPU
     await page.evaluate('(() => { const el = document.querySelector("[data-pin]"); scrollTo(0, el.getBoundingClientRect().top + scrollY - 56); })()');
     await expect(page.locator('html')).toHaveAttribute('data-gl', 'on', { timeout: 30_000 });
     expect(await page.locator('canvas#gl').count()).toBe(1);
@@ -350,7 +350,7 @@ test.describe('scenes', { tag: '@timing' }, () => {
   });
 
   test('[LAND-006] capture: the timeline follows the scroll continuously, and the rail with it', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/?gl=force'); // the scenes, also on a runner without a GPU
     await page.evaluate('(() => { const el = document.querySelector("[data-pin]"); scrollTo(0, el.getBoundingClientRect().top + scrollY - 56); })()');
     await expect(page.locator('html')).toHaveAttribute('data-gl', 'on', { timeout: 30_000 });
     const samples: { s: number; p: number; k: string; cam: string; top: number }[] = [];
@@ -359,19 +359,15 @@ test.describe('scenes', { tag: '@timing' }, () => {
       await page.evaluate(
         `(() => { const el = document.querySelector("[data-pin]"); const hd = document.querySelector(".site-head").offsetHeight; const top = el.getBoundingClientRect().top + scrollY - hd; scrollTo(0, top + ${s} * (el.offsetHeight - (innerHeight - hd))); })()`,
       );
-      // The timeline eases towards the scroll position; read it once it has settled (a fixed wait was too short on
-      // a CI runner rendering without a GPU).
-      await page.waitForTimeout(300);
+      // The timeline eases towards the scroll position: wait until the scroll trigger has taken this scroll (its
+      // target is at s), then until the timeline has arrived there. A fixed wait was too short on a runner rendering
+      // without a GPU; a timeline that does not follow the scroll still fails here, by timing out.
       await expect
-        .poll(
-          async () => {
-            const a = (await page.evaluate('window.__yomorai.progress()')) as number;
-            await page.waitForTimeout(150);
-            return Math.abs(((await page.evaluate('window.__yomorai.progress()')) as number) - a);
-          },
-          { timeout: 10_000 },
-        )
-        .toBeLessThan(0.0005);
+        .poll(() => page.evaluate(`(() => { const y = window.__yomorai; const t = y.scrollProgress(); return Math.abs(t - ${s}) < 0.01 && Math.abs(y.progress() - t) < 0.002; })()`), {
+          timeout: 15_000,
+          message: `the timeline reaches the scroll position ${s.toFixed(2)}`,
+        })
+        .toBe(true);
       samples.push(
         (await page.evaluate(
           `(() => { const y = window.__yomorai; const c = y.capture.camera.position; return { s: ${s}, p: y.progress(), k: document.querySelector('.rail-item[data-on="true"]').dataset.key, cam: c.x.toFixed(3) + ',' + c.y.toFixed(3) + ',' + c.z.toFixed(3), top: document.querySelector('[data-stage="capture"]').getBoundingClientRect().top }; })()`,
@@ -438,7 +434,7 @@ test.describe('scenes while scrolling', { tag: '@timing' }, () => {
     test(`[LAND-005] no 3D stage overlaps another chapter while scrolling (${v.width}×${v.height})`, async ({ page }) => {
       test.setTimeout(240_000);
       await page.setViewportSize(v);
-      await page.goto('/');
+      await page.goto('/?gl=force'); // the scenes, also on a runner without a GPU
       await expect(page.locator('html')).toHaveAttribute('data-mode', 'live');
       await page.mouse.move(v.width / 2, v.height / 2);
       const problems: string[] = [];
