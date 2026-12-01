@@ -40,7 +40,7 @@ Total length target: 7–8 viewport heights on desktop. Each chapter is one stag
 
 - Left: wordmark `yomorai` (lower case, grotesk, with a two-slab glyph).
 - Centre: **run ticker** — `PR #<n> · INTENT · CAPTURE · COMPARE · CLASSIFY · REPORT` with a strip of tick marks that fills as the page scrolls. The PR number and title are those of the real sample-app run. Each label is an anchor link; the strip is `aria-hidden` and the labels form a `<nav aria-label="Chapters">` with `aria-current`.
-- Right: `Docs`, `GitHub`, **Evidence Mode** (`<button aria-pressed>`), primary CTA **Self-host it**.
+- Right: `Docs`; `GitHub` as the GitHub mark and label in a hairline pill; **Evidence Mode** (`<button aria-pressed>`); primary CTA **Self-host it**, bone with depth (a light gradient, an inner shadow and a dark arrow chip). Signal never colours a call to action: it means "the PR did not intend this".
 - Below 900px: ticker collapses to the current chapter name plus a thin progress line; nav moves into a sheet.
 
 ### 2.1 Hero — "the specimens"
