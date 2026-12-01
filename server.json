@@ -3,7 +3,7 @@
   "name": "io.github.shashikanth-a/yomorai",
   "title": "Yomorai",
   "description": "Review a frontend change in real browsers: what it changed, what it broke, what was intended.",
-  "websiteUrl": "https://yomorai.pages.dev",
+  "websiteUrl": "https://yomorai.com",
   "repository": { "url": "https://github.com/shashikanth-a/yomorai", "source": "github" },
   "version": "0.0.2",
   "packages": [

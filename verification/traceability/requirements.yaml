@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 196
+count: 197
 critical: 71
 requirements:
   - id: AUDIT-001
@@ -1614,6 +1614,29 @@ requirements:
         ref: "[LAND-006]"
     tasks:
       - "22.5"
+  - id: LAND-007
+    title: Discovery by search engines, link previews and agents
+    capability: landing-site
+    critical: false
+    statement: The page SHALL declare one canonical address, derived from the build's site URL. It SHALL carry Open Graph and Twitter/X card metadata whose URL is that canonical address and whose image is a 1200×630 preview served by the site, plus schema.org `SoftwareApplication` data naming the canonical address. The site SHALL serve `robots.txt`, a sitemap, `llms.txt` and `/.well-known/security.txt`. Every absolute address in them SHALL derive from the same site URL.
+    spec: openspec/changes/landing-discovery/specs/landing-site/spec.md
+    acceptance:
+      - A link is shared
+      - A fork builds its own site
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LAND-007]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[LAND-007]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
   - id: MCP-001
     title: Tool set
     capability: mcp-server

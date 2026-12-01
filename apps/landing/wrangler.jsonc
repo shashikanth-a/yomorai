@@ -1,5 +1,5 @@
 {
-  // Cloudflare Pages project (yomorai.pages.dev): `pnpm --filter @yomorai/landing deploy:pages`, which builds and runs
+  // Cloudflare Pages project (yomorai.pages.dev, served at yomorai.com): `pnpm --filter @yomorai/landing deploy:pages`, which builds and runs
   // `wrangler pages deploy`. Static files only.
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "yomorai",

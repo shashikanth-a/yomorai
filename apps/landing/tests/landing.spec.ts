@@ -78,6 +78,29 @@ test('[LAND-001] the page covers the required content', async ({ page }) => {
   await expect(page.locator('#report .md h3').first()).toBeAttached();
 });
 
+test('[LAND-007] the page carries its canonical address, a link preview, structured data, and files for crawlers and agents', async ({ page, request }) => {
+  await page.goto('/');
+  const meta = (sel: string) => page.locator(sel).first().getAttribute('content');
+  const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
+  expect(canonical).toMatch(/^https:\/\/[^/]+\/$/);
+  expect(await meta('meta[property="og:url"]')).toBe(canonical);
+  expect(await meta('meta[property="og:image"]')).toBe(canonical + 'og.png');
+  expect(await meta('meta[name="twitter:card"]')).toBe('summary_large_image');
+  for (const sel of ['meta[property="og:title"]', 'meta[property="og:description"]', 'meta[property="og:image:alt"]', 'meta[name="twitter:image"]']) expect(await meta(sel), sel).toBeTruthy();
+  const data = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent())!) as Record<string, unknown>;
+  expect(data).toMatchObject({ '@type': 'SoftwareApplication', name: 'Yomorai', url: canonical });
+  // The preview image is 1200×630, and every discovery file is served.
+  const og = await request.get('/og.png');
+  expect(og.status()).toBe(200);
+  const png = await og.body();
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+  for (const path of ['/robots.txt', '/sitemap.xml', '/llms.txt', '/.well-known/security.txt']) expect((await request.get(path)).status(), path).toBe(200);
+  // Every absolute address in them is this build's site, never another domain.
+  expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: ' + canonical + 'sitemap.xml');
+  expect(await (await request.get('/sitemap.xml')).text()).toContain('<loc>' + canonical + '</loc>');
+  expect(await (await request.get('/.well-known/security.txt')).text()).toContain('Canonical: ' + canonical + '.well-known/security.txt');
+});
+
 test('[LAND-003] every review id, SHA and PR title on the page resolves to the provenance manifest', async ({ page }) => {
   await page.goto('/');
   const text = await page.locator('body').innerText();

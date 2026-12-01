@@ -59,4 +59,4 @@ Native scroll only. Pinning is `position: sticky` and the scene follows the scro
 
 ## Deploy
 
-`wrangler.jsonc` is the Cloudflare Pages project `yomorai` (yomorai.pages.dev): `pnpm --filter @yomorai/landing deploy:pages` builds and runs `wrangler pages deploy`.
+`wrangler.jsonc` is the Cloudflare Pages project `yomorai` (yomorai.pages.dev, served at yomorai.com): `pnpm --filter @yomorai/landing deploy:pages` builds and runs `wrangler pages deploy`.

@@ -163,6 +163,27 @@ const faq: [string, string[]][] = [
 ];
 const title = 'Yomorai — know what your pull request actually changed';
 const description = `Yomorai reads a PR's intent, runs production and the preview side by side in real browsers, and reports only what the PR didn't mean to change — with the evidence attached. Open source, MIT, runs in your account.`;
+/** The site's canonical address (astro.config.mjs `site`; PUBLIC_SITE_URL overrides it). */
+const site = new URL('/', Astro.site).href;
+const ogImage = new URL('/og.png', site).href;
+/** schema.org metadata for search engines and agents: what Yomorai is, where its code and package are. */
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'Yomorai',
+  url: site,
+  description,
+  applicationCategory: 'DeveloperApplication',
+  operatingSystem: 'Linux, macOS, Windows (Node.js 26.12+); Cloudflare Workers',
+  license: 'https://opensource.org/licenses/MIT',
+  isAccessibleForFree: true,
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  codeRepository: repoUrl,
+  downloadUrl: 'https://www.npmjs.com/package/yomorai',
+  installUrl: docs.quick,
+  softwareHelp: repoUrl + '#readme',
+  image: ogImage,
+};
 const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
 ---
 <!doctype html>
@@ -174,9 +195,25 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
     <meta name="description" content={description} />
     <meta name="theme-color" content="#07090B" />
     <meta name="color-scheme" content="dark" />
+    <link rel="canonical" href={site} />
+    <meta name="robots" content="index, follow" />
+    <meta property="og:site_name" content="Yomorai" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
+    <meta property="og:url" content={site} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Yomorai: know what your pull request actually changed. Production and preview side by side, with findings." />
+    <meta property="og:locale" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImage} />
+    <meta name="twitter:image:alt" content="Yomorai: know what your pull request actually changed." />
+    <link rel="alternate" type="text/plain" title="llms.txt" href="/llms.txt" />
+    <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
     <link rel="preload" href="/fonts/instrument-serif-regular.woff2" as="font" type="font/woff2" crossorigin />

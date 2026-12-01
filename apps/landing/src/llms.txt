@@ -2,11 +2,13 @@
 
 > Open-source, self-hosted, intent-aware frontend pull-request review. Yomorai opens production and a pull request's preview deployment in real browsers, compares pixels, DOM, accessibility, behaviour, runtime errors and Lighthouse metrics, and classifies every difference as an intended change, a confirmed regression, an unintended change, an environmental difference or inconclusive. A deterministic gate, not a model, decides each classification. MIT licence.
 
+Site: https://yomorai.com · Source: https://github.com/shashikanth-a/yomorai · npm: https://www.npmjs.com/package/yomorai · MCP Registry: `io.github.shashikanth-a/yomorai`
+
 ## Install
 
 - CLI: `npx yomorai install-browser` once (the Chromium build its Playwright expects), then `npx yomorai review --production <url> --preview <url>`. Exit code 0 clean, 1 regressions, 2 input error, 3 incomplete. `--json` for machine-readable output.
-- MCP server for coding agents: `{"mcpServers": {"yomorai": {"command": "npx", "args": ["-y", "yomorai", "mcp"]}}}`. Tools include `verify_change` (compare a baseline and a changed build) and `get_finding_evidence`.
-- On every pull request: the GitHub Action, or self-hosting on Cloudflare from a clone of the repository (`node apps/cli/src/bin.ts init --cloudflare` walks through it).
+- MCP server for coding agents (listed in the MCP Registry as `io.github.shashikanth-a/yomorai`): `{"mcpServers": {"yomorai": {"command": "npx", "args": ["-y", "yomorai", "mcp"]}}}`. Tools include `verify_change` (compare a baseline and a changed build) and `get_finding_evidence`.
+- On every pull request: the GitHub Action (`uses: shashikanth-a/yomorai@v0.0.2`), the Docker image `ghcr.io/shashikanth-a/yomorai` for other CI, or self-hosting on Cloudflare from a clone of the repository (`node apps/cli/src/bin.ts init --cloudflare` walks through it).
 
 ## Docs
 

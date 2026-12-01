@@ -11,6 +11,8 @@ const TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.xml': 'application/xml; charset=utf-8',
   '.avif': 'image/avif',
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
