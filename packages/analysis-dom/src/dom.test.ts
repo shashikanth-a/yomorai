@@ -91,6 +91,23 @@ describe('compareDom', () => {
     expect((big.addedPaths as string[]).length).toBe(MAX_COUNTED_PATHS);
   });
 
+  it('[CLASS-021] a count from a truncated snapshot is marked incomplete, so it cannot be linked as an aggregate', () => {
+    const preview = [...page, { tag: 'div', path: 'body/div[1]' }];
+    expect(run(page, preview).observations[0]!.completeness).toBe(1);
+    for (const truncated of ['production', 'preview'] as const) {
+      const r = compareDom({
+        production: snapshot(page, { truncated: truncated === 'production' }),
+        preview: snapshot(preview, { truncated: truncated === 'preview' }),
+        context: CONTEXT,
+        evidence: EVIDENCE,
+        idPrefix: 'dom',
+      });
+      const counted = r.observations.find((o) => o.kind === 'structure_change')!;
+      expect(counted.completeness).toBe(0.5);
+      expect(r.gaps.map((g) => g.environment)).toEqual([truncated]);
+    }
+  });
+
   it('[CLASS-004] returns a gap and no observation when a snapshot is missing', () => {
     const r = compareDom({ production: snapshot(page), preview: null, context: CONTEXT, evidence: EVIDENCE, idPrefix: 'dom' });
     expect(r.observations).toEqual([]);

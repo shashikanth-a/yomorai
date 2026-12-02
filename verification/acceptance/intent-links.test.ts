@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding, ReviewReport } from '@yomorai/schemas';
 import { renderComment } from '@yomorai/reporting';
-import { BODY_QUOTING_NOTE, BODY_WITHOUT_NOTE, downLinker, NOTE, scriptedLinker, SHIFT, TIDRU_BODY, tidruReview, trialReview } from './hero-note-trial.ts';
+import { quoteOrigin } from '@yomorai/core';
+import { BODY_QUOTING_NOTE, BODY_WITHOUT_NOTE, downLinker, INVENTED_STATEMENT, NOTE, scriptedLinker, SHIFT, TIDRU_BODY, TIDRU_TITLE, tidruReview, trialReview } from './hero-note-trial.ts';
 
 /**
  * The hosted trial's review, end to end through the engine (CLASS-017, CLASS-018, CLASS-019, CLASS-020):
@@ -313,13 +314,33 @@ describe('the Tidru trial', () => {
     }
     // The note intended only through a model's link: a model link never makes another difference intended.
     const body = TIDRU_BODY.replace(/: "Free while in beta &middot; No credit card"/, '');
+    // The model's item for the description's first sentence: I-3, after the title's item and the stylesheet's.
     const linker = scriptedLinker((_req, text) => {
       const note = [...text.matchAll(/"findingId": "(F-\d+)",\n\s*"category": "[a-z]+",\n\s*"kind": "added_element"/g)].map((m) => m[1]!);
-      return { links: note.map((id) => ({ findingId: id, intentItemId: 'I-4', quote: "Adds a short note under the hero's", elementRef: NOTE })) };
+      return { links: note.map((id) => ({ findingId: id, intentItemId: 'I-3', quote: "Adds a short note under the hero's", elementRef: NOTE })) };
     });
     const viaModel = (await tidruReview({ body, linker })).outcome.report!;
     expect(noteFindings(viaModel).every((f) => f.intentLink?.method === 'model')).toBe(true);
     for (const f of counts(viaModel)) expect(f.classification).not.toBe('intended_change');
+  });
+
+  it("[INTENT-007] the trial's model states only what the description says; an item it invents is recorded and shown as not the author's", async () => {
+    const faithful = (await tidruReview()).outcome.report!;
+    const model = faithful.intent!.items.filter((i) => i.source === 'model');
+    expect(model.map((i) => i.statement)).not.toContain(INVENTED_STATEMENT);
+    for (const i of model) {
+      expect(i.basis).toBe('description');
+      expect(quoteOrigin(i.quote!, { title: TIDRU_TITLE, body: TIDRU_BODY, files: [] })).toBe('author');
+    }
+    // A model that claims the description says scrolling becomes smooth: no such sentence, so not the author's.
+    const invented = (await tidruReview({ invent: true })).outcome.report!;
+    const item = invented.intent!.items.find((i) => i.statement === INVENTED_STATEMENT)!;
+    expect(item).toMatchObject({ source: 'model', basis: 'inferred' });
+    const comment = renderComment(invented);
+    expect(comment).toContain('In\\-page scrolling becomes smooth');
+    expect(comment).not.toMatch(/Intended change: In\\-page scrolling/);
+    // Nothing the gate decides rests on it: no finding cites the invented item.
+    expect(invented.findings.filter((f) => f.intentRef === item.id)).toEqual([]);
   });
 
   it('[INTENT-011] the uncertainty diagnostics are sentences with an audience: questions about the analysis are internal, the build-script question is for the author', async () => {

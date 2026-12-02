@@ -17,6 +17,10 @@ ID INTENT-007 (critical). Every intent item SHALL record its source (`title`, `d
 - **WHEN** the intent is built for a pull request titled "Tidy the cart summary" that edits `src/styles/cart.css`
 - **THEN** the title item has source `title` and quote "Tidy the cart summary", and the style item has source `diff` and quote `src/styles/cart.css`
 
+#### Scenario: Model invents what the author said
+- **WHEN** a model returns "In-page scrolling becomes smooth" with basis `description` and the quote "Also makes in-page scrolling smooth", and the description says nothing about scrolling
+- **THEN** the item is recorded with basis `inferred`, and the review comment does not show it as an intended change
+
 #### Scenario: Model claims a deterministic source
 - **WHEN** a model's intent output gives an item `source: "title"`
 - **THEN** the output fails schema validation and is treated as invalid model output

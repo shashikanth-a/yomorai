@@ -12,8 +12,12 @@ export const IntentItem = z.strictObject({
   id: Id,
   kind: z.enum(['intended_change', 'expected_visual_change', 'expected_functional_change', 'must_remain_unchanged', 'invariant']),
   statement: z.string().min(1),
-  /** Where the item came from in the PR, quoted or summarized. */
-  basis: z.enum(['title', 'description', 'labels', 'diff', 'configuration']),
+  /**
+   * Where the item came from in the PR, quoted or summarized. `inferred`: a model's reading that rests on no
+   * text of the pull request; a model item that claims the author's text without quoting it gets this basis
+   * (INTENT-007), so no reader takes it for the author's words.
+   */
+  basis: z.enum(['title', 'description', 'labels', 'diff', 'configuration', 'inferred']),
   /**
    * Who produced the item (INTENT-007): a deterministic derivation from the
    * title, description, diff or configuration, or a model. A record without

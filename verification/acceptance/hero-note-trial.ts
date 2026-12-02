@@ -10,7 +10,7 @@
  * it may reach that section (CLASS-019: no production drift).
  */
 import { encodePng } from '@yomorai/analysis-visual';
-import { ManualClock, SequentialIds, type BrowserProvider, type ExecutionRequest, type ExecutionResult, type ModelProvider, type ModelRequest } from '@yomorai/core';
+import { ManualClock, SequentialIds, quoteOrigin, type BrowserProvider, type ExecutionRequest, type ExecutionResult, type ModelProvider, type ModelRequest } from '@yomorai/core';
 import { RepoConfig, YomoraiError, type Category, type ChangedFile, type DomNode, type DomSnapshot, type PullRequestInfo } from '@yomorai/schemas';
 import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
 
@@ -154,15 +154,23 @@ export const BODY_WITHOUT_NOTE = [
   'Also makes in-page scrolling smooth.',
 ].join('\n');
 
-/** The intent items the trial's model produced (I-1 is the title's, derived without a model). */
-export function intentReply(body: string, openQuestions: string[] = []): string {
+/** The smooth-scrolling item: grounded in the bodies that say "Also makes in-page scrolling smooth.", invented otherwise. */
+export const INVENTED_STATEMENT = 'In-page scrolling becomes smooth.';
+
+/**
+ * The intent items the trial's model produced (I-1 is the title's, derived without a model): of the items below,
+ * those whose quote the description really contains, as a faithful model returns them. `invent` keeps the
+ * smooth-scrolling item even when the description says nothing about scrolling, as a model that invents one would
+ * (INTENT-007: the record must not present it as the author's).
+ */
+export function intentReply(body: string, openQuestions: string[] = [], opts: { invent?: boolean } = {}): string {
   const first = body.split('\n')[0]!;
-  return JSON.stringify({
-    summary: 'Adds a short beta note under the hero buttons and smooths in-page scrolling.',
-    items: [
+  const grounded = (quote: string) => quoteOrigin(quote, { title: '', body, files: [] }) === 'author';
+  const items = (
+    [
       {
         kind: 'intended_change',
-        statement: 'In-page scrolling becomes smooth.',
+        statement: INVENTED_STATEMENT,
         basis: 'description',
         quote: 'Also makes in-page scrolling smooth',
         routes: [],
@@ -187,7 +195,11 @@ export function intentReply(body: string, openQuestions: string[] = []): string 
         components: [],
         categories: ['visual'],
       },
-    ],
+    ] as const
+  ).filter((item) => grounded(item.quote) || (opts.invent === true && item.statement === INVENTED_STATEMENT));
+  return JSON.stringify({
+    summary: items.some((i) => i.statement === INVENTED_STATEMENT) ? 'Adds a short beta note under the hero buttons and smooths in-page scrolling.' : 'Adds a short beta note under the hero buttons.',
+    items,
     uncertainty: { level: 'medium', reasons: ['Application files changed but no route could be linked to them.'], openQuestions },
     speculativeRoutes: [],
   });
@@ -200,7 +212,7 @@ const textOf = (r: ModelRequest) =>
     .join('\n');
 
 /** The trial's reasoning model: the intent items above, and "unintended" for every difference it is shown. */
-export function trialReasoner(body: string, regressionKinds: readonly string[] = [], openQuestions: string[] = []): ModelProvider & { requests: ModelRequest[] } {
+export function trialReasoner(body: string, regressionKinds: readonly string[] = [], openQuestions: string[] = [], opts: { invent?: boolean } = {}): ModelProvider & { requests: ModelRequest[] } {
   const requests: ModelRequest[] = [];
   return {
     provider: 'scripted',
@@ -209,7 +221,7 @@ export function trialReasoner(body: string, regressionKinds: readonly string[] =
     async complete(request: ModelRequest) {
       requests.push(request);
       if (request.system.includes('state what this pull request intends'))
-        return { text: intentReply(body, openQuestions), model: 'scripted-reasoner', usage: { inputTokens: 400, outputTokens: 200 } };
+        return { text: intentReply(body, openQuestions, opts), model: 'scripted-reasoner', usage: { inputTokens: 400, outputTokens: 200 } };
       const ids = [...textOf(request).matchAll(/"id": "(O-\d+)"/g)].map((m) => m[1]!);
       // The kind the request shows for each observation, for a classifier that calls some kinds regressions.
       const kinds = new Map([...textOf(request).matchAll(/"id": "(O-\d+)",[^}]*?"kind": "([a-z_]+)"/g)].map((m) => [m[1]!, m[2]!]));
@@ -301,6 +313,8 @@ export async function trialReview(opts: {
   stray?: boolean;
   /** Open questions the intent model asks. */
   modelQuestions?: string[];
+  /** The intent model also returns an item the description does not support (INTENT-007). */
+  invent?: boolean;
 }) {
   const engine = await createLocalEngine({
     repository: 'acme/atlas',
@@ -308,7 +322,9 @@ export async function trialReview(opts: {
     ...(opts.signedIn ? { auth: { stateFor: async (i: { baseUrl: string }) => ({ origins: [i.baseUrl], storageState: { cookies: [], origins: [] } }) } } : {}),
     configVersion: 'test',
     browser: heroBrowser({ drift: opts.drift ?? true, stray: opts.stray ?? false }),
-    models: opts.noModels ? {} : { reasoning: trialReasoner(opts.body, opts.regressionKinds, opts.modelQuestions), linker: opts.linker ?? null, linkerFallback: opts.linkerFallback ?? null },
+    models: opts.noModels
+      ? {}
+      : { reasoning: trialReasoner(opts.body, opts.regressionKinds, opts.modelQuestions, { invent: opts.invent ?? false }), linker: opts.linker ?? null, linkerFallback: opts.linkerFallback ?? null },
     clock: new ManualClock(),
     ids: new SequentialIds(),
     actor: 'local:test',
@@ -429,7 +445,7 @@ export const TIDRU_FILES: Record<string, string> = {
 };
 
 /** The Tidru review: visual and DOM analyses, no production drift on the page. */
-export function tidruReview(opts: { linker?: ModelProvider | null; noModels?: boolean; stray?: boolean; body?: string } = {}) {
+export function tidruReview(opts: { linker?: ModelProvider | null; noModels?: boolean; stray?: boolean; body?: string; invent?: boolean } = {}) {
   return trialReview({
     body: opts.body ?? TIDRU_BODY,
     title: TIDRU_TITLE,
@@ -445,5 +461,6 @@ export function tidruReview(opts: { linker?: ModelProvider | null; noModels?: bo
     ...(opts.linker !== undefined ? { linker: opts.linker } : {}),
     ...(opts.noModels ? { noModels: true } : {}),
     ...(opts.stray ? { stray: true } : {}),
+    ...(opts.invent ? { invent: true } : {}),
   });
 }

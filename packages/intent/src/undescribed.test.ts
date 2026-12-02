@@ -3,7 +3,8 @@ import type { ChangedFile, IntentModelOutput, PullRequestInfo } from '@yomorai/s
 import { IntentRecord } from '@yomorai/schemas';
 import type { ImpactAnalysis } from './impact.ts';
 import { audienceOf, buildIntentRecord } from './intent.ts';
-import { areaOf, packageJsonChange, undescribedChanges } from './undescribed.ts';
+import { buildImportGraph } from './source-graph.ts';
+import { affirmedText, areaOf, changedSelectorNames, namesRoutePath, packageJsonChange, undescribedChanges } from './undescribed.ts';
 
 const changed = (path: string, patch?: string, status: ChangedFile['status'] = 'modified'): ChangedFile => ({ path, status, additions: 1, deletions: 1, ...(patch === undefined ? {} : { patch }) });
 const pr = (over: Partial<PullRequestInfo> = {}): PullRequestInfo => ({
@@ -58,22 +59,133 @@ describe('undescribed changes', () => {
     expect(undescribedChanges(pr({ title: 'Tidy spacing', body: 'Changes src/styles/tokens.css.', files: [css] }), impact()).changes).toHaveLength(1);
   });
 
-  it('[INTENT-010] a stylesheet is described through a described component changed with it, else through the class names its changed rules select', () => {
-    // `.zz-strip` names nothing the author wrote; the hero component does.
+  it('[INTENT-010] a stylesheet is described through a described component that imports it or uses its classes, else through the class names its changed rules select', () => {
+    // `.zz-strip` names nothing the author wrote; the hero component uses the class in its patch.
     const css = changed('src/index.css', CSS_PATCH('zz-strip'));
+    const heroUsing = changed('src/scroll.tsx', '@@ -8,3 +8,4 @@ export function HeroZoom() {\n+      <p className="zz-strip">Free</p>');
+    expect(undescribedChanges(pr({ files: [heroUsing, css] }), impact({ affectedComponents: [HERO] })).changes).toEqual([]);
+    // The same component changed without using the class, and no import graph: the stylesheet is its own change.
     const withHero = undescribedChanges(pr({ files: [changed('src/scroll.tsx'), css] }), impact({ affectedComponents: [HERO] }));
-    expect(withHero.changes).toEqual([]);
-    // Without the component, the same stylesheet is undescribed.
+    expect(withHero.changes).toEqual([{ area: 'styles', summary: 'Styles: src/index.css changes.', files: ['src/index.css'] }]);
+    // Without the component, the stylesheet is undescribed.
     expect(undescribedChanges(pr({ files: [css] }), impact()).changes).toEqual([{ area: 'styles', summary: 'Styles: src/index.css changes.', files: ['src/index.css'] }]);
     // Its own class names (`.hero-note`: "note") cover it.
     expect(undescribedChanges(pr({ files: [changed('src/index.css', CSS_PATCH('hero-note'))] }), impact()).changes).toEqual([]);
-    // A component the description does not name does not cover a stylesheet.
+    // A component the description does not name does not cover a stylesheet, even one that uses its class.
     const footer = { file: 'src/Footer.tsx', name: 'SiteFooter', impact: 'direct' as const, changeKind: 'modified' as const };
-    const other = undescribedChanges(pr({ files: [changed('src/Footer.tsx'), css] }), impact({ affectedComponents: [footer] }));
+    const other = undescribedChanges(pr({ files: [changed('src/Footer.tsx', '@@\n+<div className="zz-strip" />'), css] }), impact({ affectedComponents: [footer] }));
     expect(other.changes.map((c) => [c.area, c.files])).toEqual([
       ['application', ['src/Footer.tsx']],
       ['styles', ['src/index.css']],
     ]);
+  });
+
+  it('[INTENT-010] a stylesheet unrelated to the described component stays undescribed; one the component imports is described', () => {
+    const files = {
+      'src/Pricing.tsx': 'import \'./zz-layout.css\';\nexport function Pricing() {\n  return <section className="plans">Plans</section>;\n}\n',
+      'src/zz-layout.css': '.zz-grid {\n  display: grid;\n}\n',
+      'src/styles/global.css': '.btn {\n  border-radius: 4px;\n}\n',
+    };
+    const graph = buildImportGraph(files);
+    const pricing = { file: 'src/Pricing.tsx', name: 'Pricing', impact: 'direct' as const, changeKind: 'added' as const };
+    const global = changed('src/styles/global.css', '@@ -1,3 +1,3 @@ .btn {\n-  border-radius: 2px;\n+  border-radius: 4px;');
+    // `zz-layout.css` and `.zz-grid` name nothing the author wrote: only the import covers the stylesheet.
+    const own = changed('src/zz-layout.css', '@@ -0,0 +1,3 @@\n+.zz-grid {\n+  display: grid;\n+}', 'added');
+    const page = changed('src/Pricing.tsx', undefined, 'added');
+    const r = undescribedChanges(pr({ title: 'Add Pricing page', body: 'Adds the pricing page with the three plans.', files: [page, own, global] }), impact({ affectedComponents: [pricing] }), graph);
+    expect(r.changes).toEqual([{ area: 'styles', summary: 'Styles: src/styles/global.css changes.', files: ['src/styles/global.css'] }]);
+    // A design token the page uses, changed in a stylesheet it does not import: the stylesheet follows the page.
+    const tokenFiles = {
+      ...files,
+      'src/Pricing.tsx': 'export function Pricing() {\n  return <section style={{ color: "var(--zz-accent)" }}>Plans</section>;\n}\n',
+      'src/zz-tokens.css': ':root {\n  --zz-accent: #0a0;\n}\n',
+    };
+    const tokens = changed('src/zz-tokens.css', '@@ -1,3 +1,3 @@ :root {\n-  --zz-accent: #00a;\n+  --zz-accent: #0a0;');
+    const viaToken = undescribedChanges(
+      pr({ title: 'Add Pricing page', body: 'Adds the pricing page with the three plans.', files: [page, tokens, global] }),
+      impact({ affectedComponents: [pricing] }),
+      buildImportGraph(tokenFiles),
+    );
+    expect(viaToken.changes.flatMap((c) => c.files)).toEqual(['src/styles/global.css']);
+    // Without the import graph nothing ties the new stylesheet to the page.
+    const alone = undescribedChanges(pr({ title: 'Add Pricing page', body: 'Adds the pricing page with the three plans.', files: [page, own, global] }), impact({ affectedComponents: [pricing] }));
+    expect(alone.changes.flatMap((c) => c.files)).toEqual(['src/zz-layout.css', 'src/styles/global.css']);
+  });
+
+  it('[INTENT-010] a declaration-only change counts the selector of the rule around it, never colours, urls, numbers or file extensions', () => {
+    expect(changedSelectorNames('@@ -334,7 +334,7 @@ .site-footer {\n-  padding: var(--space-5) 0;\n+  padding: var(--space-6) 0;')).toEqual(['site-footer']);
+    // The rule opens on a context line of the hunk.
+    expect(changedSelectorNames('@@ -10,4 +10,4 @@\n .pricing-banner,\n .pricing-strip {\n-  color: #fff;\n+  color: #abc;\n }')).toEqual(['pricing-banner', 'pricing-strip']);
+    // Declarations name nothing themselves; a closed rule no longer encloses what follows.
+    expect(changedSelectorNames('@@ -1,5 +1,5 @@\n .a {\n }\n-.b { background: url(img/logo.png) #fff; }\n+.b { background: url(img/logo.svg) #ace; width: 1.5em; }')).toEqual(['b']);
+    expect(changedSelectorNames('@@ -1,2 +1,2 @@\n-a[href$=".pdf"]::after { content: "PDF"; }\n+a[href$=".pdf"]::after { content: "pdf"; }')).toEqual([]);
+    expect(changedSelectorNames('@@ -1,1 +1,1 @@\n-.zz-tab[data-target=.zz-panel] { color: red; }\n+.zz-tab[data-target=.zz-panel] { color: blue; }')).toEqual(['zz-tab']);
+    expect(changedSelectorNames('@@ -1,1 +1,1 @@\n-a.zz-link.zz-active > #zz-menu { color: red; }\n+a.zz-link.zz-active > #zz-menu { color: blue; }')).toEqual(['zz-link', 'zz-active', 'zz-menu']);
+    expect(changedSelectorNames('@@ -5,2 +5,3 @@\n   background: url(img/sprite.zz-icon.png)\n+.zz-new {')).toEqual(['zz-new']);
+    expect(changedSelectorNames('@@ -5,2 +5,3 @@\n   content: " .zz-quoted"\n+.zz-new {')).toEqual(['zz-new']);
+    // A hunk that starts inside a rule it does not show: its declarations name nothing, even a last one without `;`.
+    expect(changedSelectorNames('@@ -5,3 +5,4 @@\n   margin: 0;\n   color: #fade\n+.zz-new {')).toEqual(['zz-new']);
+    expect(changedSelectorNames('@@ -5,2 +5,3 @@\n   color: #fff;\n+  outline: 0;\n }')).toEqual([]);
+    // Inside an at-rule the rule's own selector encloses the declaration.
+    expect(changedSelectorNames('@@ -1,4 +1,4 @@ @media (min-width: 40.5em) {\n   .promo-card {\n-    margin: 0;\n+    margin: 1px;')).toEqual(['promo-card']);
+    // The selector names a stylesheet change: "pricing" in the description covers it.
+    const css = changed('src/styles/base.css', '@@ -334,7 +334,7 @@ .pricing-banner {\n-  padding: var(--space-5) 0;\n+  padding: var(--space-6) 0;');
+    expect(undescribedChanges(pr({ title: 'Tidy spacing', body: 'More room around the pricing banner.', files: [css] }), impact()).changes).toEqual([]);
+    expect(undescribedChanges(pr({ title: 'Tidy spacing', body: 'More room around the hero.', files: [css] }), impact()).changes).toHaveLength(1);
+  });
+
+  it('[INTENT-010] common code words name no file; a file name with its extension or a component name of several words does', () => {
+    const service = changed('src/api/userService.ts');
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'Shows the user avatar from the API data in the header.', files: [service] }), impact()).changes).toHaveLength(1);
+    const footer = changed('src/Footer.tsx');
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'Moves the footer links.', files: [footer] }), impact()).changes).toHaveLength(1);
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'Moves the links in Footer.tsx.', files: [footer] }), impact()).changes).toEqual([]);
+    // "UserCard": both words are common, the identifier is not.
+    const card = changed('src/UserCard.tsx');
+    const userCard = { file: 'src/UserCard.tsx', name: 'UserCard', impact: 'direct' as const, changeKind: 'modified' as const };
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'Fixes the user card spacing.', files: [card] }), impact({ affectedComponents: [userCard] })).changes).toHaveLength(1);
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'Fixes UserCard spacing.', files: [card] }), impact({ affectedComponents: [userCard] })).changes).toEqual([]);
+  });
+
+  it('[INTENT-010] a file reaching several routes is described by a route only when the author writes its path', () => {
+    const nav = changed('src/Nav.tsx');
+    const both = impact({
+      affectedRoutes: [
+        { path: '/about', impact: 'direct', justification: ['src/Nav.tsx'], source: 'filesystem' },
+        { path: '/team', impact: 'direct', justification: ['src/Nav.tsx'], source: 'filesystem' },
+      ],
+    });
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'A question about the copy.', files: [nav] }), both).changes).toHaveLength(1);
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'Fixes the heading on /about.', files: [nav] }), both).changes).toEqual([]);
+    // "/about" is not named by a longer path.
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'Fixes the heading on /about-us.', files: [nav] }), both).changes).toHaveLength(1);
+    // One route: its last word is enough.
+    const one = impact({ affectedRoutes: [both.affectedRoutes[0]!] });
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'A question about the copy.', files: [nav] }), one).changes).toEqual([]);
+    expect(namesRoutePath('see /products/42 now', '/products/:id')).toBe(true);
+    expect(namesRoutePath('see /products now', '/products/:id')).toBe(false);
+    expect(namesRoutePath('see / now', '/')).toBe(false);
+  });
+
+  it('[INTENT-010] what the author says the change does not touch names nothing', () => {
+    const footer = changed('src/SiteFooter.tsx');
+    expect(undescribedChanges(pr({ title: 'Tweak', body: "Moves the hero links. It doesn't touch the site footer.", files: [footer] }), impact()).changes).toHaveLength(1);
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'Moves the hero links, not the site footer.', files: [footer] }), impact()).changes).toHaveLength(1);
+    expect(undescribedChanges(pr({ title: 'Tweak', body: "Doesn't touch the hero but moves the site footer.", files: [footer] }), impact()).changes).toEqual([]);
+    const about = changed('src/routes/About.tsx');
+    const reaches = impact({ affectedRoutes: [{ path: '/about', impact: 'direct', justification: ['src/routes/About.tsx'], source: 'filesystem' }] });
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'This is not about the company page.', files: [about] }), reaches).changes).toHaveLength(1);
+    // A negation the author quotes (UI copy) is not the author's own.
+    expect(affirmedText('Adds "No credit card" under the site footer.')).toContain('site footer');
+    expect(affirmedText("Doesn't touch the footer. Moves the header.")).not.toContain('footer');
+  });
+
+  it('[INTENT-010] a route reaches a file through a justification entry equal to its path, not one that starts with it', () => {
+    const a = changed('src/a.ts');
+    const reaches = impact({ affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: ['src/pages/checkout.tsx', 'src/a.tsx'], source: 'filesystem' }] });
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'Fixes checkout totals.', files: [a] }), reaches).changes).toHaveLength(1);
+    const exact = impact({ affectedRoutes: [{ path: '/checkout', impact: 'direct', justification: ['src/pages/checkout.tsx', 'src/a.ts'], source: 'filesystem' }] });
+    expect(undescribedChanges(pr({ title: 'Tweak', body: 'Fixes checkout totals.', files: [a] }), exact).changes).toEqual([]);
   });
 
   it('[INTENT-010] an application file is described by its file name, its component or a route it reaches that the author names', () => {
@@ -164,5 +276,21 @@ describe('uncertainty diagnostics', () => {
     expect(audienceOf('Is the build script change and the new tools/build-id.mjs file intended as part of this PR?')).toBe('author');
     expect(audienceOf('Should the note also appear on the pricing page?')).toBe('author');
     expect(audienceOf('Is the empty state shown when the cart is empty?')).toBe('author');
+  });
+
+  it('[INTENT-011] a model sentence about the analysis that names a subject of the pull request is for the author', () => {
+    // A route, a user-facing flow, a behaviour of the change: the author can answer these.
+    expect(audienceOf('No route for /login enforces auth.')).toBe('author');
+    expect(audienceOf('Affected routes may include the checkout flow, which the description does not mention.')).toBe('author');
+    expect(audienceOf('The change removes deterministic rate limiting from the sign-up form.')).toBe('author');
+    expect(audienceOf('Which routes render the changed HeroZoom component?')).toBe('author');
+    expect(audienceOf('The import graph could not be resolved for src/api/client.ts.')).toBe('author');
+    // A route or identifier made of the analysis's own words is still a subject of the pull request.
+    expect(audienceOf('No route could be linked to /pages/list.')).toBe('author');
+    expect(audienceOf('The changed modules render the routeList component.')).toBe('author');
+    // About the analysis alone: internal.
+    expect(audienceOf('Which routes render the changed modules?')).toBe('internal');
+    expect(audienceOf('The import graph could not be resolved, so the affected routes are speculative.')).toBe('internal');
+    expect(audienceOf('affectedRoutes is empty.')).toBe('internal');
   });
 });
