@@ -23,7 +23,7 @@ import type { RepoSetup } from './repo-core.ts';
  * AUTHZ-006): the comment command, the check-run button and the checkbox of
  * the consolidated comment (GH-006). The one exception is the trust policy
  * (AUTHZ-009), which the agent applies to a new review given the author's
- * permission read here for that head. Execution starts only through
+ * and the sender's (pusher's) permissions read here for that head. Execution starts only through
  * `startExecution`, which checks the approval again (AUTHZ-007).
  */
 
@@ -225,19 +225,25 @@ async function publish(ctx: WebhookContext, p: Prepared, reviewId: string | null
 const POLICY_ACTIONS: ReadonlySet<PullRequestEvent['action']> = new Set(['opened', 'reopened', 'ready_for_review', 'synchronize']);
 
 /**
- * AUTHZ-009: the author's permission, read live from GitHub for this delivery, when the trust policy could
- * approve it: the policy is on, and the head branch is in this repository. Null when it could not be read,
- * which never approves anything.
+ * AUTHZ-009: the permissions of the author and of the delivery's sender (who opened the pull request or pushed
+ * the head), read live from GitHub for this delivery, when the trust policy could approve it: the policy is
+ * on, and the head branch is in this repository. A permission that could not be read is null, which never
+ * approves anything. When the sender is the author, one read serves both.
  */
-async function authorPermission(p: Prepared, repository: string, event: PullRequestEvent, log: Logger): Promise<PullRequestEvent['author']> {
+async function policyPermissions(p: Prepared, repository: string, event: PullRequestEvent, senderLogin: string, log: Logger): Promise<Pick<PullRequestEvent, 'author' | 'sender'> | undefined> {
   if (!p.setup.policy.trust.autoApproveAuthors || event.pr.isFork || !POLICY_ACTIONS.has(event.action)) return undefined;
-  let permission: Permission | null = null;
-  try {
-    permission = await p.github.getPermission(repository, event.pr.author);
-  } catch (error) {
-    log.warn('author_permission_unreadable', { repository, prNumber: event.pr.number, error: error instanceof Error ? error.name : 'error' });
-  }
-  return { login: event.pr.author, permission };
+  const read = async (login: string, who: 'author' | 'sender'): Promise<Permission | null> => {
+    if (login === '') return null;
+    try {
+      return await p.github.getPermission(repository, login);
+    } catch (error) {
+      log.warn(who + '_permission_unreadable', { repository, prNumber: event.pr.number, error: error instanceof Error ? error.name : 'error' });
+      return null;
+    }
+  };
+  const author = await read(event.pr.author, 'author');
+  const sender = senderLogin === event.pr.author ? author : await read(senderLogin, 'sender');
+  return { author: { login: event.pr.author, permission: author }, sender: { login: senderLogin, permission: sender } };
 }
 
 async function onPullRequest(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'pull_request' }>, log: Logger): Promise<WebhookResponse> {
@@ -272,8 +278,8 @@ async function onPullRequest(ctx: WebhookContext, event: Extract<WebhookEvent, {
     const files = await p.github.listChangedFiles(event.repository, delivery.pr.number);
     delivery = { ...delivery, changedPaths: files.flatMap((f) => (f.previousPath ? [f.path, f.previousPath] : [f.path])) };
   }
-  const author = await authorPermission(p, event.repository, delivery, log);
-  if (author) delivery = { ...delivery, author };
+  const permissions = await policyPermissions(p, event.repository, delivery, event.sender, log);
+  if (permissions) delivery = { ...delivery, ...permissions };
   const result = await p.agent.handlePullRequestEvent(delivery);
   log.info('pull_request_event', {
     repository: event.repository,

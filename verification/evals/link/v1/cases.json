@@ -3,7 +3,7 @@
  "cases": [
   {
    "id": "hero-note",
-   "description": "The hosted trial: the note the description describes without quoting it, the hero moving by its height, and an untouched section whose margin drifted.",
+   "description": "The hosted trial: the note the description describes without quoting it (a model link, verified and relevant through the page's own class `hero-note`), the hero moving by its height (not a consequence: a model link seeds none), and a section whose margin changed while the changed file cannot be placed on a route (so it may reach it: no drift).",
    "pr": {
     "title": "Hero beta note",
     "body": "Adds a short note under the hero's Start mapping and How it works buttons.\n\nThe home page hero gains one small line of muted text below the buttons on desktop and mobile.\n\nAlso makes in-page scrolling smooth.",
@@ -77,7 +77,7 @@
     "changeScope": {
      "allRoutes": "the pull request changes src/scroll.tsx, which no route can be traced to",
      "routes": [],
-     "global": false
+     "global": true
     },
     "dataDependencies": [],
     "navigation": [],
@@ -123,6 +123,14 @@
       "text": "Free while in beta · No credit card",
       "descendants": 0,
       "subtreeText": "Free while in beta · No credit card",
+      "elementNames": {
+       "id": null,
+       "testId": null,
+       "classes": [
+        "hero-note"
+       ],
+       "name": null
+      },
       "path": "/html[1]/body[1]/main[1]/section[1]/div[1]/p[1]",
       "index": 9,
       "marginTop": 16,
@@ -241,12 +249,12 @@
      "via": "model"
     },
     "O-2": {
-     "classification": "intended_change",
-     "intentItemId": "I-3",
-     "via": "consequence"
+     "classification": "unintended_change",
+     "intentItemId": null,
+     "via": "none"
     },
     "O-3": {
-     "classification": "inconclusive",
+     "classification": "unintended_change",
      "intentItemId": null,
      "via": "none"
     }

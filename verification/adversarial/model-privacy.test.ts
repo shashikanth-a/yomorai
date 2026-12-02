@@ -103,6 +103,13 @@ describe('secrets never reach a model', () => {
     expect(Object.keys(projectObservation(sampleObservation()))).not.toContain('headers');
   });
 
+  it('[MODEL-004, CLASS-020] the element names recorded for the relevance check never reach a model', () => {
+    const names = { id: 'account-email', testId: 'user-menu', classes: ['jane-doe-at-example'], name: 'jane@example.com' };
+    expect(projectFacts({ dx: 24, elementNames: names })).toEqual({ dx: 24 });
+    const projected = JSON.stringify(projectObservation(sampleObservation({ facts: { text: 'Hello', elementNames: names } })));
+    expect(projected).not.toMatch(/elementNames|account-email|jane/);
+  });
+
   it('[MODEL-004, AUTH-004] bearer tokens, JWTs and provider keys in any text part are redacted', async () => {
     const model = new ScriptedModel('m', ['{"summary":"s","items":[],"uncertainty":{"level":"low","reasons":[],"openQuestions":[]}}']);
     const body = 'curl -H "Authorization: Bearer abcdef0123456789abcdef" and key sk_live_abcdefghijklmnop1234 and ghp_abcdefghijklmnopqrstuvwxyz0123456789';

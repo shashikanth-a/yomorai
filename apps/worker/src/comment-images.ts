@@ -19,7 +19,8 @@ import { evidenceExpiredAt } from '@yomorai/storage';
 
 export const COMMENT_IMAGE_PATH = '/api/comment-images/';
 const LABEL = 'yomorai-comment-image-key:v1';
-const MAX_CACHE_SECONDS = 86_400;
+/** GH-008: how long a cache may keep an image: five minutes, so a removed image does not linger. */
+export const MAX_CACHE_SECONDS = 300;
 
 const enc = new TextEncoder();
 const b64url = (bytes: ArrayBuffer): string =>
@@ -102,8 +103,9 @@ export async function serveCommentImage(request: Request, deps: CommentImageServ
     headers: {
       'content-type': 'image/png',
       'content-length': String(bytes.byteLength),
-      // The bytes behind a URL never change; a cache may keep them, but not past the evidence's expiry.
-      'cache-control': `public, max-age=${remaining}, immutable`,
+      // Short-lived in caches (GitHub's image proxy among them), never past the evidence's expiry, and not
+      // `immutable`: an image removed by retention or by turning images off stops being served within minutes.
+      'cache-control': `public, max-age=${remaining}`,
       'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'",
       'referrer-policy': 'no-referrer',

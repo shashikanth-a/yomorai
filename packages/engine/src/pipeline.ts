@@ -12,7 +12,7 @@ import {
   type TaskContext,
   type VisualItem,
 } from '@yomorai/ai';
-import { anchorOf, compareAxe, compareAxTree, compareDom, compareFocusOrder, locationOf, matchNodes } from '@yomorai/analysis-dom';
+import { anchorOf, compareAxe, compareAxTree, compareDom, compareFocusOrder, elementNamesOf, locationOf, matchNodes } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
 import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
@@ -963,8 +963,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         const prodBox = BoxSchema.safeParse(o.facts['productionBox']);
         const preview = anchorOf(prevDom, o);
         const production = anchorOf(prodDom, { selector: o.selector, region: prodBox.success ? prodBox.data : o.region });
+        // CLASS-020: the element's own names (id, test id, classes, accessible name), which a model's link must
+        // share a word with. Kept out of every model prompt (`projectFacts`).
+        const names = o.facts['elementNames'] ? null : (elementNamesOf(prevDom, o) ?? elementNamesOf(prodDom, { selector: o.selector, region: prodBox.success ? prodBox.data : o.region }));
         observations[i] = {
           ...o,
+          ...(names ? { facts: { ...o.facts, elementNames: names } } : {}),
           ...(location ? { location } : {}),
           ...(preview || production ? { anchors: { ...(production ? { production } : {}), ...(preview ? { preview } : {}) } } : {}),
         };
@@ -1261,7 +1265,13 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const linked = ctx.link
       ? await linkAndDecide({
           observations: list,
-          ctx: { intent: ctx.intent, pullRequest: input.pr, criticalRoutes: new Set(config.routes.include.filter((r) => r.critical).map((r) => r.path)) },
+          ctx: {
+            intent: ctx.intent,
+            pullRequest: input.pr,
+            criticalRoutes: new Set(config.routes.include.filter((r) => r.critical).map((r) => r.path)),
+            // CLASS-020: a fork's description was written outside the repository; no model link is accepted for it.
+            sameRepository: !input.isFork,
+          },
           decideOne: decideOne,
           findingId: (o) => findingId(list.indexOf(o)),
           linkable: (o) => !gateFixesOutcome({ observation: o, intent: ctx.intent, baseline: ctx.baseline, memory: memory.get(o.id) ?? null }),
@@ -1386,11 +1396,17 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
    * can serve them (`deps.commentImages`). Images are an addition to the report: whatever goes wrong here leaves
    * the comment with links only and never changes the verdict.
    */
-  async function commentImagesOf(findings: Finding[]): Promise<NonNullable<ReviewReport['commentImages']>> {
+  async function commentImagesOf(findings: Finding[], scenarios: readonly Scenario[]): Promise<NonNullable<ReviewReport['commentImages']>> {
     if (!wantsCommentImages(config, deps)) return [];
+    const byId = new Map(scenarios.map((s) => [s.id, s]));
     try {
       return await commentImagesFor(findings, {
         reviewId,
+        // GH-008: a scenario with an authentication profile (or one not known here) gets no crop, in either environment.
+        authenticated: (id) => {
+          const s = byId.get(id);
+          return !s || s.authProfile !== null || profileFor(s, 'production', config) !== null || profileFor(s, 'preview', config) !== null;
+        },
         store: deps.store,
         blobs: deps.blobs,
         bytesOf: async (id) => bytesOf(id),
@@ -1448,7 +1464,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           ...(r.runs.some((x) => x.preview && x.production) ? {} : { reason: 'no scenario ran in both environments' }),
         };
     }
-    const images = await commentImagesOf(findings);
+    const images = await commentImagesOf(findings, [...r.runs.map((x) => x.scenario), ...r.omitted]);
     const report: ReviewReport = {
       reviewId,
       target,

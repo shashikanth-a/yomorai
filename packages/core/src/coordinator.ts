@@ -43,6 +43,12 @@ export interface PullRequestEvent {
    * `permission: null` when it could not be read. Absent when it was not read; then nothing is approved by policy.
    */
   author?: { login: string; permission: Permission | null };
+  /**
+   * AUTHZ-009: who caused this delivery (the event's sender: the pusher of a `synchronize`), with their
+   * repository permission read live for it; `permission: null` when it could not be read. Absent: nothing is
+   * approved by policy. Someone below the setting can push to a maintainer's branch.
+   */
+  sender?: { login: string; permission: Permission | null };
 }
 
 export interface PrState extends PullRequestSnapshot {
@@ -260,8 +266,8 @@ export class Coordinator {
 
   /**
    * AUTHZ-009: approve a newly created review by the trust policy, if and only if `trust.autoApproveAuthors` is
-   * set, the head branch is in this repository, and the author's permission, read live for this delivery's head,
-   * meets it. The approval names the author, the permission and the head SHA, so like any approval it is
+   * set, the head branch is in this repository, and the permissions of both the author and the delivery's
+   * sender (who opened the pull request or pushed the head), read live for this delivery's head, meet it. The approval names the author, the permission and the head SHA, so like any approval it is
    * invalidated by the next push (AUTHZ-003) and re-validated before execution (AUTHZ-007).
    */
   private approveByPolicy(review: Review, event: PullRequestEvent): boolean {
@@ -274,6 +280,9 @@ export class Coordinator {
     const author = event.author;
     if (!author || author.login !== pr.author || author.permission === null) return false;
     if (!permissionAtLeast(author.permission, min)) return false;
+    // The person who brought this head (a push to the author's branch) must meet the setting too; unreadable waits.
+    const sender = event.sender;
+    if (!sender || sender.login === '' || sender.permission === null || !permissionAtLeast(sender.permission, min)) return false;
     if (review.state !== 'pending_approval' || review.target.headSha !== pr.headSha) return false;
     const approval: Approval = {
       id: this.ids.next('apr'),
@@ -291,7 +300,7 @@ export class Coordinator {
       action: 'approval_granted',
       target: { repository: this.state.repository, prNumber: pr.number, sha: pr.headSha, reviewId: review.id },
       outcome: 'success',
-      reason: 'policy:autoApproveAuthors=' + min + ';author=' + pr.author + ';permission=' + author.permission,
+      reason: 'policy:autoApproveAuthors=' + min + ';author=' + pr.author + ';permission=' + author.permission + ';sender=' + sender.login + ';senderPermission=' + sender.permission,
     });
     return true;
   }

@@ -93,6 +93,27 @@ function contains(outer: Box, inner: Box, tolerance = 1): boolean {
 }
 const area = (b: Box) => b.width * b.height;
 
+/** CLASS-020: what names an element in the page's own markup: its id, test id, class names and accessible name. */
+export interface ElementNames {
+  id: string | null;
+  testId: string | null;
+  classes: string[];
+  name: string | null;
+}
+
+/** CLASS-020: the names of the element an observation is about, or null when it cannot be located. */
+export function elementNamesOf(dom: DomSnapshot | null, target: { selector?: string | null; region?: Box | null }): ElementNames | null {
+  if (!dom) return null;
+  const n = locateNode(dom, target);
+  if (!n) return null;
+  return {
+    id: n.attrs['id'] ?? null,
+    testId: n.attrs['data-testid'] ?? null,
+    classes: (n.attrs['class'] ?? '').split(/\s+/).filter(Boolean).slice(0, 20),
+    name: n.name ?? null,
+  };
+}
+
 /** The element an observation is about: by its recorded path, else the smallest visible element that holds the region. */
 export function locateNode(dom: DomSnapshot, target: { selector?: string | null; region?: Box | null }): DomNode | null {
   const sel = target.selector ?? '';

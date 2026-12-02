@@ -69,9 +69,9 @@ export const IntentRecord = z.strictObject({
       allRoutes: z.string().nullable(),
       routes: z.array(z.string()),
       /**
-       * CLASS-019: true when a change may alter every route's appearance (a stylesheet, design tokens, the
-       * application shell, configuration or shared state), as opposed to a module the import graph cannot place.
-       * Absent in older records: treated as true.
+       * CLASS-019: true when a change may alter every route's appearance: a stylesheet, design tokens, the
+       * application shell, configuration, shared state, or a module the import graph cannot place or trace
+       * (which may reach any element). Absent in older records: treated as true.
        */
       global: z.boolean().optional(),
     })

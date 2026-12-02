@@ -12,7 +12,7 @@ import {
   type VisualDescription,
 } from '@yomorai/schemas';
 import { elementWords, groundedOrigin, invariantEffective, routeBroad, UNCHANGED_KINDS, words } from './intent-items.ts';
-import { PRODUCTION_DRIFT_ACTION, productionDrift, type VerifiedLink } from './intent-link.ts';
+import { PRODUCTION_DRIFT_ACTION, PRODUCTION_UNKNOWN_ACTION, productionDrift, type VerifiedLink } from './intent-link.ts';
 import { type PullRequestText, type QuoteOrigin } from './quote.ts';
 
 export { elementWords } from './intent-items.ts';
@@ -251,16 +251,20 @@ export function decide(input: GateInput): GateDecision {
     } else {
       if (ref && !ref.ok) rules.push(ref.rule);
       if (proposal?.classification === 'environmental_difference') rules.push('environmental_without_cause');
+      // CLASS-020: a model's link never overrides a classifier that saw a regression; the gate decides as without it.
+      const modelOverRegression = input.link?.method === 'model' && proposal?.classification === 'confirmed_regression';
+      if (modelOverRegression && !o.deterministicFailure) rules.push('model_link_refused:classifier_proposed_regression');
+      const link = modelOverRegression ? null : (input.link ?? null);
       if (o.deterministicFailure) {
         // CLASS-011: a deterministic failure with complete evidence and no accepted intent. No link excuses it.
         classification = 'confirmed_regression';
         rules.push('deterministic_failure');
-      } else if (input.link) {
+      } else if (link) {
         // CLASS-017, CLASS-018, CLASS-020: a link code produced and verified, whatever the classifier said.
         classification = 'intended_change';
-        intentRef = input.link.intentItemId;
-        linked = { method: input.link.method, intentItemId: input.link.intentItemId, quote: input.link.quote, proposer: input.link.proposer, cause: input.link.cause };
-        rules.push(LINK_RULES[input.link.method] + (input.link.cause ? ':' + input.link.cause : ''));
+        intentRef = link.intentItemId;
+        linked = { method: link.method, intentItemId: link.intentItemId, quote: link.quote, proposer: link.proposer, cause: link.cause };
+        rules.push(LINK_RULES[link.method] + (link.cause ? ':' + link.cause : ''));
       } else if (productionDrift(o, input.baseline, intent, input.pullRequest ?? null)) {
         // CLASS-019: production's commit is unknown and nothing in the pull request reaches or names the element.
         classification = 'inconclusive';
@@ -272,6 +276,11 @@ export function decide(input: GateInput): GateDecision {
       } else {
         classification = 'unintended_change';
         if (proposal.classification === 'confirmed_regression') rules.push('regression_without_deterministic_failure');
+        // CLASS-019: not drift (the change may reach the element), but production's commit is still unknown: say so and how to fix it.
+        if (input.baseline === 'unknown') {
+          rules.push('production_commit_unknown');
+          action = PRODUCTION_UNKNOWN_ACTION;
+        }
       }
     }
   }

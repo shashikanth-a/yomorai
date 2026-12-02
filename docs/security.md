@@ -15,11 +15,14 @@ your money. Everything below exists to keep that contained.
 - **No review runs without an approval** of its exact commit. The one
   exception is opt-in: with `trust.autoApproveAuthors` set to `write`,
   `maintain` or `admin`, a pull request whose head branch is in the same
-  repository (never a fork) is approved by policy when its author's
-  permission, read live from GitHub for that head commit, meets the setting.
-  The approval names the author, the permission read and the SHA, is audited
-  like any other, and never covers another commit; an unreadable permission
-  means the review waits for a maintainer.
+  repository (never a fork) is approved by policy when both its author's
+  permission and the permission of whoever opened the pull request or pushed
+  that commit (the event's sender), each read live from GitHub for that head
+  commit, meet the setting. A collaborator below the setting who pushes to a
+  maintainer's branch therefore waits for a maintainer. The approval names
+  the author, the sender, the permissions read and the SHA, is audited like
+  any other, and never covers another commit; an unreadable permission means
+  the review waits for a maintainer.
 - An approval names the commit: `/yomorai approve <sha>` with at least 7 hex
   characters, matched against the pull request's **current** head only, and
   stored as the full 40-character SHA. Other channels: the check run's
@@ -115,11 +118,34 @@ guarded at all.
   contains a configured secret value is **not sent** (`prompt_blocked`).
 - Model output never decides policy: it is schema-validated, may cite only
   stored evidence, and passes the deterministic gate.
+- A pull request description can instruct the model that links differences
+  to intent. Its proposals count only when code finds the quote in the
+  cited item, the element in the difference, and a content word shared by
+  the two; never for a pull request from a fork, never over a classifier's
+  `confirmed_regression`, and never as the cause of another difference.
 - Logs, traces, CLI output, MCP results and published comments pass the
   redactor; published text is escaped against Markdown, HTML and mention
   injection.
 - `models.retention` controls what is kept of model calls (default
   `metadata_only`: no prompts or responses).
+
+## Images in pull request comments
+
+With `report.commentImages` on (the default) and a deployment that serves
+them, the comment embeds production and preview crops of up to 10 findings.
+
+- Each crop is served at a capability URL: anyone who has the URL can view
+  that one image, without signing in, until the evidence it was cut from
+  expires. GitHub's image proxy fetches it, and caches (the proxy's among
+  them) may keep it for up to 5 minutes.
+- Masked, redaction-selected and secret-bearing regions are filled before
+  cropping; a screenshot whose regions cannot be determined gets no crop.
+- A finding from a scenario that ran with an authentication profile, in
+  either environment, gets no crop: a signed-in page shows content no mask
+  is known to cover. Its finding keeps links that need a dashboard session.
+- `report.commentImages: false` turns crops off for the repository.
+- The URL tokens are derived from `SESSION_SECRET`: rotating it breaks
+  every existing image link (the comments then show broken images).
 
 ## Audit chain
 

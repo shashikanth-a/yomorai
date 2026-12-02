@@ -6,7 +6,8 @@
  * be linked to any route. The trial filed the note, and the hero moving up by the note's height, as
  * unintended changes. The snapshots below reproduce the geometry the trial recorded: the hero content
  * container moved 37.69px up, and the note is 21.69px tall with a 16px top margin (37.69px). A section the
- * pull request does not touch differs by its bottom margin.
+ * description does not mention differs by its bottom margin; the changed file cannot be placed on a route, so
+ * it may reach that section (CLASS-019: no production drift).
  */
 import { encodePng } from '@yomorai/analysis-visual';
 import { ManualClock, SequentialIds, type BrowserProvider, type ExecutionRequest, type ExecutionResult, type ModelProvider, type ModelRequest } from '@yomorai/core';
@@ -138,7 +139,10 @@ export const BODY_QUOTING_NOTE = [
   'Also makes in-page scrolling smooth.',
 ].join('\n');
 
-/** The same change described without the note's words: only a model can link it, and code must verify. */
+/**
+ * The same change described without the note's text: only a model can link it, and code must verify. The
+ * sentence names the note ("note"), as the page's own class does (`hero-note`): that makes a model's link relevant.
+ */
 export const BODY_WITHOUT_NOTE = [
   "Adds a short note under the hero's Start mapping and How it works buttons.",
   '',
@@ -164,7 +168,7 @@ export function intentReply(body: string): string {
       },
       {
         kind: 'expected_visual_change',
-        statement: "Adds a short note under the hero's Start mapping and How it works buttons.",
+        statement: first,
         basis: 'description',
         quote: first.replace(/\.$/, ''),
         routes: [],
@@ -193,7 +197,7 @@ const textOf = (r: ModelRequest) =>
     .join('\n');
 
 /** The trial's reasoning model: the intent items above, and "unintended" for every difference it is shown. */
-export function trialReasoner(body: string): ModelProvider & { requests: ModelRequest[] } {
+export function trialReasoner(body: string, regressionKinds: readonly string[] = []): ModelProvider & { requests: ModelRequest[] } {
   const requests: ModelRequest[] = [];
   return {
     provider: 'scripted',
@@ -203,11 +207,13 @@ export function trialReasoner(body: string): ModelProvider & { requests: ModelRe
       requests.push(request);
       if (request.system.includes('state what this pull request intends')) return { text: intentReply(body), model: 'scripted-reasoner', usage: { inputTokens: 400, outputTokens: 200 } };
       const ids = [...textOf(request).matchAll(/"id": "(O-\d+)"/g)].map((m) => m[1]!);
+      // The kind the request shows for each observation, for a classifier that calls some kinds regressions.
+      const kinds = new Map([...textOf(request).matchAll(/"id": "(O-\d+)",[^}]*?"kind": "([a-z_]+)"/g)].map((m) => [m[1]!, m[2]!]));
       return {
         text: JSON.stringify({
           proposals: ids.map((id) => ({
             observationId: id,
-            classification: 'unintended_change',
+            classification: regressionKinds.includes(kinds.get(id) ?? '') ? 'confirmed_regression' : 'unintended_change',
             severity: 'medium',
             confidence: 0.6,
             intentRef: null,
@@ -243,30 +249,55 @@ export function scriptedLinker(reply: (request: ModelRequest, text: string) => o
   };
 }
 
-export const trialConfig = (): RepoConfig =>
+export const trialConfig = (opts: { signedIn?: boolean } = {}): RepoConfig =>
   RepoConfig.parse({
     version: 1,
     environments: {
       production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }] },
       preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'static', url: 'https://preview.example.com' }] },
     },
-    routes: { framework: 'none', discover: [], include: [{ path: '/', critical: true }] },
+    routes: { framework: 'none', discover: [], include: [{ path: '/', critical: true, ...(opts.signedIn ? { authProfile: 'tester' } : {}) }] },
     defaultViewports: ['desktop-1440', 'mobile-390'],
     cache: { productionTtlMinutes: 0 },
+    // A preview profile, signed in by the host's resolver (here a stub with an empty session).
+    ...(opts.signedIn
+      ? {
+          authProfiles: {
+            tester: { mode: 'human_assisted', environment: 'preview', origins: ['https://preview.example.com'], counterpart: 'tester-prod' },
+            'tester-prod': { mode: 'human_assisted', environment: 'production', origins: ['https://app.example.com'], readOnly: true },
+          },
+        }
+      : {}),
   });
 
 /** Runs the trial's review: production's commit unknown, the changed file placed on no route. */
-export async function trialReview(opts: { body: string; linker?: ModelProvider | null; linkerFallback?: ModelProvider | null; denyLinkerBudget?: boolean; noModels?: boolean }) {
+export async function trialReview(opts: {
+  body: string;
+  linker?: ModelProvider | null;
+  linkerFallback?: ModelProvider | null;
+  denyLinkerBudget?: boolean;
+  noModels?: boolean;
+  /** The pull request comes from a fork (CLASS-020). */
+  isFork?: boolean;
+  /** Observation kinds the classifier calls confirmed regressions. */
+  regressionKinds?: string[];
+  /** The host serves comment images (GH-008). */
+  commentImages?: boolean;
+  /** The route is reviewed signed in, with a preview authentication profile. */
+  signedIn?: boolean;
+}) {
   const engine = await createLocalEngine({
     repository: 'acme/atlas',
-    config: trialConfig(),
+    config: trialConfig({ signedIn: opts.signedIn ?? false }),
+    ...(opts.signedIn ? { auth: { stateFor: async (i: { baseUrl: string }) => ({ origins: [i.baseUrl], storageState: { cookies: [], origins: [] } }) } } : {}),
     configVersion: 'test',
     browser: heroBrowser(),
-    models: opts.noModels ? {} : { reasoning: trialReasoner(opts.body), linker: opts.linker ?? null, linkerFallback: opts.linkerFallback ?? null },
+    models: opts.noModels ? {} : { reasoning: trialReasoner(opts.body, opts.regressionKinds), linker: opts.linker ?? null, linkerFallback: opts.linkerFallback ?? null },
     clock: new ManualClock(),
     ids: new SequentialIds(),
     actor: 'local:test',
   });
+  if (opts.commentImages) engine.deps.commentImages = true;
   if (opts.denyLinkerBudget) {
     const reserve = engine.deps.ledger.reserve.bind(engine.deps.ledger);
     // The review budget cannot cover a linker call (BUDGET-002): every other operation reserves as usual.
@@ -285,7 +316,7 @@ export async function trialReview(opts: { body: string; linker?: ModelProvider |
     baseRef: 'main',
     baseSha: 'a'.repeat(40),
     headSha: 'b'.repeat(40),
-    isFork: false,
+    isFork: opts.isFork ?? false,
     isDraft: false,
     files: [
       {

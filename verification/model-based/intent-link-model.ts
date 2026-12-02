@@ -19,6 +19,10 @@ export interface LinkFacts {
   follows: boolean;
   heightMatch: boolean;
   budget: boolean;
+  /** The pull request's head is in a fork (CLASS-020). */
+  fork: boolean;
+  /** The item a proposal cites shares a content word with the element (CLASS-020). */
+  relevant: Record<Diff, boolean>;
 }
 
 export interface LinkOutcome {
@@ -29,7 +33,7 @@ export interface LinkOutcome {
 }
 
 const linkable = (f: LinkFacts, d: Diff) => f.complete[d] && !f.detFail[d];
-const verified = (p: Record<Diff, ProposalFact>, d: Diff) => p[d] === 'verified';
+const verified = (f: LinkFacts, p: Record<Diff, ProposalFact>, d: Diff) => p[d] === 'verified' && !f.fork && f.relevant[d];
 const consequence = (f: LinkFacts, causeIntended: boolean) => causeIntended && f.follows && f.heightMatch;
 const detLinked = (f: LinkFacts, d: Diff) => linkable(f, d) && (f.textLink[d] || (d === 'moved' && consequence(f, linkable(f, 'cause') && f.textLink.cause)));
 
@@ -41,7 +45,7 @@ function viaOf(f: LinkFacts, p: Record<Diff, ProposalFact>, d: Diff, causeIntend
   if (!linkable(f, d)) return 'none';
   if (f.textLink[d]) return 'text';
   if (d === 'moved' && consequence(f, causeIntended)) return 'consequence';
-  if (verified(p, d)) return 'model';
+  if (verified(f, p, d)) return 'model';
   return 'none';
 }
 
@@ -63,7 +67,8 @@ export function linkOutcome(f: LinkFacts, p: Record<Diff, ProposalFact>): LinkOu
   const made: Record<Diff, ProposalFact> = called ? p : { cause: 'none', moved: 'none' };
   const vc = viaOf(f, made, 'cause', false);
   const lc = labelOf(f, 'cause', vc);
-  const vm = viaOf(f, made, 'moved', lc === 'intended_change');
+  // CLASS-018: only an intended change not decided through a model link seeds a consequence.
+  const vm = viaOf(f, made, 'moved', lc === 'intended_change' && vc !== 'model');
   const lm = labelOf(f, 'moved', vm);
   return { calls: called ? 1 : 0, gap: anyOpen && !f.budget, label: { cause: lc, moved: lm }, via: { cause: vc, moved: vm } };
 }
@@ -71,6 +76,8 @@ export function linkOutcome(f: LinkFacts, p: Record<Diff, ProposalFact>): LinkOu
 /** The model's invariants, over facts, proposals and an outcome. */
 export const linkInvariants: Record<string, (f: LinkFacts, p: Record<Diff, ProposalFact>, o: LinkOutcome) => boolean> = {
   ModelLinkVerified: (_f, p, o) => DIFFS.every((d) => o.via[d] !== 'model' || p[d] === 'verified'),
+  ModelLinkSameRepoRelevant: (f, _p, o) => DIFFS.every((d) => o.via[d] !== 'model' || (!f.fork && f.relevant[d])),
+  ConsequenceNotFromModelLink: (_f, _p, o) => o.via.moved !== 'consequence' || o.via.cause !== 'model',
   IntendedHasLink: (_f, _p, o) => DIFFS.every((d) => o.label[d] !== 'intended_change' || o.via[d] !== 'none'),
   ConsequenceNeedsIntendedCause: (f, _p, o) => o.via.moved !== 'consequence' || (o.label.cause === 'intended_change' && f.follows && f.heightMatch),
   NoLinkForFailure: (f, _p, o) => DIFFS.every((d) => !f.detFail[d] || o.label[d] !== 'intended_change'),

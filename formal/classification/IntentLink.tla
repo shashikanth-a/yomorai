@@ -12,7 +12,12 @@
 (* proposal is untrusted: the model may propose anything for any open      *)
 (* difference, with a quote that is or is not in the cited item and an     *)
 (* element that is or is not in the difference. It links only when code   *)
-(* verified both. With production's commit unknown, a difference nothing   *)
+(* verified both, the pull request is not from a fork (whose author wrote  *)
+(* the description the linker read), and the cited item is relevant to the *)
+(* element (they share a content word). A model link stands for its own   *)
+(* difference only: it never seeds a consequence. A description can       *)
+(* instruct the model, so a real quote and a real element prove nothing.   *)
+(* With production's commit unknown, a difference nothing                  *)
 (* in the pull request reaches or names is inconclusive (drift).           *)
 (* The gate then decides the cause, and the moved element after it.        *)
 (*                                                                         *)
@@ -27,10 +32,13 @@
 (*  BugBudget      the linker is called when the budget cannot cover it.   *)
 (*  BugDrift       production drift is ignored: an untouched element's    *)
 (*                 difference is blamed on the pull request.               *)
+(*  BugInjection   a verified proposal links on a fork's pull request, or  *)
+(*                 to an item unrelated to the element (CLASS-020).        *)
+(*  BugSeed        a model link seeds a consequence (CLASS-018).           *)
 (***************************************************************************)
 EXTENDS Naturals
 
-CONSTANTS Bug, BugConsequence, BugFailure, BugBudget, BugDrift
+CONSTANTS Bug, BugConsequence, BugFailure, BugBudget, BugDrift, BugInjection, BugSeed
 
 D == {"cause", "moved"}
 Proposals == {"none", "bad_quote", "bad_element", "verified"}
@@ -45,6 +53,8 @@ VARIABLES complete,   \* [D -> BOOLEAN] comparable evidence in both environments
           follows,    \* the moved element contains or follows the cause
           heightMatch,\* the displacement equals the cause's height within 2 px
           budget,     \* the review budget covers one linker call
+          fork,       \* the pull request's head is in a fork
+          relevant,   \* [D -> BOOLEAN] the item a proposal cites shares a content word with the element
           phase,      \* "link", "decide", "done"
           calls,      \* linker calls made
           gap,        \* an evidence gap records a skipped linker call
@@ -52,7 +62,7 @@ VARIABLES complete,   \* [D -> BOOLEAN] comparable evidence in both environments
           label,      \* [D -> Labels \cup {"none"}]
           via         \* [D -> Vias] the link that made it intended
 
-vars == <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, phase, calls, gap, proposal, label, via>>
+vars == <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, fork, relevant, phase, calls, gap, proposal, label, via>>
 
 Init == /\ complete \in [D -> BOOLEAN]
         /\ detFail \in [D -> BOOLEAN]
@@ -62,6 +72,8 @@ Init == /\ complete \in [D -> BOOLEAN]
         /\ follows \in BOOLEAN
         /\ heightMatch \in BOOLEAN
         /\ budget \in BOOLEAN
+        /\ fork \in BOOLEAN
+        /\ relevant \in [D -> BOOLEAN]
         /\ phase = "link"
         /\ calls = 0
         /\ gap = FALSE
@@ -73,8 +85,10 @@ Init == /\ complete \in [D -> BOOLEAN]
 \* is planted, never to a deterministic failure (CLASS-013 keeps those).
 Linkable(d) == complete[d] /\ (BugFailure \/ ~detFail[d])
 
-\* CLASS-020: a proposal counts only when code found its quote in the item and its element in the difference.
-Verified(d) == IF Bug THEN proposal[d] # "none" ELSE proposal[d] = "verified"
+\* CLASS-020: a proposal counts only when code found its quote in the item and its element in the difference,
+\* the pull request is not from a fork, and the cited item is relevant to the element.
+Verified(d) == /\ IF Bug THEN proposal[d] # "none" ELSE proposal[d] = "verified"
+               /\ (BugInjection \/ (~fork /\ relevant[d]))
 
 \* CLASS-018: the moved element is the cause's consequence when the cause is intended.
 Consequence(causeIntended) == causeIntended /\ follows /\ (BugConsequence \/ heightMatch)
@@ -101,7 +115,7 @@ Link == /\ phase = "link"
                      /\ UNCHANGED <<calls, proposal>>
            ELSE UNCHANGED <<calls, gap, proposal>>
         /\ phase' = "decide"
-        /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, label, via>>
+        /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, fork, relevant, label, via>>
 
 \* The link of a difference, by preference: text, then consequence, then a verified model proposal.
 ViaOf(d, causeIntended) ==
@@ -124,12 +138,13 @@ LabelOf(d, v) ==
 Decide == /\ phase = "decide"
           /\ LET vc == ViaOf("cause", FALSE)
                  lc == LabelOf("cause", vc)
-                 vm == ViaOf("moved", lc = "intended_change")
+                 \* CLASS-018: only an intended change not decided through a model link seeds a consequence.
+                 vm == ViaOf("moved", lc = "intended_change" /\ (BugSeed \/ vc # "model"))
                  lm == LabelOf("moved", vm)
              IN /\ via' = [via EXCEPT !["cause"] = vc, !["moved"] = vm]
                 /\ label' = [label EXCEPT !["cause"] = lc, !["moved"] = lm]
           /\ phase' = "done"
-          /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, calls, gap, proposal>>
+          /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, fork, relevant, calls, gap, proposal>>
 
 Next == Link \/ Decide
 
@@ -145,12 +160,18 @@ TypeOK == /\ phase \in {"link", "decide", "done"}
 \* CLASS-020: a model proposal alone never decides; a model link was verified.
 ModelLinkVerified == \A d \in D : via[d] = "model" => proposal[d] = "verified"
 
+\* CLASS-020: a model link exists only for a same-repository pull request and an item relevant to the element.
+ModelLinkSameRepoRelevant == \A d \in D : via[d] = "model" => ~fork /\ relevant[d]
+
 \* CLASS-017, CLASS-018, CLASS-020: an intended change rests on a link.
 IntendedHasLink == \A d \in D : label[d] = "intended_change" => via[d] # "none"
 
 \* CLASS-018: a consequence needs an intended cause it contains or follows, and a matching height.
 ConsequenceNeedsIntendedCause ==
     via["moved"] = "consequence" => label["cause"] = "intended_change" /\ follows /\ heightMatch
+
+\* CLASS-018: a consequence is never seeded by a model link.
+ConsequenceNotFromModelLink == via["moved"] = "consequence" => via["cause"] # "model"
 
 \* CLASS-013: no link excuses a deterministic failure.
 NoLinkForFailure == \A d \in D : detFail[d] => label[d] # "intended_change"

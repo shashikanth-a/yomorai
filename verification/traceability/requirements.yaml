@@ -1370,10 +1370,12 @@ requirements:
     title: Intended changes are matched without a route mapping
     capability: finding-classification
     critical: true
-    statement: "A difference SHALL be classified as intended when deterministic evidence links it to an intent item, even if the changed files could not be linked to routes: the text of an added or changed element appears verbatim in an intent item or the pull request's description, on the route the intent names, or on a critical route when it names none."
+    statement: A difference SHALL be classified as intended when an added or changed element's text appears verbatim in an intent item or the description, on the route the item names (a critical route if none), even if no changed file maps to a route. It SHALL NOT link when an item quoting it is an invariant or the sentence quoting it removes or negates it; a description or title fallback item SHALL name its category.
     spec: openspec/changes/onboarding/specs/finding-classification/spec.md
     acceptance:
       - The note the pull request describes
+      - An invariant quotes the text
+      - A bug report quotes existing text
     methods:
       - acceptance
       - model
@@ -1396,7 +1398,7 @@ requirements:
     title: Consequences of an intended change
     capability: finding-classification
     critical: true
-    statement: "A layout difference SHALL be classified as a consequence of an intended change when an intended added or removed element explains it: the moved element contains or follows the intended element, and the displacement equals the intended element's added or removed height within 2 px. Any other displacement SHALL be classified as before."
+    statement: "A layout difference SHALL be classified as a consequence of an intended change when an intended added or removed element explains it: the moved element contains or follows it, and the displacement equals its added or removed height within 2 px. An element intended only through a model's link SHALL explain nothing. Any other displacement SHALL be classified as before."
     spec: openspec/changes/onboarding/specs/finding-classification/spec.md
     acceptance:
       - The hero grows by the note
@@ -1422,10 +1424,11 @@ requirements:
     title: Production drift is not blamed on the pull request
     capability: finding-classification
     critical: false
-    statement: When production's commit is unknown, a difference on an element that no changed file reaches and no intent names SHALL be classified as inconclusive, with the reason that production may differ from the base commit, and the report SHALL say how to make production's commit known (`readiness.buildIdPath`).
+    statement: When production's commit is unknown, a difference on an element that no changed file reaches and no intent names SHALL be inconclusive, with the reason that production may differ from the base commit. A changed file that cannot be placed or traced to a route SHALL count as reaching every element. Either way the report SHALL say how to make production's commit known (`readiness.buildIdPath`).
     spec: openspec/changes/onboarding/specs/finding-classification/spec.md
     acceptance:
       - An untouched section differs
+      - A changed file that cannot be placed
     methods:
       - acceptance
       - model
@@ -1447,10 +1450,13 @@ requirements:
     title: Model link proposals are verified
     capability: finding-classification
     critical: true
-    statement: A model MAY propose a link from a difference to an intent item, with a verbatim quote from the intent and the element it refers to. The link SHALL count only after code verifies that the quote occurs in the intent and the element occurs in the difference; a proposal alone SHALL never classify a finding.
+    statement: A model MAY propose a link from a difference to an intent item, with a quote and the element. It SHALL count only when code verifies the quote is in the item, the element in the difference, and the item shares a content word with the element's text, name, id, test id or classes. No model link SHALL count for a fork, over a classifier's `confirmed_regression`, or seed a consequence. A proposal alone SHALL never classify.
     spec: openspec/changes/onboarding/specs/finding-classification/spec.md
     acceptance:
       - A model's unverifiable proposal
+      - An injected instruction in the description
+      - A fork
+      - A regression the classifier named
       - A verified proposal
       - Budget exhausted
     methods:
@@ -1622,11 +1628,12 @@ requirements:
     title: Screenshots in the comment
     capability: github-reporting
     critical: false
-    statement: "For at most 10 findings with visual evidence, the most severe unintended, regression or inconclusive ones, the comment SHALL embed a production and a preview crop of the affected region, served by the deployment at a URL carrying an unguessable capability token that grants that one image and expires with the evidence. `report.commentImages: false` SHALL turn this off. Masked regions SHALL stay masked in the crops."
+    statement: "For at most 10 findings with visual evidence, the most severe unintended, regression or inconclusive ones, the comment SHALL embed production and preview crops of the region, masked regions masked, served at a URL whose unguessable token grants that one image until the evidence expires, cacheable for at most 5 minutes. A scenario run with an authentication profile SHALL get no crops. `report.commentImages: false` SHALL turn crops off."
     spec: openspec/changes/onboarding/specs/github-reporting/spec.md
     acceptance:
       - A visual finding
       - Findings without crops
+      - A signed-in scenario
       - Turned off
     methods:
       - acceptance
@@ -2766,12 +2773,13 @@ requirements:
     title: Trusted authors run without a separate approval
     capability: review-authorization
     critical: true
-    statement: When `trust.autoApproveAuthors` names a permission, a review SHALL be authorized for its exact head SHA without a maintainer's command if, and only if, the head branch is in the same repository and the author holds at least that permission, read live for that SHA. It SHALL be audited as an approval by policy and never cover another SHA. Without the setting, AUTHZ-001 applies unchanged.
+    statement: When `trust.autoApproveAuthors` names a permission, a review SHALL be authorized for its exact head SHA without a maintainer's command if, and only if, the head branch is in this repository and both the author and the event's sender (who opened or pushed) hold at least that permission, read live for that SHA. It SHALL be audited as an approval by policy and cover no other SHA. Without the setting, AUTHZ-001 applies.
     spec: openspec/changes/onboarding/specs/review-authorization/spec.md
     acceptance:
       - The maintainer's own pull request
       - A new commit
       - A fork
+      - A push by someone below the setting
       - Permission lost
     methods:
       - acceptance

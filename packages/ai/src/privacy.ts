@@ -59,7 +59,10 @@ export function projectObservation(o: Observation) {
 /** Facts are structured values from analysis code; keep scalars and small structures, clip strings. */
 export function projectFacts(facts: Record<string, unknown>, depth = 0): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(facts).slice(0, 30)) {
+  for (const [k, v] of Object.entries(facts)
+    // CLASS-020: the element's markup names are for code's relevance check only; no model needs them.
+    .filter(([k]) => depth > 0 || k !== 'elementNames')
+    .slice(0, 30)) {
     if (/cookie|authorization|token|password|secret|storage/i.test(k)) continue;
     if (typeof v === 'string') out[k] = clip(v, 300);
     else if (typeof v === 'number' || typeof v === 'boolean' || v === null) out[k] = v;

@@ -10,9 +10,11 @@ import { approvalInit, approvalInvariants, approvalStep, POLICY_APPROVER, type A
  * Mapping from model actions to the implementation:
  *   Init          an `opened` delivery of head 1
  *   Push          a `synchronize` delivery carrying the next head SHA
- *                 Both carry whether the head is a fork and the author's
- *                 live permission (AUTHZ-009): ok = write, low = read,
- *                 unreadable = null. An approval by policy is the model's
+ *                 Both carry whether the head is a fork, the author's live
+ *                 permission and the sender's (pusher's) live permission
+ *                 (AUTHZ-009): ok = write, low = read, unreadable = null.
+ *                 The sender is another user (u3), so the two reads are
+ *                 independent. An approval by policy is the model's
  *                 PolicyApprover.
  *   Approve(u,s)  Coordinator.approve with u's live permission
  *   Revoke        Coordinator.revoke on the current review (model: queued only)
@@ -29,7 +31,8 @@ const USERS = ['u1', 'u2', 'u3'];
 const PR = 7;
 const idx = (s: string) => parseInt(s.slice(0, 2), 16);
 
-const delivery: fc.Arbitrary<HeadDelivery> = fc.record({ fork: fc.boolean(), perm: fc.constantFrom<ApprovalPerm>('ok', 'low', 'unreadable') });
+const perm = fc.constantFrom<ApprovalPerm>('ok', 'low', 'unreadable');
+const delivery: fc.Arbitrary<HeadDelivery> = fc.record({ fork: fc.boolean(), perm, pusher: perm });
 const action: fc.Arbitrary<ApprovalAction> = fc.oneof(
   { weight: 2, arbitrary: delivery.map((d): ApprovalAction => ({ type: 'push', ...d })) },
   { weight: 4, arbitrary: fc.record({ type: fc.constant('approve' as const), user: fc.constantFrom(...USERS), sha: fc.integer({ min: 1, max: K.maxSha }) }) },
@@ -64,7 +67,11 @@ function abstract(h: Harness, inputs: Map<number, HeadDelivery>): ApprovalState 
     .filter(([, d]) => d.perm === 'ok')
     .map(([n]) => n)
     .sort();
-  return { head, state, approvals, executed: shasOf('execution_started'), everOk: shasOf('approval_granted'), forkShas, trustedShas };
+  const pusherShas = [...inputs]
+    .filter(([, d]) => d.pusher === 'ok')
+    .map(([n]) => n)
+    .sort();
+  return { head, state, approvals, executed: shasOf('execution_started'), everOk: shasOf('approval_granted'), forkShas, trustedShas, pusherShas };
 }
 
 function run(first: HeadDelivery, actions: ApprovalAction[], plant?: (h: Harness) => void, k: ApprovalConstants = K): void {
@@ -79,6 +86,7 @@ function run(first: HeadDelivery, actions: ApprovalAction[], plant?: (h: Harness
       action,
       pr: h.pr(PR, n, { author: K.author, isFork: d.fork }),
       author: { login: K.author, permission: PERMISSION[d.perm] },
+      sender: { login: 'u3', permission: PERMISSION[d.pusher] },
     });
   };
   deliver('opened', 1, first);
@@ -143,6 +151,21 @@ describe('approval model conformance', () => {
           const c = h.c as unknown as { handlePullRequestEvent: (e: { pr: { isFork: boolean } }) => unknown };
           const original = c.handlePullRequestEvent.bind(h.c);
           c.handlePullRequestEvent = (e) => original({ ...e, pr: { ...e.pr, isFork: false } });
+        }),
+      ),
+      { numRuns: 2000 },
+    );
+    expect(out.failed).toBe(true);
+  });
+
+  it("[AUTHZ-009, VERIFY-004] detects an implementation that approves by policy on the author's permission alone, ignoring who pushed", () => {
+    const out = fc.check(
+      fc.property(delivery, fc.array(action, { maxLength: 20, size: 'max' }), (first, actions) =>
+        run(first, actions, (h) => {
+          // Planted defect: the policy reads the author's permission as the pusher's.
+          const c = h.c as unknown as { handlePullRequestEvent: (e: { author?: { login: string; permission: unknown }; sender?: unknown }) => unknown };
+          const original = c.handlePullRequestEvent.bind(h.c);
+          c.handlePullRequestEvent = (e) => original({ ...e, sender: e.author });
         }),
       ),
       { numRuns: 2000 },
