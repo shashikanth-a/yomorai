@@ -73,6 +73,10 @@ ID LIFE-009 (critical). Every GitHub webhook delivery SHALL be verified against 
 - **WHEN** a request arrives at the webhook endpoint with an invalid signature
 - **THEN** it is rejected with 401, no review is created or changed, nothing is stored, and the rejection is logged
 
+#### Scenario: Forged delivery while a migration is pending
+- **WHEN** a delivery with an invalid signature arrives while the database schema is behind the release
+- **THEN** it is answered 401 for its signature, and only a correctly signed delivery is answered 503 `schema_out_of_date`
+
 ### Requirement: Review triggers
 ID LIFE-010. A review SHALL be created when a PR is opened, reopened, marked ready for review or receives a new head commit, and when someone who may approve issues `/yomorai review` (AUTHZ-010). Repositories SHALL be able to restrict triggers by base branch, changed-path globs, labels and draft state; a PR that matches no trigger SHALL get no review, only the neutral "Not reviewed yet" check of GH-010.
 

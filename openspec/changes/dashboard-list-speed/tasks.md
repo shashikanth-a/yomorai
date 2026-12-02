@@ -18,3 +18,9 @@
 - [x] 3.1 Contract test: 25 reviews are listed with a constant number of store reads and no GitHub call. The repository fan-out is bounded. Legacy reports are summarized and backfilled (DASH-011, STORE-007).
 - [x] 3.2 Playwright: the reviews list carries `Server-Timing` with a bounded store count (DASH-011).
 - [x] 3.3 `docs/self-hosting.md` §4, the Worker README and the changelog (STORE-007).
+
+## 4. Review follow-ups
+
+- [x] 4.1 A title read from GitHub is kept on the reviews of its pull request that have none (`Coordinator.backfillTitle`, `CoordinatorFacade.retitle`); one request asks for at most ten titles (DASH-011).
+- [x] 4.2 The summary write-back is compare-and-set on the summary read, so a concurrent save's summary is never replaced (STORE-007).
+- [x] 4.3 The 25-review contract test asserts two store calls once the schema check is cached (DASH-011).

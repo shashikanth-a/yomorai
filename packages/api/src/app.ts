@@ -1071,7 +1071,7 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     for (const r of summary.byReview.slice(0, 20)) add('review:' + r.reviewId, 'Review ' + r.reviewId, budgets?.perReviewUsd ?? null, r.costUsd);
     add(repoScope, 'Repository, ' + month, budgets?.perRepositoryMonthlyUsd ?? null, summary.totalUsd);
     add(installationScope, 'Installation, ' + month, budgets?.perInstallationMonthlyUsd ?? null, null);
-    // DASH-012: the pull-request numbers of every review of the month in one query per hundred reviews.
+    // DASH-012: the pull-request numbers of every review of the month in one query per 90 reviews (IN_CHUNK).
     const prNumbers = await store.reviewPrNumbers(summary.byReview.map((r) => r.reviewId));
     const reviews = summary.byReview.map((r) => ({ ...r, prNumber: prNumbers.get(r.reviewId) ?? null }));
     const response: UsageResponse = {

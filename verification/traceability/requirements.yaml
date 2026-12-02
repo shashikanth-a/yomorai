@@ -3,14 +3,14 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 240
+count: 241
 critical: 85
 requirements:
   - id: AUDIT-001
     title: Audited events
     capability: audit-logging
     critical: true
-    statement: Yomorai SHALL write an audit record for approval granted, denied and revoked; execution started, completed and failed; cancellation; publication; credential access (profile load, decrypt); configuration change; blocked navigation and blocked production requests; and test-candidate approval and export.
+    statement: Yomorai SHALL write an audit record for approval granted, denied (within the bounds of AUDIT-007) and revoked; execution started, completed and failed; cancellation; publication; credential access (profile load, decrypt); configuration change; blocked navigation and blocked production requests; and test-candidate approval and export.
     spec: openspec/changes/yomorai-v0-0-1/specs/audit-logging/spec.md
     acceptance:
       - Credential load audited
@@ -84,14 +84,16 @@ requirements:
       - "1.1"
       - "3.1"
       - "3.3"
+      - "4.6"
   - id: AUDIT-005
     title: Verifying the whole log
     capability: audit-logging
     critical: false
-    statement: "`GET /api/audit/verify` SHALL be answered only at the maintainer level on at least one repository the deployment serves: a signed-in person whose live permission there reaches the repository's approver threshold, or an API token of that repository with the `approve` scope; anyone else SHALL get 403 without the log being read. A verification result SHALL be reused for ten minutes by every caller, and the answer SHALL state when the log was walked."
+    statement: "`GET /api/audit/verify` SHALL be answered only at the maintainer level on at least one repository the deployment serves: a signed-in person whose live permission reaches the approver threshold there (at most fifty repositories checked), or an API token of that repository with the `approve` scope; anyone else SHALL get 403 without the log being read. A verification result SHALL be reused for ten minutes by every caller, and the answer SHALL state when the log was walked."
     spec: openspec/changes/audit-hardening/specs/audit-logging/spec.md
     acceptance:
       - Reader asks to verify
+      - A reader of many repositories
       - Repeated verification
     methods:
       - acceptance
@@ -103,14 +105,17 @@ requirements:
       - "2.1"
       - "3.2"
       - "3.3"
+      - "4.4"
   - id: AUDIT-006
     title: A change and its audit record are one transaction
     capability: audit-logging
     critical: true
-    statement: A change that is audited when it succeeds (an API token created or revoked, a configuration saved, an authentication profile secret stored, the pre-capture setting changed, a test candidate decided) SHALL be written in the same transaction as its audit record. A test-candidate decision SHALL apply only if the candidate is still in the state it was decided from.
+    statement: A change that is audited when it succeeds (an API token created or revoked, a configuration saved, an authentication profile secret stored, the pre-capture setting changed, a test candidate decided) SHALL be written in the same transaction as its audit record. A test-candidate decision SHALL apply only if the candidate is still in the state it was decided from. Expired evidence SHALL be recorded before its blobs are deleted or its rows marked.
     spec: openspec/changes/audit-hardening/specs/audit-logging/spec.md
     acceptance:
       - Audit log unavailable
+      - Retention run interrupted
+      - The same configuration saved twice at once
       - Two decisions at once
     methods:
       - acceptance
@@ -129,6 +134,25 @@ requirements:
       - "3.1"
       - "3.2"
       - "3.3"
+      - "4.2"
+      - "4.3"
+  - id: AUDIT-007
+    title: Refusals audited within bounds
+    capability: audit-logging
+    critical: false
+    statement: A refused approval, or a refused request from GitHub for a review, by a person whose live repository permission is below `write` SHALL NOT be audited; it SHALL be logged with individual lines bounded per minute and a summary of each minute's count. A refusal of a person with `write` or more SHALL be audited at most once per person, pull request and head SHA.
+    spec: openspec/changes/audit-hardening/specs/audit-logging/spec.md
+    acceptance:
+      - Refusals of people outside the repository
+      - A collaborator refused repeatedly
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUDIT-007]"
+    tasks:
+      - "4.1"
   - id: BROWSER-001
     title: Browser providers
     capability: browser-execution
@@ -948,7 +972,7 @@ requirements:
     title: Content-addressed integrity
     capability: evidence-storage
     critical: true
-    statement: Each evidence object SHALL be stored under its SHA-256 content hash, and every finding SHALL reference evidence by hash; when evidence is read for display or reporting, its hash SHALL be verified, and mismatches SHALL mark dependent findings `evidence_integrity_failed`.
+    statement: Each evidence object SHALL be stored under its SHA-256 content hash, and every finding SHALL reference evidence by hash; when evidence content is read for display, reporting or export, its hash SHALL be verified, and mismatches SHALL mark dependent findings `evidence_integrity_failed`. Statuses in evidence listings MAY come from the hash the object store attests (STORE-008).
     spec: openspec/changes/yomorai-v0-0-1/specs/evidence-storage/spec.md
     acceptance:
       - Tampered screenshot
@@ -1087,6 +1111,7 @@ requirements:
       - "1.3"
       - "3.1"
       - "3.3"
+      - "4.2"
   - id: STORE-008
     title: Evidence status without reading the bytes
     capability: evidence-storage
@@ -3239,10 +3264,11 @@ requirements:
     title: Lists load with bounded reads
     capability: review-dashboard
     critical: false
-    statement: Listing a page of reviews SHALL take as many store reads as listing one, and SHALL ask GitHub at most once per pull request whose title is not stored. `/api/repos` and `/api/me` SHALL read repositories at most six at a time. Every API response SHALL carry a `Server-Timing` header counting its store and GitHub calls, naming no repository, user or value. Lists SHALL show the values of the reports they summarize.
+    statement: Listing a page of reviews SHALL take as many store reads as listing one, and SHALL ask GitHub only for titles not stored, once per pull request and for at most ten a request, storing each title read. `/api/repos` and `/api/me` SHALL read repositories at most six at a time. Every API response SHALL carry a `Server-Timing` header counting its store and GitHub calls, naming no repository, user or value. Lists SHALL show the values of the reports they summarize.
     spec: openspec/changes/dashboard-list-speed/specs/review-dashboard/spec.md
     acceptance:
       - Twenty-five reviews with stored titles
+      - Reviews stored without titles
       - Many repositories
     methods:
       - acceptance
@@ -3261,6 +3287,8 @@ requirements:
       - "2.4"
       - "3.1"
       - "3.2"
+      - "4.1"
+      - "4.3"
   - id: DASH-012
     title: Bounded work per API request
     capability: review-dashboard
@@ -3495,6 +3523,7 @@ requirements:
     spec: openspec/changes/yomorai-v0-0-1/specs/review-lifecycle/spec.md
     acceptance:
       - Forged delivery
+      - Forged delivery while a migration is pending
     methods:
       - acceptance
       - mutation
@@ -3511,6 +3540,7 @@ requirements:
         ref: "[LIFE-009]"
     tasks:
       - "1.1"
+      - "4.6"
       - "6.2"
       - "17.1"
   - id: LIFE-010
@@ -3666,7 +3696,7 @@ requirements:
     title: Trace content level
     capability: review-lifecycle
     critical: false
-    statement: "`YOMORAI_TRACE_CONTENT` SHALL select what a trace carries: `full` (default) the redacted observations of LIFE-012; `metadata` only allowlisted fields (timings, model ids and parameters, token counts, cost, verdicts, labels, error codes) under fixed-vocabulary span names, with no prompt, completion, page or pull-request text in any field or name, and no score comment. An unknown value SHALL be treated as `metadata` and reported. `doctor` and the deployment SHALL show the level."
+    statement: "`YOMORAI_TRACE_CONTENT` SHALL select what a trace carries: `full` (default) the redacted observations of LIFE-012; `metadata` only allowlisted fields (timings, model ids and parameters, token counts, cost, verdicts, labels, error codes) holding numbers or identifiers, under fixed-vocabulary span names, with no prompt, reply, page or pull-request text and no score comment. An unknown value SHALL be treated as `metadata` and reported. `doctor` and the deployment SHALL show the level."
     spec: openspec/changes/trace-limits/specs/review-lifecycle/spec.md
     acceptance:
       - Metadata only
@@ -3687,6 +3717,7 @@ requirements:
       - "3.1"
       - "3.2"
       - "3.3"
+      - "4.1"
       - "17.1"
   - id: LIFE-018
     title: Trace export off
@@ -3753,11 +3784,12 @@ requirements:
     title: Comment-edit deliveries handled once and forgotten
     capability: review-lifecycle
     critical: false
-    statement: A comment-edit delivery SHALL be claimed atomically before it is handled, so that of concurrent copies exactly one is handled and the others are answered as duplicates. A handling failure SHALL release the claim so that a redelivery is handled, and a claim older than ten minutes whose handling never finished SHALL be taken over by a redelivery. Delivery records SHALL be removed by the scheduled run once they are older than seven days, in bounded batches.
+    statement: A comment-edit delivery SHALL be claimed atomically before it is handled, so that of concurrent copies exactly one is handled and the others are answered as duplicates. A handling failure SHALL release the claim, and a claim older than ten minutes whose handling never finished SHALL be taken over by a redelivery. Delivery records SHALL be removed by the scheduled run once older than seven days, and not-reviewed check records once older than thirty days, in bounded batches.
     spec: openspec/changes/audit-hardening/specs/review-lifecycle/spec.md
     acceptance:
       - Two copies at once
       - Old delivery records
+      - Old not-reviewed check records
     methods:
       - acceptance
     artifacts:
@@ -3768,6 +3800,7 @@ requirements:
       - "1.2"
       - "1.3"
       - "3.2"
+      - "4.5"
       - "17.1"
   - id: RUNTIME-001
     title: Runtime evidence collection

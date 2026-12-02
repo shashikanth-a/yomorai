@@ -6,6 +6,29 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- Re-run: **Run again** on a finished review's check, **Run review** on the check of a commit no trigger reviewed,
+  GitHub's **Re-run** of a check or of all checks, and **Re-run** in the dashboard ask for a new review of the same
+  commit. Existing GitHub Apps must tick **Check suite** under *Permissions & events → Subscribe to events* for the
+  "Re-run all checks" button to reach Yomorai.
+- `/yomorai review`, the check buttons and GitHub's Re-run start a review only for someone who may approve it (the
+  approver minimum, self-approval and fork rules); the request is their approval of that commit. Anyone else is
+  refused with one reply per person and commit, and nothing is created. In the dashboard their request waits for a
+  maintainer. An API token approves by asking only with the `approve` scope.
+- Refused approvals and requests from people below `write` are no longer audited (anyone can comment on a public
+  repository); they are logged, at most 20 lines a minute, then one per hundred, plus a summary. A collaborator's
+  refusal is audited once per person and commit.
+- Trace limits: `LANGFUSE_SAMPLE_RATE` (0 to 1, default 1) exports that share of reviews, each review all or nothing.
+  `YOMORAI_TRACE_CONTENT` is `full` (default), `metadata` (timings, models, usage, cost and identifiers; no prompt,
+  reply, page or pull-request text) or `none` (nothing exported). `doctor` shows both.
+- Audit hardening: deliveries whose signature does not verify are answered 401 and no longer audited (they are
+  logged and counted), also while a migration is pending. Audited changes are written in the same transaction as
+  their record. `GET /api/audit/verify` needs maintainer permission on a served repository, or an API token with the
+  `approve` scope: `yomorai audit verify --remote` with a `read` or `review` token now gets 403. One walk of the log
+  is reused for ten minutes.
+- Reviews stored before titles were kept get theirs from GitHub once (at most ten pull requests per list request) and
+  keep it.
+- Evidence retention writes its audit records before it deletes anything. Records of not-reviewed checks are removed
+  after thirty days.
 - The dashboard's review lists and repository overview load without reading every stored report or asking GitHub
   for each row. Schema version 4 stores a summary with each report (`0004_report_summaries.sql`; the deploy command
   applies it), and a review keeps its pull request's title. API responses carry a `Server-Timing` header with the

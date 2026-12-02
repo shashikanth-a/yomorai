@@ -17,3 +17,7 @@
 - [x] 3.1 Unit tests: parsing, determinism and share, all-or-nothing per review across invocations with scores, OTLP sampling, the allowlist, `none` (LIFE-016, LIFE-017, LIFE-018).
 - [x] 3.2 Acceptance: a whole scripted review traced through `exporterFromEnv` under `metadata`, every observation kind walked for text; doctor and capability output (LIFE-016, LIFE-017, LIFE-018).
 - [x] 3.3 Docs: observability, self-hosting, CLI reference and Worker README; retention and spend alerts are set in the destination (LIFE-016, LIFE-017, LIFE-018).
+
+## 4. Review follow-ups
+
+- [x] 4.1 Allowlisted values under `metadata` must be identifier-shaped (lower case, digits, `_ . : -`, no `/`); `repository`, `headSha`, `baseSha` and `reviewId` have their own shapes. URLs, paths and page words are dropped (LIFE-017).
