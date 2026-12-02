@@ -50,6 +50,7 @@ import {
 } from '../../apps/worker/src/review-run.ts';
 import { codeOfStepError, finishReview, runReviewSteps, withCodeInMessage, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import {
+  crossSite,
   handleSetup,
   issueSetupCookie,
   openSetupSession,
@@ -277,6 +278,15 @@ describe('one-click setup: access (DEPLOYOPS-008)', () => {
       );
       expect(res.status).toBe(403);
     }
+  });
+
+  it('[DEPLOYOPS-008] Origin: null is accepted only when the browser marks the post same-origin', () => {
+    const post = (headers: Record<string, string>) => new Request(ORIGIN + '/setup', { method: 'POST', headers });
+    expect(crossSite(post({ origin: 'null', 'sec-fetch-site': 'same-origin' }))).toBe(false);
+    // A sandboxed frame on another site also sends Origin: null; the browser marks it cross-site.
+    for (const site of ['cross-site', 'same-site', 'none']) expect(crossSite(post({ origin: 'null', 'sec-fetch-site': site })), site).toBe(true);
+    expect(crossSite(post({ origin: 'null' }))).toBe(true);
+    expect(crossSite(post({ origin: ORIGIN, 'sec-fetch-site': 'same-origin' }))).toBe(false);
   });
 
   it('[DEPLOYOPS-008, DEPLOYOPS-009] the redirect back from GitHub, a top-level cross-site GET, carries the Lax cookie and completes; a cross-site POST does not', async () => {

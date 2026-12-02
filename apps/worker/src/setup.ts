@@ -173,14 +173,18 @@ async function formOf(request: Request): Promise<Record<string, string>> {
 }
 
 /**
- * A form post from another site (or a sibling subdomain) is refused before the
- * cookie is looked at: browsers send `Origin` with every POST and
- * `Sec-Fetch-Site` with every request.
+ * DEPLOYOPS-008: a form post from another site (or a sibling subdomain) is
+ * refused before the cookie is looked at: browsers send `Origin` with every
+ * POST and `Sec-Fetch-Site` with every request. `Origin: null` (an opaque
+ * origin: a sandboxed frame, or a page whose referrer policy is `no-referrer`)
+ * proves nothing, so such a post is accepted only when the browser marks it
+ * same-origin.
  */
 export function crossSite(request: Request): boolean {
   const origin = request.headers.get('origin');
-  if (origin !== null && origin !== new URL(request.url).origin) return true;
   const site = request.headers.get('sec-fetch-site');
+  if (origin === 'null') return site !== 'same-origin';
+  if (origin !== null && origin !== new URL(request.url).origin) return true;
   return site !== null && site !== 'same-origin' && site !== 'none';
 }
 
@@ -223,7 +227,9 @@ function page(status: number, title: string, body: string, extraHeaders: Record<
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
-      'referrer-policy': 'no-referrer',
+      // same-origin: no referrer leaves the page (GitHub included), and the page's own form posts carry its Origin.
+      // no-referrer made Chrome send `Origin: null` with them, which the cross-site check refused.
+      'referrer-policy': 'same-origin',
       'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action " + formAction + "; base-uri 'none'; frame-ancestors 'none'",
       ...extraHeaders,
