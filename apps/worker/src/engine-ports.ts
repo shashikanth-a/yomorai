@@ -8,6 +8,7 @@ import type { BrowserProvider, GitHubPort } from '@yomorai/core';
 import type { EngineCoordinator, LedgerPort } from '@yomorai/engine';
 import type { Logger } from '@yomorai/telemetry';
 import type { Review, Scenario, YomoraiError } from '@yomorai/schemas';
+import { dashboardUrlOf } from './checks.ts';
 import { settingsOf, type Env } from './env.ts';
 import { agentName, clock, evidenceOf, githubOf, inputsOf, loggerOf, performanceOf, redactedValues, secretsOf, storeOf } from './platform.ts';
 import { BROWSER_KEEP_ALIVE_MS, type RepoAgent } from './repo-agent.ts';
@@ -53,6 +54,8 @@ export interface PortsContext {
   agent: AgentRpc;
   ledger: LedgerRpc;
   logger: Logger;
+  /** GH-007: base URL of published links; `DASHBOARD_URL` when absent. */
+  dashboardUrl?: string | null;
 }
 
 /**
@@ -114,7 +117,7 @@ export function enginePorts(c: PortsContext, holder: string, github: GitHubPort 
     installationId: c.installationId,
     secretValues: redactedValues(env),
     settings: settingsOf(env),
-    dashboardUrl: env.DASHBOARD_URL ?? null,
+    dashboardUrl: c.dashboardUrl ?? dashboardUrlOf(env.DASHBOARD_URL),
     ai: env.AI ?? null,
     executionPool: contextsPerBrowserOf(env),
     comparePixelsInBrowser: true,

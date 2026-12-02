@@ -2,11 +2,11 @@
 
 ## 1. Trusted authors (AUTHZ-009)
 
-- [ ] 1.1 Amend the AUTHZ-001 statement and its "Maintainer's own PR" scenario in `yomorai-v0-0-1` (the registry does not support MODIFIED deltas) (AUTHZ-009).
-- [ ] 1.2 `trust.autoApproveAuthors` in the schema (default unset); docs (AUTHZ-009).
-- [ ] 1.3 Coordinator: approval by policy on `pull_request` opened/synchronize, with the live permission and the same-repository check; audit record (AUTHZ-009).
-- [ ] 1.4 `formal/approval`: policy approvals bound to a SHA, never for forks; TLC green (AUTHZ-009).
-- [ ] 1.5 Tests: own PR, new commit, fork, permission lost, unreadable permission (AUTHZ-009).
+- [x] 1.1 Amend the AUTHZ-001 statement and its "Maintainer's own PR" scenario in `yomorai-v0-0-1` (the registry does not support MODIFIED deltas) (AUTHZ-009).
+- [x] 1.2 `trust.autoApproveAuthors` in the schema (default unset); docs (AUTHZ-009).
+- [x] 1.3 Coordinator: approval by policy on `pull_request` opened/synchronize, with the live permission and the same-repository check; audit record (AUTHZ-009).
+- [x] 1.4 `formal/approval`: policy approvals bound to a SHA, never for forks; TLC green (AUTHZ-009).
+- [x] 1.5 Tests: own PR, new commit, fork, permission lost, unreadable permission (AUTHZ-009).
 
 ## 2. Preview origin patterns (DEPLOY-007)
 
@@ -33,8 +33,8 @@
 
 ## 6. Approval visible on the pull request (GH-006)
 
-- [ ] 6.1 The consolidated comment shows a waiting review with the SHA, the dashboard Approve link and the command (GH-006).
-- [ ] 6.2 Tests: created waiting, then approved (GH-006).
+- [x] 6.1 The consolidated comment shows a waiting review with the SHA, the dashboard Approve link, the command and an approval checkbox; ticking it is an approval command by the person who ticked it (GH-006).
+- [x] 6.2 Tests: created waiting, then approved; checkbox ticked by a maintainer, without permission, for a superseded SHA, by the App (GH-006).
 
 ## 7. Classification (CLASS-017, CLASS-018, CLASS-019)
 
@@ -49,7 +49,7 @@
 ## 8. Discovery and reporting (DEPLOY-008, GH-007, GH-008)
 
 - [ ] 8.1 Static preview without `buildIdPath` rejected for hosted reviews, warned locally (DEPLOY-008).
-- [ ] 8.2 Dashboard URL defaults to the deployment's origin (GH-007).
+- [x] 8.2 Dashboard URL defaults to the deployment's origin (GH-007).
 - [ ] 8.3 Capability-URL image crops in the comment; `report.commentImages` (GH-008).
 - [ ] 8.4 Tests (DEPLOY-008, GH-007, GH-008).
 

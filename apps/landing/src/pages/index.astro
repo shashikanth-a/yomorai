@@ -155,7 +155,7 @@ const faq: [string, string[]][] = [
     'Two roles. A visual model describes what changed in a pair of screenshots and has no verdict field. A reasoning model proposes a classification for each observation. Both receive an allowlisted projection of the evidence — never cookies, request headers or storage state — passed through a redactor that blocks the call if a configured secret appears.',
     'Their output is untrusted input. A proposal can only do two things: cite an intent item that deterministic checks then accept, or decline to judge. It cannot create a regression, lower a severity, or change policy. Both roles can point at models you host yourself.']],
   ['What about forks and secrets?', [
-    'No review runs without a maintainer approving the exact commit, for every author, including maintainers. Fork pull requests follow the same rule plus your fork policy, and the GitHub Action never runs pull request code with secrets.',
+    'No review runs without an approval of the exact commit. Trusted authors\' own branches can be approved by policy if you opt in; fork pull requests always need a maintainer plus your fork policy, and the GitHub Action never runs pull request code with secrets.',
     'Each execution gets a fresh browser context with cookies bound to the origins you declared; service workers are blocked and navigation is confined to an allowlist.']],
   ['What happens when evidence is missing?', [
     'It is reported as missing. A capture that failed, a step that could not run in production, a model that was not configured: each is listed as a gap with its reason, and the affected findings are marked inconclusive. Missing evidence never turns into a pass.',

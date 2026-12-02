@@ -30,7 +30,7 @@ describe('github-reporting', () => {
     expect(gh.checkRuns).toHaveLength(1);
     const check = gh.checkRuns[0]!;
     expect(check).toMatchObject({ name: 'Yomorai', headSha: HEAD_SHA, status: 'completed', conclusion: 'failure', externalId: 'yomorai:rev_1' });
-    expect(check.summary).toContain(`(${DASHBOARD}/reviews/rev_1)`);
+    expect(check.summary).toContain(`(${DASHBOARD}/acme/shop/reviews/rev_1)`);
     expect(check.summary).toContain('1 confirmed regression');
   });
 
@@ -95,7 +95,7 @@ describe('github-reporting', () => {
       'Cart opens',
       'Test candidates: 1',
       'Cost: $0.0123',
-      `[Evidence in the dashboard](${DASHBOARD}/reviews/rev_1#finding-F-002)`,
+      `[Evidence in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-002)`,
     ])
       expect(body).toContain(part);
   });

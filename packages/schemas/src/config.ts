@@ -13,11 +13,20 @@ export const TriggerConfig = z.object({
   includeDrafts: z.boolean().default(false),
 });
 
-/** AUTHZ-005. There is deliberately no setting that authorizes a review without approval (AUTHZ-001). */
+/**
+ * AUTHZ-005. The only setting that authorizes a review without a maintainer's command is
+ * `autoApproveAuthors` (AUTHZ-009), and it never covers a pull request from a fork (AUTHZ-001).
+ */
 export const TrustPolicy = z.strictObject({
   /** Default: maintain on organization repositories, admin on user-owned ones (AUTHZ-004). */
   minApproverPermission: Permission.extract(['write', 'maintain', 'admin']).optional(),
   allowSelfApproval: z.boolean().default(false),
+  /**
+   * AUTHZ-009: a pull request whose head branch is in this repository (never a fork), opened or pushed by an
+   * author whose permission, read live from GitHub for that head, is at least this, is approved by policy for
+   * that one SHA. Unset (the default): every review waits for a maintainer's approval.
+   */
+  autoApproveAuthors: Permission.extract(['write', 'maintain', 'admin']).optional(),
   forks: z
     .strictObject({
       allow: z.boolean().default(true),

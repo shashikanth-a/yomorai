@@ -65,6 +65,8 @@ export interface RepoCoreDeps {
  */
 export interface StartOptions {
   selftest?: { inputKey: string };
+  /** GH-007: the dashboard URL in force for the request that started the review; its workflow's links use it. */
+  dashboardUrl?: string | null;
 }
 
 const META = 'meta';

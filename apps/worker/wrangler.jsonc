@@ -71,7 +71,8 @@
   "triggers": { "crons": ["17 3 * * *"] },
 
   "vars": {
-    // Public URL of this deployment; used for links in check runs and comments. Empty: no links.
+    // Public URL of the dashboard; used for links in check runs and comments. Empty: the origin the deployment was
+    // reached at (the webhook's or the dashboard's request), e.g. https://yomorai.<account>.workers.dev (GH-007).
     "DASHBOARD_URL": "",
     // Comma-separated origins allowed to call the API across origins. Empty: same-origin only.
     "CORS_ORIGINS": "",

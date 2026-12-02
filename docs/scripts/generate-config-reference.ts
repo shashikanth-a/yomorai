@@ -60,9 +60,11 @@ export const DESCRIPTIONS: Record<string, string> = {
   'triggers.labels': 'The pull request must carry at least one of these labels. Empty: no label filter.',
   'triggers.includeDrafts': 'Create reviews for draft pull requests.',
 
-  trust: 'Who may approve a review. There is no setting that runs a review without an approval.',
+  trust: 'Who may approve a review. Only `autoApproveAuthors` runs a review without a maintainer approving it, and never for a fork.',
   'trust.minApproverPermission': 'Lowest repository permission that may approve. When omitted: `maintain` on organization repositories, `admin` on user-owned ones.',
   'trust.allowSelfApproval': 'Let the author of a pull request approve its review.',
+  'trust.autoApproveAuthors':
+    'Approve by policy the review of a pull request whose head branch is in this repository (never a fork) when its author holds at least this permission (`write`, `maintain` or `admin`), read live from GitHub for each new head commit. Recorded and audited as an approval by policy for that one commit. When omitted, every review waits for a maintainer.',
   'trust.forks': 'Policy for pull requests from forks.',
   'trust.forks.allow': 'Allow reviews of fork pull requests (they still need approval). `false` refuses the approval.',
   'trust.forks.allowAuthenticatedProfiles': 'Let scenarios of a fork pull request use authentication profiles. `false` marks those scenarios `not_authorized`.',

@@ -12,8 +12,14 @@ your money. Everything below exists to keep that contained.
 
 ## Approval bound to the exact commit
 
-- **No review runs without an approval**, for every author including
-  maintainers. There is no setting that turns this off.
+- **No review runs without an approval** of its exact commit. The one
+  exception is opt-in: with `trust.autoApproveAuthors` set to `write`,
+  `maintain` or `admin`, a pull request whose head branch is in the same
+  repository (never a fork) is approved by policy when its author's
+  permission, read live from GitHub for that head commit, meets the setting.
+  The approval names the author, the permission read and the SHA, is audited
+  like any other, and never covers another commit; an unreadable permission
+  means the review waits for a maintainer.
 - An approval names the commit: `/yomorai approve <sha>` with at least 7 hex
   characters, matched against the pull request's **current** head only, and
   stored as the full 40-character SHA. Other channels: the check run's

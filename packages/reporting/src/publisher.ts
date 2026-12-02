@@ -24,7 +24,7 @@ export interface PublisherOptions {
 /** A `Publisher` that upserts the check run on the reviewed SHA and the single comment on the pull request. */
 export function publisher(github: GitHubPort, opts: PublisherOptions = {}): Publisher {
   return async ({ report, reviewId, target, partial, interim, enrichment, spend }) => {
-    const links: LinkOptions = { dashboardUrl: opts.dashboardUrl ?? null, reviewUrl: opts.reviewUrlFor?.(reviewId) ?? null };
+    const links: LinkOptions = { dashboardUrl: opts.dashboardUrl ?? null, reviewUrl: opts.reviewUrlFor?.(reviewId) ?? null, repository: target.repository };
     const comment = () =>
       github.upsertComment(
         target.repository,

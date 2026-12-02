@@ -17,6 +17,18 @@ export interface ApprovalConstants {
   maintainers: string[];
   author: string;
   selfApprove: boolean;
+  /** AUTHZ-009: `trust.autoApproveAuthors` is set. */
+  autoApprove: boolean;
+}
+
+/** The approver recorded for an approval by policy (the model value PolicyApprover). */
+export const POLICY_APPROVER = 'policy';
+
+/** AUTHZ-009: what the delivery of a new head carries: a fork head or not, and the author's live permission. */
+export type ApprovalPerm = 'ok' | 'low' | 'unreadable';
+export interface HeadDelivery {
+  fork: boolean;
+  perm: ApprovalPerm;
 }
 
 export interface ApprovalState {
@@ -25,20 +37,47 @@ export interface ApprovalState {
   approvals: string[]; // "sha:user", sorted
   executed: number[];
   everOk: number[];
+  forkShas: number[];
+  trustedShas: number[];
 }
 
-export type ApprovalAction = { type: 'push' } | { type: 'approve'; user: string; sha: number } | { type: 'revoke' } | { type: 'start' } | { type: 'finish' };
-
-export const approvalInit = (): ApprovalState => ({ head: 1, state: 'pending_approval', approvals: [], executed: [], everOk: [] });
+export type ApprovalAction = ({ type: 'push' } & HeadDelivery) | { type: 'approve'; user: string; sha: number } | { type: 'revoke' } | { type: 'start' } | { type: 'finish' };
 
 const uniq = <T>(xs: T[]): T[] => [...new Set(xs)].sort();
+
+const byPolicy = (k: ApprovalConstants, d: HeadDelivery): boolean => k.autoApprove && d.perm === 'ok' && !d.fork;
+
+/** Init: the pull request is opened with head 1, and may be approved by policy at once. */
+export function approvalInit(k: ApprovalConstants, d: HeadDelivery): ApprovalState {
+  const policy = byPolicy(k, d);
+  return {
+    head: 1,
+    state: policy ? 'queued' : 'pending_approval',
+    approvals: policy ? ['1:' + POLICY_APPROVER] : [],
+    executed: [],
+    everOk: policy ? [1] : [],
+    forkShas: d.fork ? [1] : [],
+    trustedShas: d.perm === 'ok' ? [1] : [],
+  };
+}
 
 export function approvalStep(k: ApprovalConstants, s: ApprovalState, a: ApprovalAction): ApprovalState | null {
   const canApprove = (u: string) => k.maintainers.includes(u) && (u !== k.author || k.selfApprove);
   switch (a.type) {
-    case 'push':
+    case 'push': {
       if (s.head >= k.maxSha) return null;
-      return { ...s, head: s.head + 1, state: 'pending_approval', approvals: [] };
+      const h = s.head + 1;
+      const policy = byPolicy(k, a);
+      return {
+        ...s,
+        head: h,
+        state: policy ? 'queued' : 'pending_approval',
+        approvals: policy ? [h + ':' + POLICY_APPROVER] : [],
+        everOk: policy ? uniq([...s.everOk, h]) : s.everOk,
+        forkShas: a.fork ? uniq([...s.forkShas, h]) : s.forkShas,
+        trustedShas: a.perm === 'ok' ? uniq([...s.trustedShas, h]) : s.trustedShas,
+      };
+    }
     case 'approve':
       if (s.state !== 'pending_approval' || !canApprove(a.user) || a.sha !== s.head) return null;
       return { ...s, approvals: uniq([...s.approvals, a.sha + ':' + a.user]), everOk: uniq([...s.everOk, a.sha]), state: 'queued' };
@@ -54,15 +93,21 @@ export function approvalStep(k: ApprovalConstants, s: ApprovalState, a: Approval
   }
 }
 
+const approverOf = (x: string): string => x.slice(x.indexOf(':') + 1);
+const shaOf = (x: string): number => Number(x.slice(0, x.indexOf(':')));
+
 export const approvalInvariants: Record<string, (k: ApprovalConstants, s: ApprovalState) => boolean> = {
   ExecImpliesApprovedSha: (_k, s) => s.executed.every((x) => s.everOk.includes(x)),
   ApprovalsOnlyForHead: (_k, s) => s.approvals.every((x) => x.startsWith(s.head + ':')),
   ApproverHadPermission: (k, s) =>
     s.approvals.every((x) => {
-      const u = x.slice(x.indexOf(':') + 1);
-      return k.maintainers.includes(u) && (u !== k.author || k.selfApprove);
+      const u = approverOf(x);
+      return (k.maintainers.includes(u) && (u !== k.author || k.selfApprove)) || (u === POLICY_APPROVER && k.autoApprove);
     }),
   NoExecOnStaleApproval: (_k, s) => s.state !== 'running' || s.approvals.some((x) => x.startsWith(s.head + ':')),
+  PolicyApprovalOnlyTrustedSameRepo: (k, s) =>
+    s.approvals.filter((x) => approverOf(x) === POLICY_APPROVER).every((x) => k.autoApprove && !s.forkShas.includes(shaOf(x)) && s.trustedShas.includes(shaOf(x))),
+  NoForkExecWithoutMaintainer: (_k, s) => !(s.state === 'running' && s.forkShas.includes(s.head)) || s.approvals.some((x) => shaOf(x) === s.head && approverOf(x) !== POLICY_APPROVER),
 };
 
 /* ----------------------------------------------- formal/execution/Execution.tla */

@@ -4,7 +4,7 @@ import { STAGES, TERMINAL_STATES, type ReviewState, type StageName, type StageRe
  * LIFE-002: the review state machine. This table is the single definition of
  * legal transitions; formal/execution/Execution.tla models the same machine.
  *
- *   pending_approval -> queued            a maintainer approved the head SHA
+ *   pending_approval -> queued            a maintainer, or the trust policy (AUTHZ-009), approved the head SHA
  *   queued -> pending_approval            the approval was revoked before start
  *   queued -> running                     execution started
  *   running <-> awaiting_human_auth       a human must complete a login

@@ -51,7 +51,7 @@ export interface CoordinatorFacade {
   currentReview(prNumber: number): Promise<Review | null>;
   getPr(prNumber: number): Promise<PrState | null>;
   minApproverPermission(): Promise<Permission>;
-  approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: Approval['channel'] }): Promise<ApproveResult>;
+  approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: Exclude<Approval['channel'], 'policy'> }): Promise<ApproveResult>;
   revoke(input: { reviewId: string; actor: string; permission: Permission }): Promise<OpResult>;
   cancel(input: { reviewId: string; reason: string; actor: { type: 'user' | 'system' | 'github_app'; id: string } }): Promise<OpResult>;
   requestReview(input: { pr: PullRequestSnapshot; actor: string; permission: Permission; trigger: Review['trigger'] }): Promise<RequestReviewResult>;

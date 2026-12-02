@@ -133,9 +133,10 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `trust` | object |  | Who may approve a review. There is no setting that runs a review without an approval. |
+| `trust` | object |  | Who may approve a review. Only `autoApproveAuthors` runs a review without a maintainer approving it, and never for a fork. |
 | `trust.minApproverPermission` | `"write"` \| `"maintain"` \| `"admin"` |  | Lowest repository permission that may approve. When omitted: `maintain` on organization repositories, `admin` on user-owned ones. |
 | `trust.allowSelfApproval` | boolean | `false` | Let the author of a pull request approve its review. |
+| `trust.autoApproveAuthors` | `"write"` \| `"maintain"` \| `"admin"` |  | Approve by policy the review of a pull request whose head branch is in this repository (never a fork) when its author holds at least this permission (`write`, `maintain` or `admin`), read live from GitHub for each new head commit. Recorded and audited as an approval by policy for that one commit. When omitted, every review waits for a maintainer. |
 | `trust.forks` | object |  | Policy for pull requests from forks. |
 | `trust.forks.allow` | boolean | `true` | Allow reviews of fork pull requests (they still need approval). `false` refuses the approval. |
 | `trust.forks.allowAuthenticatedProfiles` | boolean | `false` | Let scenarios of a fork pull request use authentication profiles. `false` marks those scenarios `not_authorized`. |

@@ -41,7 +41,7 @@ Set in `wrangler.jsonc` under `vars`. None of them is secret.
 
 | Variable | Meaning |
 |---|---|
-| `DASHBOARD_URL` | Public URL of this deployment. Used for links in check runs and comments. Empty means no links. |
+| `DASHBOARD_URL` | Public URL of this deployment. Used for links in check runs and comments. Empty: the origin the Worker was reached at (the GitHub webhook delivery, or the dashboard request that approved the review), for example `https://yomorai.<account>.workers.dev`. Set it to pin one origin when the Worker answers on several. |
 | `CORS_ORIGINS` | Comma-separated origins allowed to call the API from another origin. Empty means same-origin only. |
 | `CLOUDFLARE_ACCOUNT_ID` | Needed only when a `workers-ai` model is reached over REST with `CLOUDFLARE_API_TOKEN`. |
 | `PERF_RUNNER_URL` | Base URL of a performance runner hosted elsewhere. Empty means the container is used. |

@@ -39,13 +39,19 @@ export function Trust() {
   return (
     <fieldset>
       <legend>Trust and approval</legend>
-      <p className="small muted">Every review needs a person to approve the exact head commit. There is deliberately no setting that skips approval.</p>
+      <p className="small muted">Every review needs an approval of the exact head commit: a maintainer's, or the policy below for authors you trust. Fork pull requests always need a maintainer.</p>
       <div className="form-grid">
         <SelectField
           path="trust.minApproverPermission"
           label="Minimum approver permission"
           options={['write', 'maintain', 'admin']}
           allowUnset="Default (maintain on organisations, admin otherwise)"
+        />
+        <SelectField
+          path="trust.autoApproveAuthors"
+          label="Approve authors' own pull requests by policy"
+          options={['write', 'maintain', 'admin']}
+          allowUnset="Off (every review waits for a maintainer)"
         />
       </div>
       <CheckField path="trust.allowSelfApproval" label="Allow authors to approve their own pull requests" />
