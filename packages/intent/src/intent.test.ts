@@ -176,7 +176,15 @@ describe('uncertainty', () => {
 
     const doubtful = modelOutput({ uncertainty: { level: 'high', reasons: ['Title and diff disagree'], openQuestions: ['Is the checkout change intended?'] } });
     const raised = buildIntentRecord({ pr: pullRequest(), impact: impact(), routes, modelOutput: doubtful, model });
-    expect(raised.uncertainty).toEqual({ level: 'high', reasons: ['Title and diff disagree'], openQuestions: ['Is the checkout change intended?'] });
+    expect(raised.uncertainty).toEqual({
+      level: 'high',
+      reasons: ['Title and diff disagree'],
+      openQuestions: ['Is the checkout change intended?'],
+      diagnostics: [
+        { kind: 'reason', text: 'Title and diff disagree', audience: 'author', source: 'model' },
+        { kind: 'question', text: 'Is the checkout change intended?', audience: 'author', source: 'model' },
+      ],
+    });
   });
 
   it('[INTENT-003] states what could not be determined: unlinked changes and unresolved request targets', () => {
@@ -188,7 +196,10 @@ describe('uncertainty', () => {
       impact: impact({ affectedRoutes: [], dataDependencies: 'undiscoverable', unresolvedDataModules: ['src/api.ts'] }),
     });
     expect(record.uncertainty.level).toBe('medium');
-    expect(record.uncertainty.reasons).toEqual(['Application files changed but no route could be linked to them.', 'Request targets are built at run time and could not be resolved in: src/api.ts.']);
+    expect(record.uncertainty.reasons).toEqual([
+      'Yomorai could not trace the changed application files to any page, so it cannot tell which pages they change.',
+      'Request targets are built at run time and could not be resolved in: src/api.ts.',
+    ]);
     expect(record.dataDependencies).toBe('undiscoverable');
     expect(record.uncertainty.openQuestions).toHaveLength(2);
   });

@@ -38,11 +38,12 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 | classification (`MC_bug_quote.cfg`) | — | — | `IntendedNeedsGroundedScopedItem` violated |
 | classification (`MC_bug_invariant.cfg`) | — | — | `InvariantRespected` violated |
 | classification (`MC_bug_severity.cfg`) | — | — | `SeverityNotRaisedByModel` violated |
-| classification, `IntentLink` (`IntentLink_MC.cfg`) | pass | 15,888 | `ModelLinkVerified` violated (`IntentLink_MC_bug.cfg`) |
+| classification, `IntentLink` (`IntentLink_MC.cfg`) | pass | 507,648 | `ModelLinkVerified` violated (`IntentLink_MC_bug.cfg`) |
 | classification, `IntentLink` (`IntentLink_MC_bug_consequence.cfg`) | — | — | `ConsequenceNeedsIntendedCause` violated |
 | classification, `IntentLink` (`IntentLink_MC_bug_failure.cfg`) | — | — | `NoLinkForFailure` violated |
 | classification, `IntentLink` (`IntentLink_MC_bug_budget.cfg`) | — | — | `CallNeedsBudget` violated |
 | classification, `IntentLink` (`IntentLink_MC_bug_drift.cfg`) | — | — | `DriftNotBlamed` violated |
+| classification, `IntentLink` (`IntentLink_MC_bug_aggregate.cfg`) | — | — | `AggregateNeedsIntendedElements` violated |
 | cache | pass | 7,251,120 | `NoStaleReuse` violated |
 
 ## approval/Approval.tla
@@ -120,24 +121,25 @@ Requirements: CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, 
 
 ## classification/IntentLink.tla
 
-Requirements: CLASS-017, CLASS-018, CLASS-019, CLASS-020. A second module in the same folder, checked on its
+Requirements: CLASS-017, CLASS-018, CLASS-019, CLASS-020, CLASS-021. A second module in the same folder, checked on its
 own configurations (`IntentLink_MC.cfg`, `IntentLink_MC_bug*.cfg`): the links are orthogonal to the
 classifier's confidence and severity that `Classification.tla` explores, and checking both in one model
 multiplied its 944,640 states by about 250.
 
-- **State:** two differences of one scenario, a `cause` (an added element) and a `moved` element (a layout shift), each with `complete`, `detFail`, `textLink` (its text is verbatim in an admissible item's author text) and `touched` (a changed file reaches it or an intent item names it); `unknownProd` (production's commit is unknown), `follows` (the moved element contains or follows the cause), `heightMatch` (the displacement equals the cause's height within 2 px), `budget` (the review budget covers one linker call); `phase`, `calls`, `gap`; what the model proposed for each difference (`proposal`: `none`, `bad_quote`, `bad_element`, `verified`); the decided `label` and the `via` (`text`, `consequence`, `model`) that made it intended.
+- **State:** two differences of one scenario, a `cause` (an added element) and a `moved` difference derived from it (`derivedKind`: a layout shift, or an aggregate DOM count of elements removed and added, CLASS-021), each with `complete`, `detFail`, `textLink` (its text is verbatim in an admissible item's author text) and `touched` (a changed file reaches it or an intent item names it); `unknownProd` (production's commit is unknown), `follows` (the moved element contains or follows the cause), `heightMatch` (the displacement equals the cause's height within 2 px), `covered` (every element the count counts is recorded and is the cause or lies inside it), `budget` (the review budget covers one linker call); `phase`, `calls`, `gap`; what the model proposed for each difference (`proposal`: `none`, `bad_quote`, `bad_element`, `verified`); the decided `label` and the `via` (`text`, `consequence`, `aggregate`, `model`) that made it intended.
 - **Actions:** `Link` (one call about the open differences, only within budget, the model free to propose anything for each of them; otherwise a gap), `Decide` (the cause, then the moved element with the cause's label).
-- **Invariants:** `ModelLinkVerified` (a model proposal alone never decides), `IntendedHasLink`, `ConsequenceNeedsIntendedCause`, `NoLinkForFailure`, `CallNeedsBudget`, `AtMostOneCall`, `ProposalsOnlyForOpen`, `SkippedCallIsGap`, `DriftNotBlamed`, `MissingEvidenceNotNegative`.
+- **Invariants:** `ModelLinkVerified` (a model proposal alone never decides), `IntendedHasLink`, `ConsequenceNeedsIntendedCause`, `AggregateNeedsIntendedElements` (CLASS-021), `ConsequenceNotFromModelLink` (neither a consequence nor an aggregate is seeded by a model link), `NoLinkForFailure`, `CallNeedsBudget`, `AtMostOneCall`, `ProposalsOnlyForOpen`, `SkippedCallIsGap`, `DriftNotBlamed`, `MissingEvidenceNotNegative`.
 - **Action property:** `LabelIsFinal`.
-- **Bounds:** every combination of the facts × every proposal for the open differences (15,888 distinct states).
+- **Bounds:** every combination of the facts × every proposal for the open differences (507,648 distinct states).
 - **Assumptions:** whether a text or a quote occurs verbatim, whether an element contains or follows another and whether a displacement matches a height are computed deterministically before the gate runs; the classifier answers "unintended" for every difference (the worst case for drift).
-- **Abstraction limits:** two differences of one scenario (scenarios are independent, one call each); the classifier's own intent citation is left to `Classification.tla`; a layout shift's text link cannot be realised in code, so the conformance test (`verification/model-based/intent-link.conformance.test.ts`) enumerates every state except that one, driving `linkAndDecide` with the real `decide`.
+- **Abstraction limits:** two differences of one scenario (scenarios are independent, one call each); the classifier's own intent citation is left to `Classification.tla`; a layout shift's or a count's text link cannot be realised in code, nor can a count be production drift or be relevant to an item (it is about no element), and the geometry facts do not apply to a count, so the conformance test (`verification/model-based/intent-link.conformance.test.ts`) enumerates every other state, driving `linkAndDecide` with the real `decide`.
 - **Bug variants:**
   - `IntentLink_MC_bug.cfg` (`Bug`): a model proposal links without its quote and element being verified. Counterexample: `ModelLinkVerified`.
   - `IntentLink_MC_bug_consequence.cfg` (`BugConsequence`): any displacement of an element containing or following an intended one is its consequence. Counterexample: `ConsequenceNeedsIntendedCause`.
   - `IntentLink_MC_bug_failure.cfg` (`BugFailure`): a link excuses a deterministic failure. Counterexample: `NoLinkForFailure`.
   - `IntentLink_MC_bug_budget.cfg` (`BugBudget`): the linker is called when the budget cannot cover it. Counterexample: `CallNeedsBudget`.
   - `IntentLink_MC_bug_drift.cfg` (`BugDrift`): drift is ignored, so an untouched element is blamed on the pull request. Counterexample: `DriftNotBlamed`.
+  - `IntentLink_MC_bug_aggregate.cfg` (`BugAggregate`): a DOM count next to an intended element is its aggregate, whatever elements it counts. Counterexample: `AggregateNeedsIntendedElements`.
 
 ## cache/Cache.tla
 

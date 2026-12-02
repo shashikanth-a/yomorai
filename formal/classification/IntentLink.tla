@@ -1,12 +1,15 @@
 ---------------------------- MODULE IntentLink ----------------------------
 (***************************************************************************)
 (* Intent links of two differences of one scenario: a CAUSE (an added     *)
-(* element) and a MOVED element (a layout shift).                          *)
-(* Requirements: CLASS-017, CLASS-018, CLASS-019, CLASS-020.               *)
+(* element) and a MOVED difference derived from it: a layout shift, or an  *)
+(* aggregate DOM count of elements removed and added (derivedKind).        *)
+(* Requirements: CLASS-017, CLASS-018, CLASS-019, CLASS-020, CLASS-021.    *)
 (*                                                                         *)
 (* Deterministic links come first: an element's text verbatim in the       *)
 (* author's intent (text), and a displacement equal to the height of an    *)
-(* intended element it contains or follows (consequence). Only what is     *)
+(* intended element it contains or follows (consequence), or a DOM count  *)
+(* every counted element of which is the intended element or lies inside  *)
+(* it (aggregate, CLASS-021). Only what is                                 *)
 (* still unlinked goes to the linker model, in at most one call, and only  *)
 (* when the budget covers it; a skipped call is an evidence gap. A model   *)
 (* proposal is untrusted: the model may propose anything for any open      *)
@@ -35,15 +38,19 @@
 (*  BugInjection   a verified proposal links on a fork's pull request, or  *)
 (*                 to an item unrelated to the element (CLASS-020).        *)
 (*  BugSeed        a model link seeds a consequence (CLASS-018).           *)
+(*  BugAggregate   a DOM count next to an intended element is its          *)
+(*                 aggregate, whatever elements it counts (CLASS-021).     *)
 (***************************************************************************)
 EXTENDS Naturals
 
-CONSTANTS Bug, BugConsequence, BugFailure, BugBudget, BugDrift, BugInjection, BugSeed
+CONSTANTS Bug, BugConsequence, BugFailure, BugBudget, BugDrift, BugInjection, BugSeed, BugAggregate
 
 D == {"cause", "moved"}
 Proposals == {"none", "bad_quote", "bad_element", "verified"}
 Labels == {"intended_change", "confirmed_regression", "unintended_change", "inconclusive"}
-Vias == {"none", "text", "consequence", "model"}
+Vias == {"none", "text", "consequence", "aggregate", "model"}
+\* What the derived difference is: a layout shift (CLASS-018) or an aggregate DOM count (CLASS-021).
+Kinds == {"shift", "count"}
 
 VARIABLES complete,   \* [D -> BOOLEAN] comparable evidence in both environments
           detFail,    \* [D -> BOOLEAN] a deterministic failure was observed
@@ -52,6 +59,8 @@ VARIABLES complete,   \* [D -> BOOLEAN] comparable evidence in both environments
           unknownProd,\* production's commit is unknown
           follows,    \* the moved element contains or follows the cause
           heightMatch,\* the displacement equals the cause's height within 2 px
+          derivedKind,\* Kinds: what the MOVED difference is
+          covered,    \* every element the count counts is recorded and is (inside) the intended cause
           budget,     \* the review budget covers one linker call
           fork,       \* the pull request's head is in a fork
           relevant,   \* [D -> BOOLEAN] the item a proposal cites shares a content word with the element
@@ -62,7 +71,7 @@ VARIABLES complete,   \* [D -> BOOLEAN] comparable evidence in both environments
           label,      \* [D -> Labels \cup {"none"}]
           via         \* [D -> Vias] the link that made it intended
 
-vars == <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, fork, relevant, phase, calls, gap, proposal, label, via>>
+vars == <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, derivedKind, covered, budget, fork, relevant, phase, calls, gap, proposal, label, via>>
 
 Init == /\ complete \in [D -> BOOLEAN]
         /\ detFail \in [D -> BOOLEAN]
@@ -71,6 +80,8 @@ Init == /\ complete \in [D -> BOOLEAN]
         /\ unknownProd \in BOOLEAN
         /\ follows \in BOOLEAN
         /\ heightMatch \in BOOLEAN
+        /\ derivedKind \in Kinds
+        /\ covered \in BOOLEAN
         /\ budget \in BOOLEAN
         /\ fork \in BOOLEAN
         /\ relevant \in [D -> BOOLEAN]
@@ -91,10 +102,16 @@ Verified(d) == /\ IF Bug THEN proposal[d] # "none" ELSE proposal[d] = "verified"
                /\ (BugInjection \/ (~fork /\ relevant[d]))
 
 \* CLASS-018: the moved element is the cause's consequence when the cause is intended.
-Consequence(causeIntended) == causeIntended /\ follows /\ (BugConsequence \/ heightMatch)
+Consequence(causeIntended) == causeIntended /\ derivedKind = "shift" /\ follows /\ (BugConsequence \/ heightMatch)
+
+\* CLASS-021: the DOM count is the cause's aggregate when the cause is intended and it counts nothing else.
+Aggregate(causeIntended) == causeIntended /\ derivedKind = "count" /\ (BugAggregate \/ covered)
+
+\* Either way the MOVED difference derives from the cause.
+Derived(causeIntended) == Consequence(causeIntended) \/ Aggregate(causeIntended)
 
 \* Before the linker: what the deterministic steps already link.
-DetLinked(d) == Linkable(d) /\ (textLink[d] \/ (d = "moved" /\ Consequence(Linkable("cause") /\ textLink["cause"])))
+DetLinked(d) == Linkable(d) /\ (textLink[d] \/ (d = "moved" /\ Derived(Linkable("cause") /\ textLink["cause"])))
 
 \* CLASS-020: what the linker may be asked about: still unlinked, complete, not a failure.
 Open(d) == complete[d] /\ ~detFail[d] /\ ~DetLinked(d)
@@ -115,13 +132,14 @@ Link == /\ phase = "link"
                      /\ UNCHANGED <<calls, proposal>>
            ELSE UNCHANGED <<calls, gap, proposal>>
         /\ phase' = "decide"
-        /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, fork, relevant, label, via>>
+        /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, derivedKind, covered, budget, fork, relevant, label, via>>
 
-\* The link of a difference, by preference: text, then consequence, then a verified model proposal.
+\* The link of a difference, by preference: text, then consequence or aggregate, then a verified model proposal.
 ViaOf(d, causeIntended) ==
     IF ~Linkable(d) THEN "none"
     ELSE IF textLink[d] THEN "text"
     ELSE IF d = "moved" /\ Consequence(causeIntended) THEN "consequence"
+    ELSE IF d = "moved" /\ Aggregate(causeIntended) THEN "aggregate"
     ELSE IF Verified(d) THEN "model"
     ELSE "none"
 
@@ -138,13 +156,14 @@ LabelOf(d, v) ==
 Decide == /\ phase = "decide"
           /\ LET vc == ViaOf("cause", FALSE)
                  lc == LabelOf("cause", vc)
-                 \* CLASS-018: only an intended change not decided through a model link seeds a consequence.
+                 \* CLASS-018, CLASS-021: only an intended change not decided through a model link seeds a
+                 \* consequence or an aggregate.
                  vm == ViaOf("moved", lc = "intended_change" /\ (BugSeed \/ vc # "model"))
                  lm == LabelOf("moved", vm)
              IN /\ via' = [via EXCEPT !["cause"] = vc, !["moved"] = vm]
                 /\ label' = [label EXCEPT !["cause"] = lc, !["moved"] = lm]
           /\ phase' = "done"
-          /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, fork, relevant, calls, gap, proposal>>
+          /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, derivedKind, covered, budget, fork, relevant, calls, gap, proposal>>
 
 Next == Link \/ Decide
 
@@ -168,10 +187,14 @@ IntendedHasLink == \A d \in D : label[d] = "intended_change" => via[d] # "none"
 
 \* CLASS-018: a consequence needs an intended cause it contains or follows, and a matching height.
 ConsequenceNeedsIntendedCause ==
-    via["moved"] = "consequence" => label["cause"] = "intended_change" /\ follows /\ heightMatch
+    via["moved"] = "consequence" => label["cause"] = "intended_change" /\ derivedKind = "shift" /\ follows /\ heightMatch
+
+\* CLASS-021: an aggregate needs an intended cause and counts only elements that are (inside) it.
+AggregateNeedsIntendedElements ==
+    via["moved"] = "aggregate" => label["cause"] = "intended_change" /\ derivedKind = "count" /\ covered
 
 \* CLASS-018: a consequence is never seeded by a model link.
-ConsequenceNotFromModelLink == via["moved"] = "consequence" => via["cause"] # "model"
+ConsequenceNotFromModelLink == via["moved"] \in {"consequence", "aggregate"} => via["cause"] # "model"
 
 \* CLASS-013: no link excuses a deterministic failure.
 NoLinkForFailure == \A d \in D : detFail[d] => label[d] # "intended_change"

@@ -10,6 +10,7 @@ export * from './source-graph.ts';
 export * from './routes.ts';
 export * from './impact.ts';
 export * from './intent.ts';
+export * from './undescribed.ts';
 export { cssPatchChanges, cssVarNames, scanCss } from './css.ts';
 export type { CssFacts, CssTokenUse } from './css.ts';
 export { tokenize } from './scan.ts';
