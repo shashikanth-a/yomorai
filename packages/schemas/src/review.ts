@@ -133,6 +133,20 @@ export type PerfComparison = z.infer<typeof PerfComparison>;
 /** `pending`: still running when the report was first published; the report is updated when it finishes (PERF-006). */
 export const AnalysisStatus = z.enum(['completed', 'partial', 'failed', 'not_requested', 'skipped', 'pending']);
 
+/** CLASS-020: one model link proposal and what code made of it. */
+export const IntentLinkProposalRecord = z.strictObject({
+  scenarioId: Id,
+  findingId: z.string(),
+  intentItemId: z.string(),
+  quote: z.string(),
+  elementRef: z.string(),
+  model: z.string(),
+  accepted: z.boolean(),
+  /** Why code refused it, e.g. `quote_not_in_intent_item`; null when accepted. */
+  reason: z.string().nullable(),
+});
+export type IntentLinkProposalRecord = z.infer<typeof IntentLinkProposalRecord>;
+
 /** The consolidated result of a review (GH-002, DASH-003). */
 /** GH-008: one stored crop, with the expiry its capability URL carries. */
 export const CommentImageRef = z.strictObject({ evidenceId: Id, expiresAt: IsoTime });
@@ -171,6 +185,8 @@ export const ReviewReport = z.strictObject({
   commentImages: z.array(CommentImages).optional(),
   /** GH-009: the configured origins of each environment; a link to a deployment is shown only within them. */
   allowedOrigins: z.strictObject({ production: z.array(z.string()), preview: z.array(z.string()) }).optional(),
+  /** CLASS-020: every link a model proposed, with whether code verified it and, if not, why it was refused. */
+  intentLinkProposals: z.array(IntentLinkProposalRecord).optional(),
 });
 export type ReviewReport = z.infer<typeof ReviewReport>;
 

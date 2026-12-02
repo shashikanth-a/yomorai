@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs TLC on every model. MC.cfg must pass; MC_bug.cfg and every further
 # MC_bug_<name>.cfg (the same model with one safeguard removed) must produce a
-# counterexample.
+# counterexample. A folder may hold a second module checked on its own: its
+# configurations carry the module's name as a prefix (<Module>_MC.cfg,
+# <Module>_MC_bug.cfg, <Module>_MC_bug_<name>.cfg).
 #
 # Writes machine-readable results to verification/reports/tlc.json, in model
 # order and, within a model, MC, MC_bug, then MC_bug_<name> by name, however
@@ -41,7 +43,7 @@ if [ "${1:-}" = "--one" ]; then
     res=violated
     detail=$(echo "$out" | grep -Eo 'Invariant [A-Za-z]+ is violated|Action property [A-Za-z]+ is violated|Temporal properties were violated' | head -1)
   else res=error; detail="TLC did not complete"; tail=$(echo "$out" | tail -25); fi
-  want=pass; case "$cfg" in MC_bug*) want=violated;; esac
+  want=pass; case "$cfg" in MC_bug*|*_MC_bug*) want=violated;; esac
   ok=ok; [ "$res" = "$want" ] || ok=FAIL
   checks=$(grep -E '^(INVARIANTS|PROPERTIES)' "$dir/$cfg.cfg" | sed -E 's/^(INVARIANTS|PROPERTIES) *//' | tr '\n' ' ' | sed -E 's/ +$//; s/ +/","/g')
   printf '{"model":"%s","config":"%s.cfg","expected":"%s","result":"%s","checks":["%s"],"states":%s,"detail":"%s"}' \
@@ -70,17 +72,21 @@ if ! { [ -f "$JAR" ] && verify "$JAR"; }; then
   mv "$tmp" "$JAR"
 fi
 
-MODELS="${TLC_MODELS:-approval:Approval execution:Execution budget:Budget isolation:Isolation classification:Classification cache:Cache}"
+MODELS="${TLC_MODELS:-approval:Approval execution:Execution budget:Budget isolation:Isolation classification:Classification classification:IntentLink cache:Cache}"
 
 # Every run, in report order: "<index> <dir> <module> <cfg>".
 jobs=""
 n=0
 for m in $MODELS; do
   dir=${m%%:*}; mod=${m##*:}
+  # A model this tree does not have (an older checkout of formal/) is not run.
+  [ -f "$dir/$mod.tla" ] || continue
+  # A module with its own <Module>_MC.cfg uses configurations with that prefix; otherwise the plain ones.
+  pre=""; [ -f "$dir/${mod}_MC.cfg" ] && pre="${mod}_"
   # MC, then every other configuration: MC_<name>.cfg checks more properties of the model (expected to pass),
   # MC_bug*.cfg plants a bug (expected to be caught).
-  extra=$(cd "$dir" && ls MC_*.cfg 2>/dev/null | sed 's/\.cfg$//' | grep -vx MC_bug | sort)
-  for cfg in MC MC_bug $extra; do
+  extra=$(cd "$dir" && ls "${pre}"MC_*.cfg 2>/dev/null | sed 's/\.cfg$//' | grep -vx "${pre}MC_bug" | sort)
+  for cfg in "${pre}MC" "${pre}MC_bug" $extra; do
     [ -f "$dir/$cfg.cfg" ] || continue
     n=$((n + 1))
     jobs="$jobs$n $dir $mod $cfg
@@ -121,7 +127,7 @@ printf '%s' "$jobs" | while read -r idx dir mod cfg; do
     entry=$(cat "$results/$idx.json")
   else
     # The run did not report at all (killed, or the runner itself failed): never a pass.
-    want=pass; case "$cfg" in MC_bug*) want=violated;; esac
+    want=pass; case "$cfg" in MC_bug*|*_MC_bug*) want=violated;; esac
     checks=$(grep -E '^(INVARIANTS|PROPERTIES)' "$dir/$cfg.cfg" | sed -E 's/^(INVARIANTS|PROPERTIES) *//' | tr '\n' ' ' | sed -E 's/ +$//; s/ +/","/g')
     entry=$(printf '{"model":"%s","config":"%s.cfg","expected":"%s","result":"error","checks":["%s"],"states":null,"detail":"TLC did not complete"}' "$dir" "$cfg" "$want" "$checks")
     printf 'FAIL  %-15s %-7s error TLC did not complete (? distinct states)\n' "$dir" "$cfg"

@@ -1,0 +1,6 @@
+{
+  "version": "link-v1",
+  "linkPrecision": 1,
+  "maxRefusedRate": 0.8,
+  "intentCoverage": 1
+}

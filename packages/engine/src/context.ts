@@ -79,7 +79,16 @@ export interface EngineDeps {
   browser: BrowserProvider;
   performance: PerformanceProvider | null;
   /** MODEL-011: `*Fallback` answer only after the role's own model is unavailable through all its attempts. */
-  models: { visual: ModelProvider | null; reasoning: ModelProvider | null; visualFallback?: ModelProvider | null; reasoningFallback?: ModelProvider | null };
+  models: {
+    visual: ModelProvider | null;
+    reasoning: ModelProvider | null;
+    visualFallback?: ModelProvider | null;
+    reasoningFallback?: ModelProvider | null;
+    /** CLASS-020: proposes intent links for differences still unlinked after the deterministic steps. */
+    linker?: ModelProvider | null;
+    /** MODEL-011 for the linker: answers only after the linker is unavailable through all its attempts. */
+    linkerFallback?: ModelProvider | null;
+  };
   coordinator: EngineCoordinator;
   ledger: LedgerPort;
   auth: AuthResolver | null;

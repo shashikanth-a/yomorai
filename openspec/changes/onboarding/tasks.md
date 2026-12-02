@@ -38,13 +38,13 @@
 
 ## 7. Classification (CLASS-017, CLASS-018, CLASS-019)
 
-- [ ] 7.1 Verbatim text links from added or changed elements to intent items (CLASS-017).
-- [ ] 7.2 Model link proposals with quotes, verified before use; refused proposals recorded (CLASS-020).
-- [ ] 7.2a `models.linker` role (default gemma-4-26b-a4b), call site `intent_link` in the ledger, budget reservation and `maxOutputTokens`, refused-proposal rate in the evaluation sets (CLASS-020).
-- [ ] 7.3 Displacement explained by an intended element's height (CLASS-018).
-- [ ] 7.4 Production drift as inconclusive with the fix (CLASS-019).
-- [ ] 7.5 `formal/classification` updated; TLC green (CLASS-017, CLASS-018).
-- [ ] 7.6 Tests, including the trial's findings as a fixture (CLASS-017, CLASS-018, CLASS-019).
+- [x] 7.1 Verbatim text links from added or changed elements to intent items (CLASS-017).
+- [x] 7.2 Model link proposals with quotes, verified before use; refused proposals recorded (CLASS-020).
+- [x] 7.2a `models.linker` role (default gemma-4-26b-a4b), call site `intent_link` in the ledger, budget reservation and `maxOutputTokens`, refused-proposal rate in the evaluation sets (CLASS-020).
+- [x] 7.3 Displacement explained by an intended element's height (CLASS-018).
+- [x] 7.4 Production drift as inconclusive with the fix (CLASS-019).
+- [x] 7.5 `formal/classification` updated; TLC green (CLASS-017, CLASS-018).
+- [x] 7.6 Tests, including the trial's findings as a fixture (CLASS-017, CLASS-018, CLASS-019).
 
 ## 8. Discovery and reporting (DEPLOY-008, GH-007, GH-008)
 

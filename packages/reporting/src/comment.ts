@@ -417,11 +417,23 @@ function attentionSection(blocks: readonly string[], count: number, total: numbe
 /** An AI explanation that only says the change matches the description adds nothing to "As intended". */
 const onlyConfirmsIntent = (text: string): boolean => /\b(descri\w*|intent\w*|intended|asks? for|as (expected|planned)|the (pull request|pr) (says|states|adds|wants))\b/i.test(text);
 
+/**
+ * CLASS-018, CLASS-020: how an intended change was linked, in words, when it is not simply quoted from the pull
+ * request (CLASS-017's verbatim text needs no explanation beyond the quote).
+ */
+function linkedBy(f: Finding): string {
+  const l = f.intentLink;
+  if (!l) return '';
+  if (l.method === 'consequence') return ' It moved by exactly the height of an intended addition, so it follows from it.';
+  if (l.method === 'model') return ` ${modelName(l.proposer ?? 'A model')} matched it to the description, and Yomorai checked the quote.`;
+  return '';
+}
+
 function intendedLine(g: Group, report: ReviewReport, opts: CommentOptions, caps: Caps): string {
   const f = g.lead;
   const dashboard = findingLink(report.reviewId, f.id, opts);
   const described = f.intentRef !== 'none' ? describedAs(report, f.intentRef) : null;
-  const line = `- ● ${locationLinks(f, report)}${dashboard ? ` · [dashboard](${dashboard})` : ''} — ${sentence(f.observation.summary, caps.text)} Seen ${onViewports(g)}.${described ? ` Described in the PR: ${described}.` : ''}`;
+  const line = `- ● ${locationLinks(f, report)}${dashboard ? ` · [dashboard](${dashboard})` : ''} — ${sentence(f.observation.summary, caps.text)} Seen ${onViewports(g)}.${described ? ` Described in the PR: ${described}.` : ''}${linkedBy(f)}`;
   // CLASS-006, DOM-004: the AI's words, labelled apart from what was observed, when they add something.
   const a = f.assessment?.explanation.trim();
   return a && a.toLowerCase() !== f.observation.summary.trim().toLowerCase() && !onlyConfirmsIntent(a) ? `${line}\n  - **AI assessment:** ${sentence(a, caps.text)}` : line;
@@ -583,6 +595,7 @@ function modelsLine(report: ReviewReport): string {
   for (const f of report.findings) {
     if (f.assessment?.explanation.trim()) add(f.assessment.model, 'AI assessments');
     if (f.assessment?.visualDescription?.trim()) add(f.assessment.model, 'AI visual descriptions');
+    if (f.intentLink?.method === 'model') add(f.intentLink.proposer, 'intent links');
   }
   if (roles.size === 0) return '- Models: none; every result above is from deterministic analysis.';
   return '- Models: ' + [...roles].map(([m, r]) => `${m} (${[...r].join(', ')})`).join('; ') + '. Labels and verdicts are decided by deterministic rules, not by a model.';

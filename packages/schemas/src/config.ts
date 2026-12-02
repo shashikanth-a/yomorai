@@ -234,7 +234,7 @@ export const ModelRole = z.object({
 export type ModelRole = z.infer<typeof ModelRole>;
 
 /** MODEL-014: the places a model is called. */
-export const CallSite = z.enum(['intent', 'visual', 'classify', 'draft', 'judge', 'repair', 'fallback']);
+export const CallSite = z.enum(['intent', 'visual', 'classify', 'draft', 'judge', 'repair', 'fallback', 'intent_link']);
 export type CallSite = z.infer<typeof CallSite>;
 
 export const StructuredOutputMode = z.enum(['json_schema', 'json_object', 'none']);
@@ -263,6 +263,12 @@ export const ModelsConfig = z.object({
   reasoning: ModelRole.optional(),
   /** VERIFY-012: the evaluation judge. Its family must differ from the reasoning model's. */
   judge: z.strictObject(ModelRef).optional(),
+  /**
+   * CLASS-020: a fast model that proposes links from differences still unlinked after the deterministic steps
+   * to intent items, each with a verbatim quote that code verifies before the link counts. Call site
+   * `intent_link`; at most one call per scenario. Without it, no link is proposed.
+   */
+  linker: ModelRole.optional(),
   retention: z.enum(['full', 'metadata_only', 'none']).default('metadata_only'),
   maxRetries: z.number().int().min(0).max(3).default(1),
   /** MODEL-007: independent calls of one role in flight at once. */
@@ -445,6 +451,8 @@ export function modelForCallSite(models: ModelsInput, site: CallSite): { provide
       return models.visual ?? null;
     case 'judge':
       return models.judge ?? null;
+    case 'intent_link':
+      return models.linker ?? null;
     case 'fallback':
       return models.reasoning?.fallback ?? models.visual?.fallback ?? null;
     default:
@@ -462,8 +470,10 @@ export function modelProfileIssues(models: ModelsInput): { path: (string | numbe
     ['visual', models.visual],
     ['reasoning', models.reasoning],
     ['judge', models.judge],
+    ['linker', models.linker],
     ['visual.fallback', models.visual?.fallback],
     ['reasoning.fallback', models.reasoning?.fallback],
+    ['linker.fallback', models.linker?.fallback],
   ];
   for (const [name, role] of roles) {
     if (!role) continue;

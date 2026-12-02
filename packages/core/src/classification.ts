@@ -3,6 +3,7 @@ import {
   type Classification,
   type ClassificationProposal,
   type Finding,
+  type IntentLink,
   type IntentRecord,
   type Observation,
   type RepoConfig,
@@ -10,7 +11,11 @@ import {
   type Severity,
   type VisualDescription,
 } from '@yomorai/schemas';
-import { MIN_MODEL_QUOTE_CHARS, quoteLength, quoteOrigin, type PullRequestText, type QuoteOrigin } from './quote.ts';
+import { elementWords, groundedOrigin, invariantEffective, routeBroad, UNCHANGED_KINDS, words } from './intent-items.ts';
+import { PRODUCTION_DRIFT_ACTION, productionDrift, type VerifiedLink } from './intent-link.ts';
+import { type PullRequestText, type QuoteOrigin } from './quote.ts';
+
+export { elementWords } from './intent-items.ts';
 
 /**
  * The classification gate (CLASS-002..011). Modelled in
@@ -63,6 +68,11 @@ export interface GateInput {
   noAssessmentReason?: 'no_assessment_needed' | 'model_output_truncated' | 'model_refused' | 'invalid_model_output';
   /** CLASS-014: a maintainer-created memory entry matching this observation, applied as `masked_dynamic`. */
   memory?: { id: string; createdBy: string; expiresAt: string } | null;
+  /**
+   * CLASS-017, CLASS-018, CLASS-020: a link to an intent item that code produced and checked (`textLinkFor`,
+   * `consequenceLinkFor`, `verifyLinkProposal`). A model's proposal cannot be passed here unverified.
+   */
+  link?: VerifiedLink | null;
 }
 
 export interface GateDecision {
@@ -75,12 +85,18 @@ export interface GateDecision {
   rules: string[];
   /** CLASS-014: the memory entry that decided the outcome, if any. */
   memory: { id: string; createdBy: string; expiresAt: string } | null;
+  /** The link that made this an intended change, when it was not the classifier's citation. */
+  intentLink: IntentLink | null;
+  /** A recommended action fixed by the rule that decided (CLASS-019), else null. */
+  action: string | null;
 }
-
-const UNCHANGED_KINDS = new Set(['must_remain_unchanged', 'invariant']);
 
 /** Confidence the gate assigns to an outcome decided by recorded facts alone (CLASS-012). */
 export const DETERMINISTIC_CONFIDENCE = 0.9;
+/** Confidence of an intended change linked by a model's proposal that code verified (CLASS-020). */
+export const MODEL_LINK_CONFIDENCE = 0.7;
+/** The rule each kind of link records. */
+const LINK_RULES: Record<IntentLink['method'], string> = { text: 'intent_text_link', consequence: 'consequence_of', model: 'intent_link_verified' };
 /** Both environments produced comparable evidence for this observation (the model's `complete`). */
 export function evidenceComplete(o: Observation): boolean {
   return !o.previewOnly && o.completeness >= 1 && o.productionEvidence.length > 0 && o.previewEvidence.length > 0;
@@ -162,62 +178,6 @@ function acceptedIntentRef(proposal: ClassificationProposal, o: Observation, int
   return { ok: true, id: item.id };
 }
 
-/** INTENT-007: where an item's quote occurs, or null when it is missing, too short (model items) or not found. */
-function groundedOrigin(item: IntentRecord['items'][number], pr: PullRequestText | null): QuoteOrigin | null {
-  if (!item.quote || !pr) return null;
-  if (item.source === 'model' && quoteLength(item.quote) < MIN_MODEL_QUOTE_CHARS) return null;
-  return quoteOrigin(item.quote, pr);
-}
-
-/**
- * CLASS-013: an invariant has an effect when it was derived deterministically, or, when a model inferred
- * it, when its own quote is grounded in the pull request. A model cannot block (or unblock) anything with
- * a restriction the author never wrote.
- */
-function invariantEffective(inv: IntentRecord['items'][number], pr: PullRequestText | null): boolean {
-  return inv.source !== 'model' || groundedOrigin(inv, pr) !== null;
-}
-
-/** Element tags too common to identify a component by. */
-const GENERIC_TAGS = new Set(['div', 'span', 'section', 'main', 'body', 'html', 'article', 'aside', 'svg', 'img', 'path', 'li', 'ul', 'ol']);
-const words = (text: string): string[] =>
-  text
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 3);
-
-/**
- * Words that identify the element an observation is about: its recorded component, and from its selector
- * the test id, the element id and the tag of the last path segment (generic tags excluded).
- */
-export function elementWords(o: Pick<Observation, 'selector' | 'component'>): Set<string> {
-  const out = new Set<string>(o.component ? words(o.component) : []);
-  const sel = o.selector ?? '';
-  const testId = /\[data-testid="([^"]*)"\]/.exec(sel);
-  if (testId) for (const w of words(testId[1]!)) out.add(w);
-  else {
-    const last =
-      sel
-        .split(/[/>\s]+/)
-        .filter(Boolean)
-        .at(-1) ?? '';
-    const [tag = '', id = ''] = last.replace(/\[\d+\]$/, '').split('#');
-    for (const w of words(id)) out.add(w);
-    if (tag && !GENERIC_TAGS.has(tag.toLowerCase())) out.add(tag.toLowerCase());
-  }
-  return out;
-}
-
-/**
- * An invariant is broad on routes when it names none, or names every route the change directly reaches:
- * listing all pages says "on any page" as much as listing none (a model wrote both for the same sentence).
- */
-function routeBroad(inv: IntentRecord['items'][number], intent: IntentRecord | null): boolean {
-  if (inv.routes.length === 0) return true;
-  const reached = (intent?.affectedRoutes ?? []).filter((r) => r.impact === 'direct').map((r) => r.path);
-  return reached.length > 1 && reached.every((r) => inv.routes.includes(r));
-}
-
 /**
  * CLASS-016 specificity: a grounded invariant broad on routes (a "nothing else should change" statement)
  * gives way to an item that is strictly more specific about this difference: it names the observation's
@@ -264,6 +224,8 @@ export function decide(input: GateInput): GateDecision {
 
   let classification: Classification;
   let intentRef: string | 'none' = 'none';
+  let linked: IntentLink | null = null;
+  let action: string | null = null;
 
   if (!complete) {
     // CLASS-003 / CLASS-004: without comparable evidence from both environments nothing can be asserted.
@@ -290,9 +252,20 @@ export function decide(input: GateInput): GateDecision {
       if (ref && !ref.ok) rules.push(ref.rule);
       if (proposal?.classification === 'environmental_difference') rules.push('environmental_without_cause');
       if (o.deterministicFailure) {
-        // CLASS-011: a deterministic failure with complete evidence and no accepted intent.
+        // CLASS-011: a deterministic failure with complete evidence and no accepted intent. No link excuses it.
         classification = 'confirmed_regression';
         rules.push('deterministic_failure');
+      } else if (input.link) {
+        // CLASS-017, CLASS-018, CLASS-020: a link code produced and verified, whatever the classifier said.
+        classification = 'intended_change';
+        intentRef = input.link.intentItemId;
+        linked = { method: input.link.method, intentItemId: input.link.intentItemId, quote: input.link.quote, proposer: input.link.proposer, cause: input.link.cause };
+        rules.push(LINK_RULES[input.link.method] + (input.link.cause ? ':' + input.link.cause : ''));
+      } else if (productionDrift(o, input.baseline, intent, input.pullRequest ?? null)) {
+        // CLASS-019: production's commit is unknown and nothing in the pull request reaches or names the element.
+        classification = 'inconclusive';
+        rules.push('production_may_differ_from_base');
+        action = PRODUCTION_DRIFT_ACTION;
       } else if (!proposal || proposal.classification === 'inconclusive') {
         classification = 'inconclusive';
         if (proposal) rules.push('assessment_inconclusive');
@@ -311,6 +284,9 @@ export function decide(input: GateInput): GateDecision {
   else if (agreed) confidence = proposal!.confidence;
   else if (proposal && classification === 'unintended_change') confidence = Math.min(proposal.confidence, 0.8);
   else confidence = 0.5;
+  // A link is recorded evidence (verbatim text, measured geometry, or a model's link once verified), so its
+  // confidence is the gate's, whatever the classifier stated.
+  if (linked) confidence = linked.method === 'model' ? MODEL_LINK_CONFIDENCE : DETERMINISTIC_CONFIDENCE;
   if (!complete) confidence = Math.min(confidence, 0.5);
   if (proposal && !agreed) rules.push('proposal_overridden:' + proposal.classification);
 
@@ -326,7 +302,17 @@ export function decide(input: GateInput): GateDecision {
     rules.push(o.completeness < input.thresholds.minCompletenessForHigh ? 'severity_lowered:evidence_completeness' : 'severity_lowered:confidence');
   }
 
-  return { classification, severity, confidence, intentRef, acceptedProposal: proposal, rules, memory: classification === 'environmental_difference' && !o.environmentalCause ? remembered : null };
+  return {
+    classification,
+    severity,
+    confidence,
+    intentRef,
+    acceptedProposal: proposal,
+    rules,
+    memory: classification === 'environmental_difference' && !o.environmentalCause ? remembered : null,
+    intentLink: linked,
+    action,
+  };
 }
 
 /** VISUAL-005: keep only descriptions whose every evidence reference resolves and whose observation exists. */
@@ -394,10 +380,11 @@ export function buildFinding(input: {
     observation: o,
     assessment,
     explanation: o.summary,
-    recommendedAction: p && p.classification === d.classification && p.recommendedAction ? p.recommendedAction : DEFAULT_ACTIONS[d.classification],
+    recommendedAction: d.action ?? (p && p.classification === d.classification && p.recommendedAction ? p.recommendedAction : DEFAULT_ACTIONS[d.classification]),
     evidenceCompleteness: o.completeness,
     environmentalCause: d.classification === 'environmental_difference' ? (o.environmentalCause ?? (d.memory ? 'masked_dynamic' : null)) : null,
     memory: d.memory,
+    ...(d.intentLink ? { intentLink: d.intentLink } : {}),
     gate: {
       proposed: input.originalProposal?.classification ?? null,
       proposedSeverity: input.originalProposal?.severity ?? null,

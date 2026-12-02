@@ -174,8 +174,10 @@ The gate (`decide`) assigns exactly one, checking these rules in order:
 | 3 | Production is known not to be the pull request's base commit, and the route is not one the change directly affects | `inconclusive` |
 | 4 | The model proposed `intended_change` citing an intent item that is accepted (see below) | `intended_change` |
 | 5 | A deterministic failure was observed (an interaction stopped working, a broken accessible name, a new runtime error, …) | `confirmed_regression` |
-| 6 | No model proposal, or the model said `inconclusive` | `inconclusive` |
-| 7 | Otherwise (the model judged it a change that was not intended, or proposed something the evidence does not support) | `unintended_change` |
+| 6 | A verified intent link (below): the element's text quoted by the author, a move by an intended element's height, or a model's link that code verified | `intended_change` |
+| 7 | Production's commit is unknown and nothing in the pull request reaches or names the element (below) | `inconclusive` |
+| 8 | No model proposal, or the model said `inconclusive` | `inconclusive` |
+| 9 | Otherwise (the model judged it a change that was not intended, or proposed something the evidence does not support) | `unintended_change` |
 
 An intent item is accepted for an observation only when every one of these holds
 (the rule that failed is recorded):
@@ -214,6 +216,63 @@ Consequences:
   stored, is discarded before the rules run.
 - Without a reasoning model, a difference that is neither a deterministic
   failure nor environmental is `inconclusive`.
+
+### Intent links
+
+A difference can be intended without the classifier citing an item, when
+evidence links it to the intent. Deterministic steps run first; only what is
+still unlinked goes to a model, and a model's link counts only once code has
+verified it. Each finding records the link (`intentLink`: method, item,
+evidence, proposer) and the comment shows it.
+
+- **Verbatim text** (CLASS-017, rule `intent_text_link`). The whole text of an
+  added or changed element (an added subtree, a control, a changed text, an
+  element that became visible) occurs in the author's own text: the title, one
+  block of the description, a label, or an item quote found there. Text is
+  compared as quotes are (above), after HTML character references are decoded
+  (`&nbsp;`, `&middot;`, `&#183;`), at word boundaries and never by
+  similarity. A text of fewer than 3 words or 12 characters never links ("Buy
+  now", "Learn more"). Text found only in the diff does not link: the author
+  must have said it. The item recorded is the one whose quote contains the
+  text, else one quoted from the same block, else the description's (items
+  naming the route first), else the title's.
+- **Geometry** (CLASS-018, rule `consequence_of:<observation>`). A layout shift
+  whose element contains or follows an intended added (or removed) element,
+  moved vertically by that element's height (its box, or its box with its
+  vertical margins) within 2 px and not sideways, is that element's
+  consequence. A resize of the same element by the same height is allowed
+  with it; any other change of the element is not.
+- **Model proposals** (CLASS-020, rule `intent_link_verified`). With a
+  `models.linker` (the plan default is `@cf/google/gemma-4-26b-a4b-it`), one
+  call per scenario asks about the differences still unlinked. The model
+  answers `{findingId, intentItemId, quote, elementRef}`; the link counts only
+  when the quote occurs verbatim in the item's quote (itself found in the
+  author's text) and the element is the finding's selector or a verbatim part
+  of its text. Refused proposals are listed on the report
+  (`intentLinkProposals`) with the reason. The call is reserved against
+  `budgets.perReviewUsd` and recorded as call site `intent_link`; a call the
+  budget cannot cover is not made and is an evidence gap.
+
+Every link applies only where its item may speak for the difference: the item
+is not restrictive, names the difference's route (or names none, on a route
+configured `critical`), is not a model item of a pull request with
+instruction-like content, and no effective invariant names this route
+specifically. No link ever excuses a deterministic failure, and a production
+known to differ from the base still limits the difference to `inconclusive`.
+
+### Production drift
+
+When production's commit is unknown (no `readiness.buildIdPath` on the
+production environment), a difference on an element that no changed file
+reaches and no intent item names is `inconclusive` with rule
+`production_may_differ_from_base`, and its recommended action says to set
+`environments.production.readiness.buildIdPath` (CLASS-019). An element is
+reached when its route is in the change scope, when the change may alter every
+route (a stylesheet, design tokens, the shell, configuration, shared state),
+when a changed file's lines mention its test id, id or text, or when a changed
+file or component is named like it. Without the changed files (a local review
+of two URLs) everything counts as reached. A deterministic failure keeps its
+classification.
 
 Every finding records the rules that fixed its outcome in `gate.rules` (for
 example `incomplete_evidence`, `intent_ref_accepted`,
@@ -400,6 +459,11 @@ entries. Amounts are estimates; the provider's billing is authoritative. See
   recall after the gate, regression recall at or above `failOn`, intent
   coverage, citation validity, first-try schema validity and refusal rate,
   checked against thresholds stored with the dataset.
+- **Intent-link set** (`link/v1`): pull requests, intents, observations and
+  the linker reply recorded for them, put through the same link steps as a
+  review. It measures the refused-proposal rate per model, link precision
+  (every accepted link must be an expected one) and intent coverage, against
+  thresholds stored with the dataset; with credentials it also runs live.
 - **Judge**: a versioned rubric (faithfulness, specificity, actionability,
   verdict leakage) for text the gate does not decide. The judge's model
   family must differ from the classifier's; its scores of its own family's

@@ -343,15 +343,15 @@ describe('change scope for interaction scenarios (SCEN-011, opt-in)', () => {
   const scope = (changed: ChangedFile[]) => run(app, changed).changeScope!;
 
   it('[SCEN-011] a shared component counts as a change of every route that imports it, transitively', () => {
-    expect(scope([change('src/components/Price.tsx')])).toEqual({ allRoutes: null, routes: ['/', '/products', '/products/:id'] });
-    expect(scope([change('src/components/Button.tsx')])).toEqual({ allRoutes: null, routes: ['/cart', '/products', '/products/:id'] });
+    expect(scope([change('src/components/Price.tsx')])).toEqual({ allRoutes: null, routes: ['/', '/products', '/products/:id'], global: false });
+    expect(scope([change('src/components/Button.tsx')])).toEqual({ allRoutes: null, routes: ['/cart', '/products', '/products/:id'], global: false });
     // A wrapper changes the routes it wraps, through their import graph.
     expect(scope([change('src/auth/session.ts')]).routes).toEqual(['/account']);
   });
 
   it('[SCEN-011] a change of one page changes only that route', () => {
-    expect(scope([change('src/pages/About.tsx')])).toEqual({ allRoutes: null, routes: ['/about'] });
-    expect(scope([change('src/pages/Cart.tsx'), change('README.md'), change('src/components/Price.test.tsx')])).toEqual({ allRoutes: null, routes: ['/cart'] });
+    expect(scope([change('src/pages/About.tsx')])).toEqual({ allRoutes: null, routes: ['/about'], global: false });
+    expect(scope([change('src/pages/Cart.tsx'), change('README.md'), change('src/components/Price.test.tsx')])).toEqual({ allRoutes: null, routes: ['/cart'], global: false });
   });
 
   it('[SCEN-011] global, configuration, routing, shell and unplaceable changes count as a change of every route', () => {
@@ -367,5 +367,16 @@ describe('change scope for interaction scenarios (SCEN-011, opt-in)', () => {
     expect(all([change('src/components/Nav.tsx')])).toMatch(/shell|every route/);
     expect(all([change('src/store/cart.ts')])).toMatch(/cannot place|shared application state/);
     expect(all([change('src/lib/unused.ts', { status: 'added' })])).toMatch(/cannot place/);
+  });
+
+  it('[CLASS-019, SCEN-011] a change that may alter every route is global; one the import graph only cannot place is not', () => {
+    const global = (changed: ChangedFile[]) => scope(changed).global;
+    expect(global([change('src/styles/global.css', { patch: '@@ -1 +1 @@\n-body { background: var(--color-page); }\n+body { background: #fafafa; }' })])).toBe(true);
+    expect(global([change('package.json')])).toBe(true);
+    expect(global([change('src/App.tsx')])).toBe(true);
+    expect(global([change('src/lib/unused.ts', { status: 'added' })])).toBe(false);
+    // Any global reason makes the whole change global, whichever came first.
+    expect(global([change('src/lib/unused.ts', { status: 'added' }), change('package.json')])).toBe(true);
+    expect(global([change('src/pages/About.tsx')])).toBe(false);
   });
 });

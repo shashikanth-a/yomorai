@@ -11,6 +11,7 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 - `MC.cfg` — the protocol as specified. Must pass.
 - `MC_<name>.cfg` (optional, not `MC_bug…`) — further properties checked on another instance of the model. Must pass. `isolation/MC_live.cfg` checks the liveness property on two contexts: checking it on `MC.cfg`'s four took eight minutes, the invariants alone take seconds.
 - `MC_bug.cfg` — the same model with `Bug = TRUE`, which removes the protocol's safeguard. Must produce a counterexample. This shows the invariants can actually fail.
+- `<Module>_MC.cfg`, `<Module>_MC_bug*.cfg` — the same for a second module in the folder (`classification/IntentLink.tla`), listed in the runner as `classification:IntentLink`.
 - `MC_bug_<name>.cfg` (optional, any number) — the same model with one further safeguard removed, each reproducing one specific defect. Every one must produce a counterexample.
 
 **What these models establish, and what they do not.** They show that the *design* of each protocol keeps its invariants over every reachable state within the stated bounds. They say nothing by themselves about the TypeScript implementation. Implementation conformance is separate evidence: property-based tests that drive the real code with generated event sequences and compare it with a transcription of each model's `Next` relation (VERIFY-004).
@@ -33,6 +34,11 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 | classification (`MC_bug_quote.cfg`) | — | — | `IntendedNeedsGroundedScopedItem` violated |
 | classification (`MC_bug_invariant.cfg`) | — | — | `InvariantRespected` violated |
 | classification (`MC_bug_severity.cfg`) | — | — | `SeverityNotRaisedByModel` violated |
+| classification, `IntentLink` (`IntentLink_MC.cfg`) | pass | 15,888 | `ModelLinkVerified` violated (`IntentLink_MC_bug.cfg`) |
+| classification, `IntentLink` (`IntentLink_MC_bug_consequence.cfg`) | — | — | `ConsequenceNeedsIntendedCause` violated |
+| classification, `IntentLink` (`IntentLink_MC_bug_failure.cfg`) | — | — | `NoLinkForFailure` violated |
+| classification, `IntentLink` (`IntentLink_MC_bug_budget.cfg`) | — | — | `CallNeedsBudget` violated |
+| classification, `IntentLink` (`IntentLink_MC_bug_drift.cfg`) | — | — | `DriftNotBlamed` violated |
 | cache | pass | 213,730 | `NoStaleReuse` violated |
 
 ## approval/Approval.tla
@@ -106,6 +112,27 @@ Requirements: CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, 
   - `MC_bug_quote.cfg` (`BugQuote`): a quote found only in a removed diff line, or only by joining fragments of different blocks, grounds an item. Counterexample: `IntendedNeedsGroundedScopedItem`.
   - `MC_bug_invariant.cfg` (`BugInvariant`): any accepted item overrides an invariant that names no route, whatever its specificity. Counterexample: `InvariantRespected`.
   - `MC_bug_severity.cfg` (`BugSeverity`): the model's proposed severity raise is applied. Counterexample: `SeverityNotRaisedByModel`.
+
+## classification/IntentLink.tla
+
+Requirements: CLASS-017, CLASS-018, CLASS-019, CLASS-020. A second module in the same folder, checked on its
+own configurations (`IntentLink_MC.cfg`, `IntentLink_MC_bug*.cfg`): the links are orthogonal to the
+classifier's confidence and severity that `Classification.tla` explores, and checking both in one model
+multiplied its 944,640 states by about 250.
+
+- **State:** two differences of one scenario, a `cause` (an added element) and a `moved` element (a layout shift), each with `complete`, `detFail`, `textLink` (its text is verbatim in an admissible item's author text) and `touched` (a changed file reaches it or an intent item names it); `unknownProd` (production's commit is unknown), `follows` (the moved element contains or follows the cause), `heightMatch` (the displacement equals the cause's height within 2 px), `budget` (the review budget covers one linker call); `phase`, `calls`, `gap`; what the model proposed for each difference (`proposal`: `none`, `bad_quote`, `bad_element`, `verified`); the decided `label` and the `via` (`text`, `consequence`, `model`) that made it intended.
+- **Actions:** `Link` (one call about the open differences, only within budget, the model free to propose anything for each of them; otherwise a gap), `Decide` (the cause, then the moved element with the cause's label).
+- **Invariants:** `ModelLinkVerified` (a model proposal alone never decides), `IntendedHasLink`, `ConsequenceNeedsIntendedCause`, `NoLinkForFailure`, `CallNeedsBudget`, `AtMostOneCall`, `ProposalsOnlyForOpen`, `SkippedCallIsGap`, `DriftNotBlamed`, `MissingEvidenceNotNegative`.
+- **Action property:** `LabelIsFinal`.
+- **Bounds:** every combination of the facts × every proposal for the open differences (15,888 distinct states).
+- **Assumptions:** whether a text or a quote occurs verbatim, whether an element contains or follows another and whether a displacement matches a height are computed deterministically before the gate runs; the classifier answers "unintended" for every difference (the worst case for drift).
+- **Abstraction limits:** two differences of one scenario (scenarios are independent, one call each); the classifier's own intent citation is left to `Classification.tla`; a layout shift's text link cannot be realised in code, so the conformance test (`verification/model-based/intent-link.conformance.test.ts`) enumerates every state except that one, driving `linkAndDecide` with the real `decide`.
+- **Bug variants:**
+  - `IntentLink_MC_bug.cfg` (`Bug`): a model proposal links without its quote and element being verified. Counterexample: `ModelLinkVerified`.
+  - `IntentLink_MC_bug_consequence.cfg` (`BugConsequence`): any displacement of an element containing or following an intended one is its consequence. Counterexample: `ConsequenceNeedsIntendedCause`.
+  - `IntentLink_MC_bug_failure.cfg` (`BugFailure`): a link excuses a deterministic failure. Counterexample: `NoLinkForFailure`.
+  - `IntentLink_MC_bug_budget.cfg` (`BugBudget`): the linker is called when the budget cannot cover it. Counterexample: `CallNeedsBudget`.
+  - `IntentLink_MC_bug_drift.cfg` (`BugDrift`): drift is ignored, so an untouched element is blamed on the pull request. Counterexample: `DriftNotBlamed`.
 
 ## cache/Cache.tla
 

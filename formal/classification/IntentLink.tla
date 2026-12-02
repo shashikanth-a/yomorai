@@ -1,0 +1,174 @@
+---------------------------- MODULE IntentLink ----------------------------
+(***************************************************************************)
+(* Intent links of two differences of one scenario: a CAUSE (an added     *)
+(* element) and a MOVED element (a layout shift).                          *)
+(* Requirements: CLASS-017, CLASS-018, CLASS-019, CLASS-020.               *)
+(*                                                                         *)
+(* Deterministic links come first: an element's text verbatim in the       *)
+(* author's intent (text), and a displacement equal to the height of an    *)
+(* intended element it contains or follows (consequence). Only what is     *)
+(* still unlinked goes to the linker model, in at most one call, and only  *)
+(* when the budget covers it; a skipped call is an evidence gap. A model   *)
+(* proposal is untrusted: the model may propose anything for any open      *)
+(* difference, with a quote that is or is not in the cited item and an     *)
+(* element that is or is not in the difference. It links only when code   *)
+(* verified both. With production's commit unknown, a difference nothing   *)
+(* in the pull request reaches or names is inconclusive (drift).           *)
+(* The gate then decides the cause, and the moved element after it.        *)
+(*                                                                         *)
+(* All combinations of facts are explored through the initial states.      *)
+(*                                                                         *)
+(* Planted bugs (each switched on by its own configuration):               *)
+(*  Bug            a model proposal links without its quote and element    *)
+(*                 being verified.                                         *)
+(*  BugConsequence any displacement of an element after an intended one    *)
+(*                 is its consequence, whatever its size.                  *)
+(*  BugFailure     a link excuses a deterministic failure.                 *)
+(*  BugBudget      the linker is called when the budget cannot cover it.   *)
+(*  BugDrift       production drift is ignored: an untouched element's    *)
+(*                 difference is blamed on the pull request.               *)
+(***************************************************************************)
+EXTENDS Naturals
+
+CONSTANTS Bug, BugConsequence, BugFailure, BugBudget, BugDrift
+
+D == {"cause", "moved"}
+Proposals == {"none", "bad_quote", "bad_element", "verified"}
+Labels == {"intended_change", "confirmed_regression", "unintended_change", "inconclusive"}
+Vias == {"none", "text", "consequence", "model"}
+
+VARIABLES complete,   \* [D -> BOOLEAN] comparable evidence in both environments
+          detFail,    \* [D -> BOOLEAN] a deterministic failure was observed
+          textLink,   \* [D -> BOOLEAN] its text is verbatim in an admissible item's author text
+          touched,    \* [D -> BOOLEAN] a changed file reaches it, or an intent item names it
+          unknownProd,\* production's commit is unknown
+          follows,    \* the moved element contains or follows the cause
+          heightMatch,\* the displacement equals the cause's height within 2 px
+          budget,     \* the review budget covers one linker call
+          phase,      \* "link", "decide", "done"
+          calls,      \* linker calls made
+          gap,        \* an evidence gap records a skipped linker call
+          proposal,   \* [D -> Proposals] what the model proposed, and what code found
+          label,      \* [D -> Labels \cup {"none"}]
+          via         \* [D -> Vias] the link that made it intended
+
+vars == <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, phase, calls, gap, proposal, label, via>>
+
+Init == /\ complete \in [D -> BOOLEAN]
+        /\ detFail \in [D -> BOOLEAN]
+        /\ textLink \in [D -> BOOLEAN]
+        /\ touched \in [D -> BOOLEAN]
+        /\ unknownProd \in BOOLEAN
+        /\ follows \in BOOLEAN
+        /\ heightMatch \in BOOLEAN
+        /\ budget \in BOOLEAN
+        /\ phase = "link"
+        /\ calls = 0
+        /\ gap = FALSE
+        /\ proposal = [d \in D |-> "none"]
+        /\ label = [d \in D |-> "none"]
+        /\ via = [d \in D |-> "none"]
+
+\* A link applies to a difference with complete evidence and, unless the bug
+\* is planted, never to a deterministic failure (CLASS-013 keeps those).
+Linkable(d) == complete[d] /\ (BugFailure \/ ~detFail[d])
+
+\* CLASS-020: a proposal counts only when code found its quote in the item and its element in the difference.
+Verified(d) == IF Bug THEN proposal[d] # "none" ELSE proposal[d] = "verified"
+
+\* CLASS-018: the moved element is the cause's consequence when the cause is intended.
+Consequence(causeIntended) == causeIntended /\ follows /\ (BugConsequence \/ heightMatch)
+
+\* Before the linker: what the deterministic steps already link.
+DetLinked(d) == Linkable(d) /\ (textLink[d] \/ (d = "moved" /\ Consequence(Linkable("cause") /\ textLink["cause"])))
+
+\* CLASS-020: what the linker may be asked about: still unlinked, complete, not a failure.
+Open(d) == complete[d] /\ ~detFail[d] /\ ~DetLinked(d)
+
+\* CLASS-019: production may have drifted, and nothing in the pull request reaches or names the element.
+Drift(d) == ~BugDrift /\ unknownProd /\ ~touched[d] /\ ~detFail[d]
+
+\* One call for the scenario's open differences, only within budget; otherwise a gap.
+Link == /\ phase = "link"
+        /\ IF \E d \in D : Open(d)
+           THEN IF budget \/ BugBudget
+                THEN /\ calls' = calls + 1
+                     /\ \E p \in [D -> Proposals] :
+                          /\ \A d \in D : ~Open(d) => p[d] = "none"
+                          /\ proposal' = p
+                     /\ UNCHANGED gap
+                ELSE /\ gap' = TRUE
+                     /\ UNCHANGED <<calls, proposal>>
+           ELSE UNCHANGED <<calls, gap, proposal>>
+        /\ phase' = "decide"
+        /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, label, via>>
+
+\* The link of a difference, by preference: text, then consequence, then a verified model proposal.
+ViaOf(d, causeIntended) ==
+    IF ~Linkable(d) THEN "none"
+    ELSE IF textLink[d] THEN "text"
+    ELSE IF d = "moved" /\ Consequence(causeIntended) THEN "consequence"
+    ELSE IF Verified(d) THEN "model"
+    ELSE "none"
+
+\* The gate (classification.ts `decide`) restricted to what links change. Without a link or
+\* drift, the classifier's "unintended" stands (the worst case for drift).
+LabelOf(d, v) ==
+    IF ~complete[d] THEN "inconclusive"
+    ELSE IF detFail[d] /\ ~BugFailure THEN "confirmed_regression"
+    ELSE IF v # "none" THEN "intended_change"
+    ELSE IF detFail[d] THEN "confirmed_regression"
+    ELSE IF Drift(d) THEN "inconclusive"
+    ELSE "unintended_change"
+
+Decide == /\ phase = "decide"
+          /\ LET vc == ViaOf("cause", FALSE)
+                 lc == LabelOf("cause", vc)
+                 vm == ViaOf("moved", lc = "intended_change")
+                 lm == LabelOf("moved", vm)
+             IN /\ via' = [via EXCEPT !["cause"] = vc, !["moved"] = vm]
+                /\ label' = [label EXCEPT !["cause"] = lc, !["moved"] = lm]
+          /\ phase' = "done"
+          /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, budget, calls, gap, proposal>>
+
+Next == Link \/ Decide
+
+Spec == Init /\ [][Next]_vars
+
+-----------------------------------------------------------------------------
+TypeOK == /\ phase \in {"link", "decide", "done"}
+          /\ calls \in 0..1
+          /\ proposal \in [D -> Proposals]
+          /\ label \in [D -> Labels \cup {"none"}]
+          /\ via \in [D -> Vias]
+
+\* CLASS-020: a model proposal alone never decides; a model link was verified.
+ModelLinkVerified == \A d \in D : via[d] = "model" => proposal[d] = "verified"
+
+\* CLASS-017, CLASS-018, CLASS-020: an intended change rests on a link.
+IntendedHasLink == \A d \in D : label[d] = "intended_change" => via[d] # "none"
+
+\* CLASS-018: a consequence needs an intended cause it contains or follows, and a matching height.
+ConsequenceNeedsIntendedCause ==
+    via["moved"] = "consequence" => label["cause"] = "intended_change" /\ follows /\ heightMatch
+
+\* CLASS-013: no link excuses a deterministic failure.
+NoLinkForFailure == \A d \in D : detFail[d] => label[d] # "intended_change"
+
+\* CLASS-020: the linker is called at most once, only within budget, and only about open differences.
+CallNeedsBudget == calls > 0 => budget
+AtMostOneCall == calls <= 1
+ProposalsOnlyForOpen == \A d \in D : proposal[d] # "none" => Open(d)
+
+\* CLASS-020: a call the budget could not cover is recorded as an evidence gap.
+SkippedCallIsGap == (phase # "link" /\ ~budget /\ \E d \in D : Open(d)) => gap
+
+\* CLASS-019: a difference production drift may explain is not blamed on the pull request.
+DriftNotBlamed == \A d \in D : (unknownProd /\ ~touched[d] /\ ~detFail[d]) => label[d] # "unintended_change"
+
+\* CLASS-004: missing evidence never becomes a negative finding.
+MissingEvidenceNotNegative == \A d \in D : ~complete[d] => label[d] \in {"none", "inconclusive"}
+
+\* Labels are decided once.
+LabelIsFinal == [][\A d \in D : label[d] # "none" => label'[d] = label[d]]_vars
+=============================================================================

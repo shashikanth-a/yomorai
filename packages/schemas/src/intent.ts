@@ -64,7 +64,18 @@ export const IntentRecord = z.strictObject({
    * SCEN-011: the routes the pull request changes: those with a changed file in their transitive import
    * graph, or every route (`allRoutes` says why) for a global, configuration or unplaceable change.
    */
-  changeScope: z.strictObject({ allRoutes: z.string().nullable(), routes: z.array(z.string()) }).optional(),
+  changeScope: z
+    .strictObject({
+      allRoutes: z.string().nullable(),
+      routes: z.array(z.string()),
+      /**
+       * CLASS-019: true when a change may alter every route's appearance (a stylesheet, design tokens, the
+       * application shell, configuration or shared state), as opposed to a module the import graph cannot place.
+       * Absent in older records: treated as true.
+       */
+      global: z.boolean().optional(),
+    })
+    .optional(),
   /** `undiscoverable` when endpoints cannot be resolved statically (INTENT-006). */
   dataDependencies: z.union([z.array(DataDependency), z.literal('undiscoverable')]),
   navigation: z.array(z.strictObject({ from: z.string(), to: z.string() })).default([]),

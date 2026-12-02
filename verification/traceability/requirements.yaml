@@ -1375,13 +1375,17 @@ requirements:
       - The note the pull request describes
     methods:
       - acceptance
-      - adversarial
+      - model
+      - property
     artifacts:
       - kind: acceptance
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[CLASS-017]"
-      - kind: adversarial
-        where: verification/adversarial/
+      - kind: model
+        where: formal/classification/IntentLink.tla
+        ref: IntendedHasLink, NoLinkForFailure
+      - kind: property
+        where: verification/model-based/
         ref: "[CLASS-017]"
     tasks:
       - "7.1"
@@ -1397,13 +1401,17 @@ requirements:
       - The hero grows by the note
     methods:
       - acceptance
-      - adversarial
+      - model
+      - property
     artifacts:
       - kind: acceptance
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[CLASS-018]"
-      - kind: adversarial
-        where: verification/adversarial/
+      - kind: model
+        where: formal/classification/IntentLink.tla
+        ref: ConsequenceNeedsIntendedCause, IntendedHasLink
+      - kind: property
+        where: verification/model-based/
         ref: "[CLASS-018]"
     tasks:
       - "7.3"
@@ -1419,9 +1427,17 @@ requirements:
       - An untouched section differs
     methods:
       - acceptance
+      - model
+      - property
     artifacts:
       - kind: acceptance
         where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-019]"
+      - kind: model
+        where: formal/classification/IntentLink.tla
+        ref: DriftNotBlamed, MissingEvidenceNotNegative
+      - kind: property
+        where: verification/model-based/
         ref: "[CLASS-019]"
     tasks:
       - "7.4"
@@ -1438,13 +1454,17 @@ requirements:
       - Budget exhausted
     methods:
       - acceptance
-      - adversarial
+      - model
+      - property
     artifacts:
       - kind: acceptance
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[CLASS-020]"
-      - kind: adversarial
-        where: verification/adversarial/
+      - kind: model
+        where: formal/classification/IntentLink.tla
+        ref: ModelLinkVerified, CallNeedsBudget, AtMostOneCall, ProposalsOnlyForOpen, SkippedCallIsGap
+      - kind: property
+        where: verification/model-based/
         ref: "[CLASS-020]"
     tasks:
       - "7.2"
