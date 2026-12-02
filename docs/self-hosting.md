@@ -221,7 +221,7 @@ file. The Worker reads them only from its environment.
 | `GITHUB_APP_PRIVATE_KEY` | always | Exchanged for short-lived installation tokens |
 | `GITHUB_WEBHOOK_SECRET` | always | Verifies `X-Hub-Signature-256` before a webhook body is parsed |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | always | Dashboard sign-in |
-| `SESSION_SECRET` | always | At least 32 random characters; encrypts the dashboard session cookie. The Worker refuses API requests until it is set. |
+| `SESSION_SECRET` | always | At least 32 random characters; encrypts the dashboard session cookie and signs the [comment's image URLs](#screenshots-in-the-comment). The Worker refuses API requests until it is set. Rotating it ends existing sessions and image URLs. |
 | `YOMORAI_PROFILE_KEY` | for authentication profiles | 64 hex characters (32 bytes); AES-256-GCM key for stored credentials |
 | `DEEPSEEK_API_KEY` | for a `deepseek` model | |
 | `MODEL_API_KEY` (or the name in `apiKeySecret`) | for an `openai-compatible` model | |
@@ -365,6 +365,44 @@ Chromium, unprivileged user), invoked through the `PerfRunner` Durable Object.
   `PERF_RUNNER_URL`.
 - The option of running Lighthouse against Browser Run over CDP is disabled
   (`CDP_PROVIDER_ENABLED = false`): it has not been verified.
+
+## Repositories without a configuration
+
+A pull request in a repository where the App is installed but which has no
+`yomorai.config.yaml` on its default branch (and none saved in the dashboard)
+gets one neutral check, **Yomorai is installed but not configured for this
+repository**. No review starts. The check carries a suggested configuration
+built from what the installation can already read: the repository's homepage
+and its newest GitHub deployments (the environments they name and the URLs of
+the successful ones). Values it cannot know are placeholders marked `EDIT`,
+and the suggestion sets `trust.autoApproveAuthors: write`. The check links to
+the repository's configuration page in the dashboard when `DASHBOARD_URL` is
+set.
+
+This needs no permission beyond the [manifest's](#permissions)
+(`metadata`, `deployments: read` and `checks: write`), and Yomorai never
+commits the file: copy it to the default branch yourself. Every event on the
+same commit updates the same check; the next commit after the configuration
+lands is reviewed as usual.
+
+## Screenshots in the comment
+
+For each finding the comment shows in full (unintended, regressions and
+undecided ones, at most ten), the comment embeds a production and a preview
+crop of the affected region. The engine cuts them after classification from
+the stored screenshots, with every configured mask, redaction selector and
+secret-bearing element filled first; a screenshot whose sensitive regions
+cannot be determined gets no crop. Crops are stored as `image_crop` evidence
+that expires with the screenshot it was cut from.
+
+The Worker serves each crop at
+`<DASHBOARD_URL origin>/api/comment-images/<evidence id>/<expiry>/<token>`.
+The token is an HMAC (keyed from `SESSION_SECRET`) over the id and expiry, so a
+URL grants that one image until that time and no other evidence can be reached
+by changing it. No sign-in is involved, because GitHub's image proxy fetches
+the image anonymously. Any wrong, expired or removed image is the same `404`.
+Without `DASHBOARD_URL` or `SESSION_SECRET` the comment has links only, and
+`report.commentImages: false` turns images off for a repository.
 
 ## Several teams
 

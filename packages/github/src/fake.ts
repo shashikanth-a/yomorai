@@ -22,6 +22,7 @@ export interface FakeRepository {
   defaultBranch: string;
   isOrgRepo: boolean;
   private: boolean;
+  homepage?: string | null;
 }
 
 export interface OpenedPullRequest extends NewPullRequestInput {
@@ -170,6 +171,12 @@ export class FakeGitHub implements GitHubPort {
   async listDeployments(repository: string, sha: string): Promise<GitHubDeploymentInfo[]> {
     this.enter('listDeployments');
     return structuredClone((this.deployments.get(repository) ?? []).filter((d) => d.sha === sha));
+  }
+
+  async listRecentDeployments(repository: string, limit: number): Promise<GitHubDeploymentInfo[]> {
+    this.enter('listRecentDeployments');
+    const newest = [...(this.deployments.get(repository) ?? [])].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : b.id - a.id));
+    return structuredClone(newest.slice(0, Math.max(0, limit)).map((d) => ({ ...d, statuses: d.statuses.slice(-1) })));
   }
 
   async listComments(repository: string, prNumber: number): Promise<PrComment[]> {

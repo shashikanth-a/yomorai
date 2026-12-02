@@ -56,6 +56,11 @@ The first real self-hosted trial (a Cloudflare Pages site, a hand-deployed Worke
 11. **The comment links to the review and shows screenshots (GH-007, GH-008).**
     - **Links:** with `DASHBOARD_URL` empty, the comment had no links. It now defaults to the deployment's own origin.
     - **Screenshots:** visual findings get production and preview crops, served by the deployment under one-image capability URLs that expire with the evidence. `report.commentImages: false` turns them off. Masks stay applied.
+11a. **The comment reads like a reviewer's note (GH-009).** The trial's comment was hard to read: a symbol tally, one block per viewport, DOM paths and escaped tags, the same model named on every line, a generic suggestion under changes the description covers, six near-identical "not planned" lines.
+    - One verdict sentence first, consistent with the counts and the check.
+    - "Needs your attention", "As intended" and "Also in this PR, not in the description", then folded details.
+    - One item per change across viewports, located as page › section › element (computed from the DOM snapshot) and linked to the element on each deployment (a text fragment, else the nearest id, else the page), within the configured origins only.
+    - Each model named once; a disagreement between the AI and the decision said in words.
 12. **Local reviews are named (CLI-010):** the repository from the git remote, the branch, the commit's author and subject, instead of `local/review`, `#0` and `unknown`.
 13. **The setup page's token field** no longer shows an error border before anything is typed.
 
@@ -78,4 +83,4 @@ The first real self-hosted trial (a Cloudflare Pages site, a hand-deployed Worke
 - **Formal:** `formal/classification` gains the verified intent link and the consequence rule (a model proposal never decides alone). `formal/approval` gains the policy approval. An approval by policy is valid only for a same-repository head whose author's live permission meets the threshold, and it is never reused for another SHA. TLC must stay green.
 - **Requirements:**
   - modified: AUTHZ-001;
-  - added: AUTHZ-009 (critical), DEPLOY-007 (critical), DEPLOYOPS-011, DEPLOYOPS-012, CLI-008, CLI-009, CLI-010, GH-006, GH-007, GH-008, DEPLOY-008, CLASS-017 (critical), CLASS-018 (critical), CLASS-019, CLASS-020 (critical).
+  - added: AUTHZ-009 (critical), DEPLOY-007 (critical), DEPLOYOPS-011, DEPLOYOPS-012, CLI-008, CLI-009, CLI-010, GH-006, GH-007, GH-008, GH-009, DEPLOY-008, CLASS-017 (critical), CLASS-018 (critical), CLASS-019, CLASS-020 (critical).

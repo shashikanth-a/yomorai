@@ -13,6 +13,7 @@ import { PerfRunner } from './perf-container.ts';
 import { d1Driver } from '@yomorai/adapters-cloudflare';
 import { agentName, appEnvOf, appEnvOrBase, clock, forgetStoredApp, evidenceOf, githubOf, inputsOf, loggerOf, storeOf } from './platform.ts';
 import { handleSetup, isSetupPath, type SetupDeps } from './setup.ts';
+import { COMMENT_IMAGE_PATH, commentImageKey, serveCommentImage } from './comment-images.ts';
 import { appInSecrets, configurationFailure } from './app-credentials.ts';
 import { RepoAgent } from './repo-agent.ts';
 import { createSessions } from './session.ts';
@@ -179,6 +180,9 @@ export default {
       return url.pathname === '/healthz/deep' ? handleSelfTest(request, derived) : handleSelfTestRoutes(request, derived, url.pathname);
     }
     if (isSetupPath(url.pathname)) return handleSetup(request, setupDepsOf(env));
+    // GH-008: comment images answer to their capability token alone; no session and no App credentials are read.
+    if (url.pathname.startsWith(COMMENT_IMAGE_PATH))
+      return serveCommentImage(request, { key: await commentImageKey(env.SESSION_SECRET), store: storeOf(env), blobs: evidenceOf(env), nowMs: clock.now() });
     if (url.pathname === '/healthz' || API_PATH.test(url.pathname)) {
       let entry: ReturnType<typeof hostOf>;
       try {

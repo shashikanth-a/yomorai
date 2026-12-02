@@ -16,6 +16,7 @@ describe('retention', () => {
     expect(days).toEqual({
       screenshot: 3,
       diff_mask: 3,
+      image_crop: 3,
       dom_snapshot: 5,
       ax_tree: 5,
       focus_order: 5,

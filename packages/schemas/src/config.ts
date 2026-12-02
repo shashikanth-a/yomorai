@@ -334,6 +334,12 @@ export const ReportConfig = z.object({
   minConfidenceForHigh: z.number().min(0).max(1).default(0.7),
   /** BUDGET-008: add one line with the review's estimated cost to the pull-request comment. Off by default. */
   costFooter: z.boolean().default(false),
+  /**
+   * GH-008: show production and preview crops of each visual finding in the pull-request comment, served by
+   * the deployment at one-image capability URLs that expire with the evidence. Masked regions stay masked.
+   * False: the comment has links only.
+   */
+  commentImages: z.boolean().default(true),
 });
 
 /** STORE-006: reuse of production captures across reviews. */

@@ -16,8 +16,8 @@
 
 ## 3. Unconfigured repository (DEPLOYOPS-011)
 
-- [ ] 3.1 Neutral check with a suggested configuration and the dashboard link (DEPLOYOPS-011).
-- [ ] 3.2 Tests: first PR after install, configured later (DEPLOYOPS-011).
+- [x] 3.1 Neutral check with a suggested configuration and the dashboard link (DEPLOYOPS-011).
+- [x] 3.2 Tests: first PR after install, configured later (DEPLOYOPS-011).
 
 ## 4. init (CLI-008, CLI-009)
 
@@ -50,8 +50,11 @@
 
 - [ ] 8.1 Static preview without `buildIdPath` rejected for hosted reviews, warned locally (DEPLOY-008).
 - [ ] 8.2 Dashboard URL defaults to the deployment's origin (GH-007).
-- [ ] 8.3 Capability-URL image crops in the comment; `report.commentImages` (GH-008).
+- [x] 8.3 Capability-URL image crops in the comment; `report.commentImages` (GH-008).
 - [ ] 8.4 Tests (DEPLOY-008, GH-007, GH-008).
+- [x] 8.5 The readable comment: verdict sentence, sections, viewports merged, model named once, plain diagnostics; the check's summary uses the same verdict (GH-009).
+- [x] 8.6 Breadcrumb locations and element anchors from the DOM snapshot; links to the element on each deployment within the configured origins (GH-009).
+- [x] 8.7 Tests: the trial's report as a reviewed fixture, text fragment encoding and fallbacks, added-only and removed-only, origins outside the configuration (GH-009).
 
 ## 9. Local reviews and setup page (CLI-010)
 
