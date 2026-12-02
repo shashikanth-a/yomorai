@@ -50,9 +50,9 @@ export const forgetStoredApp = (env: Env): void => resolveStoredApp.forget(env);
 
 /**
  * The environment with the GitHub App's credentials: the Worker's secrets when
- * they configure the App, otherwise the credentials the setup page stored
- * (DEPLOYOPS-010), filled in under the same names (secrets win field by
- * field). While the record is unchanged the same object is returned, so
+ * hold the App's id and key, otherwise the credentials the setup page stored
+ * (DEPLOYOPS-010) under the same names. All five App values come from one
+ * source, never a mix of the two. While the record is unchanged the same object is returned, so
  * caches keyed by it survive. Throws `invalid_config` when a stored record
  * cannot be decrypted, `schema_out_of_date` when the table does not exist yet.
  */

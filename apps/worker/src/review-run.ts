@@ -21,7 +21,7 @@ import { createRedactor } from '@yomorai/security';
 import { putVerified, readVerified } from '@yomorai/storage';
 import { createTracer, exporterFromEnv, Metrics, scoreExporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { createTestGenerator } from '@yomorai/testgen';
-import { configurationFailure } from './app-credentials.ts';
+import { configurationFailure, CREDENTIALS_NOT_SET } from './app-credentials.ts';
 import { effectiveConfig } from './repo-config.ts';
 
 /**
@@ -206,7 +206,7 @@ export async function withResolvedGithub<P, T>(
   run: (ports: P) => Promise<T>,
   wrap: (error: YomoraiError) => Error,
 ): Promise<T> {
-  const github = await permanentlyFailing(resolve, wrap);
+  const github = await permanentlyFailing(() => githubClient(resolve), wrap);
   const { ports, done } = build(github);
   try {
     return await permanentlyFailing(() => run(ports), wrap);
@@ -218,8 +218,7 @@ export async function withResolvedGithub<P, T>(
 /** The resolver a step is given: `githubClient` over the deployment's credentials, or no client for a self-test. */
 export type ResolveGithub = () => Promise<GitHubPort | null>;
 
-/** What main answers when the App's credentials are not set. */
-export const CREDENTIALS_NOT_SET = 'The GitHub App credentials are not set.';
+export { CREDENTIALS_NOT_SET };
 
 /**
  * `prepare`: missing credentials and a permanent credential problem are answered `invalid_config`, so `fail` and
@@ -243,20 +242,49 @@ export async function precaptureStep<R>(resolve: ResolveGithub, run: (github: Gi
   return run(resolved.github);
 }
 
-/** The deployment probe: a permanent credential problem runs it without a client, as main runs it without credentials. */
-export async function probeStep<R>(resolve: ResolveGithub, run: (github: GitHubPort | null) => Promise<R>): Promise<R> {
-  const resolved = await stepGithub(resolve);
-  return run('failure' in resolved ? null : resolved.github);
+/**
+ * The deployment probe, which read no database on main: any credential problem, transient or permanent, runs it
+ * without a client, as main runs it without credentials, and is logged. Credentials never fail the probe.
+ */
+export async function probeStep<R>(resolve: ResolveGithub, logger: Logger, run: (github: GitHubPort | null) => Promise<R>): Promise<R> {
+  let github: GitHubPort | null;
+  try {
+    github = await githubClient(resolve);
+  } catch (error) {
+    logger.warn('probe_without_client', { code: (error as YomoraiError).code });
+    github = null;
+  }
+  return run(github);
 }
 
+/** Attempts at resolving the client for the final check, and the pause before each retry (1 s, then 2 s). */
+export const FINISH_RESOLVE_ATTEMPTS = 3;
+const FINISH_RESOLVE_DELAY_MS = 1_000;
+
 /**
- * The final check of `finish`, after its cleanup: a permanent credential problem is logged and leaves the check as
- * it is; a transient one is thrown, so `finish` retries (its cleanup is idempotent).
+ * The final check of `finish`, after its cleanup. Credentials never fail `finish`: a transient problem is retried
+ * here a few times (under 30 seconds in all), then the check is given up; a permanent one gives it up at once. Each
+ * is logged (`check_not_published`) and leaves the check as it is.
  */
-export async function finishStep(resolve: ResolveGithub, logger: Logger, publish: (github: GitHubPort) => Promise<unknown>): Promise<void> {
-  const resolved = await stepGithub(resolve);
-  if ('failure' in resolved) return void logger.warn('check_without_client', { code: resolved.failure.code });
-  if (resolved.github) await publish(resolved.github);
+export async function finishStep(
+  resolve: ResolveGithub,
+  logger: Logger,
+  publish: (github: GitHubPort) => Promise<unknown>,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    let github: GitHubPort | null;
+    try {
+      github = await githubClient(resolve);
+    } catch (error) {
+      const code = (error as YomoraiError).code;
+      if (isPermanent(error) || attempt >= FINISH_RESOLVE_ATTEMPTS) return void logger.warn('check_not_published', { code, attempts: attempt });
+      await sleep(FINISH_RESOLVE_DELAY_MS * attempt);
+      continue;
+    }
+    if (github) await publish(github);
+    return;
+  }
 }
 
 export interface EnginePorts {

@@ -13,7 +13,7 @@ GitHub ends the manifest flow with a redirect to `/setup/github/callback`. That 
 - the callback's CSRF defence is the `state` parameter, an HMAC under `SETUP_TOKEN` of the nonce in this browser's cookie. A forged callback cannot produce it, and a callback for another browser's session does not match.
 - browsers do not send a Lax cookie with a cross-site POST, and the two form posts are also refused by their headers: an `Origin` other than the Worker's, or a `Sec-Fetch-Site` other than `same-origin` or `none`.
 
-The cookie lives an hour and is issued again, for a fresh hour with the same nonce (so the same `state`), when the owner continues to GitHub (`POST /setup/app`). The owner then has an hour from creating the App on GitHub, which covers the code GitHub issues (valid for an hour). Renewal is capped: the cookie carries, under its MAC, when the token was entered, and never lives past two hours from then.
+The cookie lives an hour and is issued again, for a fresh hour with the same nonce (so the same `state`), when the owner continues to GitHub (`POST /setup/app`). The owner then has an hour from creating the App on GitHub, which covers the code GitHub issues (valid for an hour). Renewal is capped: the cookie carries, under its MAC, when the token was entered, and never lives past two hours from then. A renewal is a full hour or none: with less than an hour left under that limit, the App form asks for the token again, which starts a fresh session, instead of renewing into a short one.
 
 ## D3. The recovery page shows no credential
 
@@ -51,8 +51,8 @@ The credentials may now come from D1, and a read there can fail, so a review run
 
 - engine steps and batches (`withEnginePorts`, the `BatchRunner`) resolve it before the ports are built, so the ports' `secretValues` include stored values read by that resolution, in an isolate that had read nothing before. A retryable failure is thrown and the step is retried; a permanent one is main's permanent failure of the step.
 - `prepare` (`prepareStep`): a permanent credential problem answers `{ ok: false, code: 'invalid_config' }`, exactly as main answers missing credentials, so `fail` and `finish` run; a transient one is thrown and retried.
-- `precapture` (`precaptureStep`) and the deployment probe (`probeStep`): a permanent problem gives main's answer for missing credentials (the precapture fails with its reason; the probe runs without a client); a transient one is retried. The precapture resolves the client once and hands it to its ports.
-- `finish` (`finishStep`): after the cleanup, a permanent problem is logged and leaves the check as it is; a transient one is thrown, so `finish` is retried, its cleanup being idempotent.
+- `precapture` (`precaptureStep`): a permanent problem fails it with its reason, as main does for missing credentials; a transient one is retried. It resolves the client once and hands it to its ports.
+- the deployment probe (`probeStep`) and `finish` (`finishStep`) read no database on main, so a D1 outage must not end a review there. The probe never fails for credentials: any problem, transient or permanent, runs it without a client, as main runs it without credentials, and is logged (`probe_without_client`). `finish`, after its cleanup, retries a failed read inside the step, three attempts with 1 and 2 second pauses, then gives up the final check; a permanent problem gives it up at once. Both are logged (`check_not_published`), and `finish` never fails for credentials.
 
 Each of these is a small function in `review-run.ts` that `workflow.ts` calls without credential branching of its own, and the tests exercise those functions.
 

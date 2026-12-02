@@ -3,7 +3,7 @@ import { appManifest } from '@yomorai/github';
 import type { StoredAppCredentials } from '@yomorai/schemas';
 import { appInSecrets, credentialsKeyOf, openCredentials, sealCredentials } from './app-credentials.ts';
 import { SECRET_NAMES } from './review-run.ts';
-import { defaultAppName, issueSetupCookie, manifestTarget, openSetupCookie, sameSecret, SETUP_COOKIE_TTL_MS, setupManifest, setupState } from './setup.ts';
+import { defaultAppName, issueSetupCookie, manifestTarget, openSetupSession, sameSecret, SETUP_COOKIE_TTL_MS, setupManifest, setupState } from './setup.ts';
 
 const TOKEN = 't'.repeat(40);
 const KEY = '0f'.repeat(32);
@@ -27,9 +27,9 @@ describe('setup page primitives', () => {
     expect(await sameSecret('', TOKEN)).toBe(false);
     const cookie = await issueSetupCookie(TOKEN, NOW);
     expect(cookie).not.toContain(TOKEN);
-    expect(await openSetupCookie(TOKEN, cookie, NOW)).toMatch(/^[0-9a-f]{32}$/);
-    expect(await openSetupCookie(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS)).toBeNull();
-    expect(await openSetupCookie('u'.repeat(40), cookie, NOW)).toBeNull();
+    expect((await openSetupSession(TOKEN, cookie, NOW))?.nonce).toMatch(/^[0-9a-f]{32}$/);
+    expect(await openSetupSession(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS)).toBeNull();
+    expect(await openSetupSession('u'.repeat(40), cookie, NOW)).toBeNull();
     expect(SETUP_COOKIE_TTL_MS).toBeLessThanOrEqual(60 * 60_000);
     expect(SECRET_NAMES).toContain('SETUP_TOKEN');
   });

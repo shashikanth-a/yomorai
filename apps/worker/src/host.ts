@@ -3,6 +3,7 @@ import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type Metad
 import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo, type RepositoryDetail, type Review, type TestExportRequest, type TestExportResponse } from '@yomorai/schemas';
 import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { exportCandidates } from '@yomorai/testgen';
+import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
 import { publishReviewCheck } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { Sessions } from './session.ts';
@@ -169,7 +170,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
         name: 'github',
         available: appReady && installation !== null,
         detail: !appReady
-          ? 'The GitHub App credentials are not set.'
+          ? CREDENTIALS_NOT_SET
           : installation === null
             ? 'No webhook from this repository has been received yet, so its installation is unknown.'
             : 'GitHub App installation ' + installation + '.',
@@ -351,7 +352,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
           },
           githubFor: async (installationId) => {
             const github = await p.githubFor(installationId);
-            if (!github) throw new YomoraiError('invalid_config', 'The GitHub App credentials are not set.');
+            if (!github) throw new YomoraiError('invalid_config', CREDENTIALS_NOT_SET);
             return github;
           },
         },

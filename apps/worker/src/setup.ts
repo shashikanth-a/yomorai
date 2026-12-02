@@ -130,11 +130,6 @@ export async function openSetupSession(token: string, value: string | null, nowM
   return timingSafeEqual(utf8(expected), utf8(m[4]!)) ? { nonce: m[3]!, enteredAtMs, expiresAtMs: exp } : null;
 }
 
-/** The nonce of a valid, unexpired setup cookie; null otherwise. */
-export async function openSetupCookie(token: string, value: string | null, nowMs: number): Promise<string | null> {
-  return (await openSetupSession(token, value, nowMs))?.nonce ?? null;
-}
-
 /** The manifest flow's `state` for the setup session with this nonce. */
 export const setupState = (token: string, nonce: string): Promise<string> => mac(token, 'yomorai-setup-state|' + nonce);
 
@@ -281,19 +276,23 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
 
   // Every database read below goes through the API's mapping (`configurationFailure`): a read that fails is a 503
   // asking to try again, with retry-after, never a bare 500.
+  // DEPLOYOPS-008: closed for good once an App is configured, by secrets or by stored credentials. Checked first,
+  // through the resolver's cache, so a configured deployment answers without reading the database again.
+  try {
+    if (await deps.configured()) return notFound();
+  } catch (error) {
+    const unavailable = databaseUnavailable(error);
+    if (unavailable) return unavailable;
+    // A stored record that does not decrypt is an App that exists: the page stays closed. /healthz says why. No
+    // table yet (schema_out_of_date) is no App: the schema check below says what to do.
+    if (!(error instanceof YomoraiError && error.code === 'schema_out_of_date')) return notFound();
+  }
   try {
     if (!(await deps.schemaUpToDate())) {
       return page(503, 'Database not ready', '<p>The database schema is behind this release. Apply the migrations (the deploy command does) and reload this page.</p>');
     }
   } catch (error) {
     return databaseUnavailable(error) ?? page(503, 'Database not ready', '<p>The database schema could not be checked. Apply the migrations (the deploy command does) and reload this page.</p>');
-  }
-  // DEPLOYOPS-008: closed for good once an App is configured, by secrets or by stored credentials.
-  try {
-    if (await deps.configured()) return notFound();
-  } catch (error) {
-    // A stored record that does not decrypt is an App that exists: the page stays closed. /healthz says why.
-    return databaseUnavailable(error) ?? notFound();
   }
   // DEPLOYOPS-008: no App configured, yet some App secrets are set: an App created here would be mixed with them.
   if (anyAppSecret(deps.settings)) {
@@ -353,6 +352,13 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
 
   if (route === '/setup/app') {
     if (crossSite(request)) return page(403, 'Create the GitHub App', appForm(url.origin));
+    // Less than an hour left before the session's absolute limit: a renewal would be a short session. Start afresh.
+    const left = renewalLeftMs(session!, now);
+    if (left < SETUP_COOKIE_TTL_MS) {
+      return page(403, 'Set up Yomorai', tokenForm('Your setup session has less than an hour left. Enter the token again to start a fresh session.'), {
+        'set-cookie': setupCookie(request, '', 0),
+      });
+    }
     const form = SetupAppForm.safeParse(await formOf(request));
     if (!form.success)
       return page(400, 'Create the GitHub App', '<p class="error" role="alert">' + escapeHtml(form.error.issues[0]?.message ?? 'The form is not valid.') + '</p>' + appForm(url.origin));
@@ -372,7 +378,9 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
         '"><input type="hidden" name="manifest" value="' +
         escapeHtml(JSON.stringify(manifest)) +
         '"><button type="submit">Create the App on GitHub</button></form>' +
-        '<p class="hint">You have an hour from here to create the App on GitHub and come back.</p>',
+        '<p class="hint">You have ' +
+        Math.floor(left / 60_000) +
+        ' minutes from here to create the App on GitHub and come back.</p>',
       // The session starts again now, for an hour from creating the App on GitHub but never past SETUP_SESSION_MAX_MS
       // from entering the token; the state stays the same.
       { 'set-cookie': await renewedCookie(request, token, now, session!) },
@@ -493,11 +501,13 @@ async function storeSealed(
 /** Why the credentials were not stored: the database kept failing, or the record GitHub returned could not be stored. */
 type StoreFailure = 'database' | 'invalid_record';
 
-/** The setup cookie issued again at `POST /setup/app`: a fresh hour, capped by the session's absolute limit. */
+/** How long a cookie renewed now would live: a fresh hour, capped by the session's absolute limit. */
+const renewalLeftMs = (session: { enteredAtMs: number }, now: number): number => Math.min(SETUP_COOKIE_TTL_MS, session.enteredAtMs + SETUP_SESSION_MAX_MS - now);
+
+/** The setup cookie issued again at `POST /setup/app`, for `renewalLeftMs`. */
 async function renewedCookie(request: Request, token: string, now: number, session: { nonce: string; enteredAtMs: number }): Promise<string> {
   const value = await issueSetupCookie(token, now, session.nonce, session.enteredAtMs);
-  const expiresAt = Math.min(now + SETUP_COOKIE_TTL_MS, session.enteredAtMs + SETUP_SESSION_MAX_MS);
-  return setupCookie(request, value, Math.max(0, Math.floor((expiresAt - now) / 1000)));
+  return setupCookie(request, value, Math.max(0, Math.floor(renewalLeftMs(session, now) / 1000)));
 }
 
 /** The App stored now, read back with retries; `unknown` when no attempt could read and decrypt it. */

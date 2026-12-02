@@ -42,7 +42,7 @@ ID DEPLOYOPS-008 (critical). The setup page SHALL be served only while no GitHub
 
 #### Scenario: Session renewed on the way to GitHub
 - **WHEN** the owner continues to GitHub from the App form
-- **THEN** the setup cookie is issued again for 60 minutes with the same `state`
+- **THEN** the setup cookie is issued again for 60 minutes with the same `state`; when less than 60 minutes remain under the session's two-hour limit, the page asks for the token again instead
 
 #### Scenario: Secrets configure the App
 - **WHEN** `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` are Worker secrets
@@ -100,7 +100,7 @@ ID DEPLOYOPS-010 (critical). Stored App credentials SHALL be encrypted with AES-
 
 #### Scenario: A review needs the credentials
 - **WHEN** a step of a review's Workflow or batch needs the App's credentials and reading them fails
-- **THEN** the step resolves them at its start; a database that cannot be read is a retryable `provider_unavailable` and the step is retried; a record that does not decrypt is a permanent `invalid_config`, answered by `prepare` as missing credentials are (`invalid_config`, then `fail` and `finish` run); the final check of `finish` is best effort; a self-test review never reads them
+- **THEN** the step resolves them at its start; a database that cannot be read is a retryable `provider_unavailable` and the step is retried; a record that does not decrypt is a permanent `invalid_config`, answered by `prepare` as missing credentials are (`invalid_config`, then `fail` and `finish` run); the deployment probe never fails for credentials and probes without a client, logged; `finish` retries a failed read a bounded number of times inside the step, then gives up the final check, logged, and never fails for credentials; a self-test review never reads them
 
 #### Scenario: Permanent credential failure after prepare (known gap)
 - **WHEN** the stored record stops decrypting while a stage after `prepare` runs

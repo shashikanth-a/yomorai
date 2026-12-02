@@ -26,6 +26,9 @@ import type { SqlDriver } from '@yomorai/storage';
 /** The one record the setup page writes. */
 export const APP_RECORD = 'github_app';
 
+/** What the Worker answers when the GitHub App's credentials are not set (main's wording). */
+export const CREDENTIALS_NOT_SET = 'The GitHub App credentials are not set.';
+
 /** The environment names the stored credentials stand in for. Each is in SECRET_NAMES or harmless (the App id, the client id). */
 export const APP_ENV_NAMES = ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'] as const;
 

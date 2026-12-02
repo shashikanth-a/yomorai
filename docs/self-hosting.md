@@ -51,8 +51,9 @@ Workflows, but nothing has to exist beforehand. `BROWSER` (Browser Run) and
    default manifest (the permissions and events below; webhook
    `/webhooks/github`, sign-in callback `/auth/github/callback`) to GitHub,
    with a `state` bound to your setup cookie. The cookie is issued again at
-   this point, so you have an hour from creating the App on GitHub (and at
-   most two hours from entering the token).
+   this point, so you have an hour from creating the App on GitHub. A session
+   lasts at most two hours from entering the token; with less than an hour
+   of that left, the page asks for the token again.
 3. Create the App on GitHub. GitHub sends you back to
    `/setup/github/callback`; the Worker checks the `state`, exchanges the
    one-hour code for the App's id, private key, webhook secret and OAuth

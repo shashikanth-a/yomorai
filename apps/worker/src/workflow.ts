@@ -10,7 +10,6 @@ import { clock, githubOf, inputsOf, loggerOf, secretsOf, storeOf } from './platf
 import type { RepoAgent, ReviewWorkflowParams } from './repo-agent.ts';
 import {
   finishStep,
-  githubClient,
   loadPrepared,
   plannedScenarios,
   prepareReview,
@@ -69,7 +68,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
      * DEPLOYOPS-010: the App's credentials may come from D1, where a read can fail, so each step resolves the client
      * itself (eagerly, once) through the one resolver (review-run.ts `githubClient`), never the top of `run`.
      */
-    const resolveGithub: ResolveGithub = selftest ? async () => null : () => githubClient(() => githubOf(env, installationId));
+    const resolveGithub: ResolveGithub = selftest ? async () => null : () => githubOf(env, installationId);
     const inputs = inputsOf(env);
     const context: PortsContext = { env, reviewId, repository, installationId, github: resolveGithub, agent, ledger, logger };
     const nonRetryable = (e: YomoraiError) => new NonRetryableError(e.message, e.code);
@@ -136,7 +135,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       };
       outcome = await runReviewSteps(runtime, {
         probeDeployments: () =>
-          probeStep(resolveGithub, (github) => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, startedAt)),
+          probeStep(resolveGithub, logger, (github) => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, startedAt)),
         runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage)),
         runPerformance: () => withPorts('stage:measure_performance', (ports) => runPreparedPerformance(ports, inputs, inputKey)),
         runVision: () => withPorts('stage:describe_visual', (ports) => runPreparedVision(ports, inputs, inputKey)),

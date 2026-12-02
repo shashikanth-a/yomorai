@@ -11,7 +11,7 @@ import type { Review, Scenario, YomoraiError } from '@yomorai/schemas';
 import { settingsOf, type Env } from './env.ts';
 import { agentName, clock, evidenceOf, githubOf, inputsOf, loggerOf, performanceOf, redactedValues, secretsOf, storeOf } from './platform.ts';
 import { BROWSER_KEEP_ALIVE_MS, type RepoAgent } from './repo-agent.ts';
-import { githubClient, isPermanent, runPreparedBatch, withResolvedGithub, type EnginePorts } from './review-run.ts';
+import { isPermanent, runPreparedBatch, withResolvedGithub, type EnginePorts } from './review-run.ts';
 import { contextsPerBrowserOf, type SlotAnswer } from './browser-slots.ts';
 
 /** The repository agent's RPC surface as review steps use it. */
@@ -169,7 +169,7 @@ export class BatchRunner extends DurableObject<Env> {
       reviewId: input.reviewId,
       repository: input.repository,
       installationId: input.installationId,
-      github: input.selftest ? async () => null : () => githubClient(() => githubOf(env, input.installationId)),
+      github: input.selftest ? async () => null : () => githubOf(env, input.installationId),
       agent,
       ledger,
       logger,

@@ -37,6 +37,7 @@ import {
 import {
   CREDENTIALS_NOT_SET,
   finishStep,
+  FINISH_RESOLVE_ATTEMPTS,
   githubClient,
   isPermanent,
   precaptureStep,
@@ -50,7 +51,6 @@ import { runReviewSteps, type StepRuntime } from '../../apps/worker/src/review-s
 import {
   handleSetup,
   issueSetupCookie,
-  openSetupCookie,
   openSetupSession,
   SETUP_COOKIE,
   SETUP_COOKIE_TTL_MS,
@@ -205,7 +205,7 @@ async function signIn(h: Harness): Promise<{ value: string; attributes: string }
   return { value: pair!.slice(SETUP_COOKIE.length + 1), attributes: attributes.join(';') };
 }
 
-const nonceOf = async (cookie: string): Promise<string> => (await openSetupCookie(TOKEN, cookie, NOW))!;
+const nonceOf = async (cookie: string): Promise<string> => (await openSetupSession(TOKEN, cookie, NOW))!.nonce;
 
 describe('one-click setup: access (DEPLOYOPS-008)', () => {
   it('[DEPLOYOPS-008] without a SETUP_TOKEN of exactly 64 lower-case hex characters the page is not served', async () => {
@@ -243,13 +243,13 @@ describe('one-click setup: access (DEPLOYOPS-008)', () => {
 
   it('[DEPLOYOPS-008] the cookie stops working after 60 minutes, when altered, and when the token changes', async () => {
     const cookie = await issueSetupCookie(TOKEN, NOW);
-    expect(await openSetupCookie(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS - 1)).not.toBeNull();
-    expect(await openSetupCookie(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS)).toBeNull();
+    expect(await openSetupSession(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS - 1)).not.toBeNull();
+    expect(await openSetupSession(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS)).toBeNull();
     const flipped = cookie.slice(0, -1) + (cookie.endsWith('0') ? '1' : '0');
-    expect(await openSetupCookie(TOKEN, flipped, NOW)).toBeNull();
-    expect(await openSetupCookie(TOKEN + '-rotated', cookie, NOW)).toBeNull();
+    expect(await openSetupSession(TOKEN, flipped, NOW)).toBeNull();
+    expect(await openSetupSession(TOKEN + '-rotated', cookie, NOW)).toBeNull();
     // An expiry pushed past the lifetime is refused even with a valid MAC (a cookie never lives longer than issued).
-    expect(await openSetupCookie(TOKEN, await issueSetupCookie(TOKEN, NOW + 60 * 60_000), NOW)).toBeNull();
+    expect(await openSetupSession(TOKEN, await issueSetupCookie(TOKEN, NOW + 60 * 60_000), NOW)).toBeNull();
 
     const h = await harness();
     h.setNow(NOW + SETUP_COOKIE_TTL_MS + 1);
@@ -497,50 +497,78 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
     h.setNow(NOW + 50 * 60_000);
     const res = await h.post('/setup/app', { name: 'Yomorai acme' }, value);
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('You have an hour from here to create the App on GitHub');
+    expect(await res.text()).toContain('You have 60 minutes from here to create the App on GitHub');
     const header = res.headers.get('set-cookie') ?? '';
     expect(header).toContain('Max-Age=' + SETUP_COOKIE_TTL_MS / 1000);
     expect(header).toMatch(/HttpOnly/i);
     expect(header).toMatch(/SameSite=Lax/i);
     const renewed = header.split(';')[0]!.slice(SETUP_COOKIE.length + 1);
-    expect(await openSetupCookie(TOKEN, renewed, NOW + 50 * 60_000)).toBe(await nonceOf(value));
+    expect((await openSetupSession(TOKEN, renewed, NOW + 50 * 60_000))?.nonce).toBe(await nonceOf(value));
     // 40 minutes on GitHub: past the first cookie's hour, inside the renewed one; the state still matches.
     h.setNow(NOW + 90 * 60_000);
-    expect(await openSetupCookie(TOKEN, value, NOW + 90 * 60_000)).toBeNull();
+    expect(await openSetupSession(TOKEN, value, NOW + 90 * 60_000)).toBeNull();
     const back = await h.get('/setup/github/callback?code=abc&state=' + state, renewed);
     expect(back.status).toBe(200);
     expect(await readSealed(h.driver)).not.toBeNull();
   });
 
-  it('[DEPLOYOPS-008] renewing the setup cookie never takes the session past two hours from entering the token', async () => {
+  it('[DEPLOYOPS-008] renewal gives a full hour or none: with less than an hour left under the two-hour limit, the App form asks for the token again', async () => {
     const h = await harness();
     let { value } = await signIn(h);
     const nonce = await nonceOf(value);
-    // Renew every 50 minutes: 50, 100 and 150 minutes after the token was entered.
     const renew = async (at: number) => {
       h.setNow(NOW + at * 60_000);
       const res = await h.post('/setup/app', { name: 'Yomorai acme' }, value);
-      return { res, cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]!.slice(SETUP_COOKIE.length + 1), header: res.headers.get('set-cookie') ?? '' };
+      const header = res.headers.get('set-cookie') ?? '';
+      return { res, text: await res.text(), header, cookie: header.split(';')[0]!.slice(SETUP_COOKIE.length + 1) };
     };
+    // 50 minutes after the token: a full hour, stated as such.
     const first = await renew(50);
+    expect(first.res.status).toBe(200);
     expect(first.header).toContain('Max-Age=3600');
+    expect(first.text).toContain('You have 60 minutes from here');
     value = first.cookie;
-    // At 100 minutes the renewal is capped: 20 minutes left, to the two-hour limit.
-    const second = await renew(100);
-    expect(second.res.status).toBe(200);
-    expect(second.header).toContain('Max-Age=' + (SETUP_SESSION_MAX_MS - 100 * 60_000) / 1000);
-    const session = await openSetupSession(TOKEN, second.cookie, NOW + 100 * 60_000);
-    expect(session).toEqual({ nonce, enteredAtMs: NOW, expiresAtMs: NOW + SETUP_SESSION_MAX_MS });
-    value = second.cookie;
-    // Past the limit, the session is over: the App form is refused and nothing is renewed.
-    expect(await openSetupSession(TOKEN, value, NOW + SETUP_SESSION_MAX_MS)).toBeNull();
-    const late = await renew(121);
-    expect(late.res.status).not.toBe(200);
-    expect(late.cookie).toBe('');
-    // A cookie claiming a later entry time, or an expiry past the limit, does not verify.
-    const forged = value.replace(/^v2\.(\d{13})\.(\d{13})\./, (_m, exp: string) => 'v2.' + exp + '.' + String(NOW + 60 * 60_000) + '.');
+    // 61 minutes after the token: only 59 minutes are left under the limit. No short session: enter the token again.
+    const second = await renew(61);
+    expect(second.res.status).toBe(403);
+    expect(second.text).toContain('Enter the token again to start a fresh session');
+    expect(second.text).not.toContain('Create the App on GitHub');
+    expect(second.header).toContain('Max-Age=0');
+    // The token again: a fresh session, and the App form gives a full hour.
+    const fresh = await h.post('/setup', { token: TOKEN });
+    value = (fresh.headers.get('set-cookie') ?? '').split(';')[0]!.slice(SETUP_COOKIE.length + 1);
+    const third = await renew(62);
+    expect(third.res.status).toBe(200);
+    expect(third.header).toContain('Max-Age=3600');
+    expect(third.text).toContain('You have 60 minutes from here');
+    // The limit holds in the cookie itself: never past two hours from entering the token, and not forgeable.
+    expect(await openSetupSession(TOKEN, await issueSetupCookie(TOKEN, NOW + 100 * 60_000, nonce, NOW), NOW + 100 * 60_000)).toEqual({
+      nonce,
+      enteredAtMs: NOW,
+      expiresAtMs: NOW + SETUP_SESSION_MAX_MS,
+    });
+    expect(await openSetupSession(TOKEN, await issueSetupCookie(TOKEN, NOW + 100 * 60_000, nonce, NOW), NOW + SETUP_SESSION_MAX_MS)).toBeNull();
+    const forged = first.cookie.replace(/^v2\.(\d{13})\.(\d{13})\./, (_m, exp: string) => 'v2.' + exp + '.' + String(NOW + 60 * 60_000) + '.');
     expect(await openSetupSession(TOKEN, forged, NOW + 100 * 60_000)).toBeNull();
     expect(await openSetupSession(TOKEN, await issueSetupCookie(TOKEN, NOW + 100 * 60_000, nonce, NOW - 2 * SETUP_SESSION_MAX_MS), NOW + 100 * 60_000)).toBeNull();
+  });
+
+  it('[DEPLOYOPS-008] on a configured deployment, /setup answers from the resolver cache: no database query within its TTL', async () => {
+    let queries = 0;
+    const counting = (driver: SqlDriver): SqlDriver => ({
+      run: (sql, params) => (queries++, driver.run(sql, params)),
+      all: <T>(sql: string, params?: readonly (string | number | null)[]) => (queries++, driver.all<T>(sql, params)),
+      batch: (statements) => (queries++, driver.batch(statements)),
+    });
+    const h = await harness({ wrap: counting });
+    expect(await writeSealed(h.driver, await sealCredentials(KEY, 'v1', credentials()))).toBe(true);
+    // The first request reads the record into the cache.
+    expect((await h.get('/setup')).status).toBe(404);
+    expect(queries).toBeGreaterThan(0);
+    queries = 0;
+    h.setNow(NOW + 30_000);
+    for (const res of [await h.get('/setup'), await h.get('/setup'), await h.post('/setup', { token: 'x' })]) expect(res.status).toBe(404);
+    expect(queries).toBe(0);
   });
 
   it('[DEPLOYOPS-009, DEPLOYOPS-010] the code is converted once, the credentials are stored encrypted and audited, and the page closes', async () => {
@@ -1098,31 +1126,31 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(used).toEqual([client]);
   });
 
-  it('[DEPLOYOPS-010] the probe through the real stage runner: a database blip is retried and the review goes on; a permanent problem probes without a client', async () => {
+  it('[DEPLOYOPS-010] the probe never fails for credentials: a database outage or a permanent problem probes without a client, logged, in one attempt', async () => {
     const attempts = new Map<string, number>();
+    const { sink, events } = memorySink();
+    const logger = createLogger({ sink });
     let probedWith: (GitHubPort | null)[] = [];
     const steps = (resolve: () => Promise<GitHubPort | null>) =>
       runReviewSteps(workflowRuntime(attempts), {
-        probeDeployments: () =>
-          probeStep(
-            () => githubClient(resolve),
-            async (github) => (probedWith.push(github), { ready: true as const }),
-          ),
+        probeDeployments: () => probeStep(resolve, logger, async (github) => (probedWith.push(github), { ready: true as const })),
         runUntil: async () => ({ status: 'succeeded' }),
         planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
         runBatch: async () => ({ derived: {} }),
         chooseDerived: () => [],
         now: () => NOW,
       });
-    const blip = flaky(2);
-    expect(await steps(blip.resolve)).toMatchObject({ status: 'succeeded' });
-    expect(attempts.get('deployments:probe:1')).toBe(3);
-    expect(probedWith).toEqual([client]);
-    attempts.clear();
+    for (const resolve of [d1Blip, undecryptable]) {
+      attempts.clear();
+      probedWith = [];
+      expect(await steps(resolve)).toMatchObject({ status: 'succeeded' });
+      expect(attempts.get('deployments:probe:1')).toBe(1);
+      expect(probedWith).toEqual([null]);
+    }
+    expect(events.filter((e) => e.event === 'probe_without_client').map((e) => (e as unknown as { code: string }).code)).toEqual(['provider_unavailable', 'invalid_config']);
     probedWith = [];
-    expect(await steps(undecryptable)).toMatchObject({ status: 'succeeded' });
-    expect(attempts.get('deployments:probe:1')).toBe(1);
-    expect(probedWith).toEqual([null]);
+    expect(await steps(async () => client)).toMatchObject({ status: 'succeeded' });
+    expect(probedWith).toEqual([client]);
   });
 
   it('[DEPLOYOPS-010] a stage step resolves the client eagerly: a database blip is retried by the stage runner, never turned into an internal or permanent failure', async () => {
@@ -1162,24 +1190,32 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(attempts.get('stage:discover_deployments')).toBe(1);
   });
 
-  it('[DEPLOYOPS-010] finish: a permanent credential problem is logged and leaves the check as it is; a transient one is thrown so finish retries', async () => {
+  it('[DEPLOYOPS-010] finish never fails for credentials: a transient problem is retried inside the step a bounded number of times, then the check is given up, logged', async () => {
     const { sink, events } = memorySink();
     const logger = createLogger({ sink });
     const published: GitHubPort[] = [];
     const publish = async (github: GitHubPort) => void published.push(github);
-    await finishStep(() => githubClient(undecryptable), logger, publish);
-    await finishStep(async () => null, logger, publish);
-    expect(published).toEqual([]);
-    expect(events.filter((e) => e.event === 'check_without_client').map((e) => (e as unknown as { code: string }).code)).toEqual(['invalid_config']);
-    // Through the stage runtime: the blip is retried, and the check is published on the attempt that resolves.
-    const attempts = new Map<string, number>();
+    const pauses: number[] = [];
+    const sleep = async (ms: number) => void pauses.push(ms);
+    const notPublished = () => events.filter((e) => e.event === 'check_not_published').map((e) => e as unknown as { code: string; attempts: number });
+    // Permanent: given up at once.
+    await finishStep(undecryptable, logger, publish, sleep);
+    expect(pauses).toEqual([]);
+    expect(notPublished()).toEqual([expect.objectContaining({ code: 'invalid_config', attempts: 1 })]);
+    // A database that stays down: FINISH_RESOLVE_ATTEMPTS attempts, pauses under 30 seconds in all, then given up.
+    await finishStep(d1Blip, logger, publish, sleep);
+    expect(notPublished()[1]).toEqual(expect.objectContaining({ code: 'provider_unavailable', attempts: FINISH_RESOLVE_ATTEMPTS }));
+    expect(pauses).toHaveLength(FINISH_RESOLVE_ATTEMPTS - 1);
+    expect(pauses.reduce((a, b) => a + b, 0)).toBeLessThan(30_000);
+    // A blip: retried inside the step, and the check is published.
     const blip = flaky(1);
-    await workflowRuntime(attempts).do('finish', { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' }, () =>
-      finishStep(() => githubClient(blip.resolve), logger, publish),
-    );
-    expect(attempts.get('finish')).toBe(2);
+    await finishStep(blip.resolve, logger, publish, sleep);
+    expect(blip.calls()).toBe(2);
     expect(published).toEqual([client]);
-    await expect(finishStep(() => githubClient(d1Blip), logger, publish)).rejects.toMatchObject({ code: 'provider_unavailable', retryable: true });
+    // No credentials: nothing to publish, nothing logged.
+    await finishStep(async () => null, logger, publish, sleep);
+    expect(published).toEqual([client]);
+    expect(notPublished()).toHaveLength(2);
   });
 
   it('[DEPLOYOPS-010] ports built after the resolution carry the stored values in secretValues, in an isolate that had read nothing before', async () => {
