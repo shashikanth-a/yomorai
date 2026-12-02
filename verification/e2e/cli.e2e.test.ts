@@ -353,6 +353,7 @@ describe('yomorai init and doctor', () => {
       'model:visual',
       'model:reasoning',
       'price:reasoning',
+      'price:linker',
       'model:profiles',
       'tracing',
       'deployment',
