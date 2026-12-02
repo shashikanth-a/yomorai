@@ -44,7 +44,7 @@
 ## 6. Second review of the minimal branch
 
 - [x] 6.1 One resolver of the GitHub client (`githubClient`) maps every failure through `configurationFailure`: an unreadable database is a retryable `provider_unavailable`, a record that does not decrypt a permanent `invalid_config`. Each step resolves it eagerly, once; `withEnginePorts` and the `BatchRunner` before building the ports (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` resolver, stage-runner and `secretValues` tests.
-- [x] 6.2 `prepare` answers a permanent credential problem with `invalid_config` as for missing credentials, so `fail` and `finish` run, and retries a transient one; `precapture` gives main's answer for a permanent problem and retries a transient one; the probe treats a transient problem as "not ready yet" (the durable wait polls again) and probes without a client for a permanent one; `finish` throws a transient problem for its own retries and gives up the check, logged, for a permanent one (DEPLOYOPS-010, as amended by 9.1 and 9.2). Verify: the `[DEPLOYOPS-010]` step tests.
+- [x] 6.2 `prepare` answers a permanent credential problem with `invalid_config` as for missing credentials, so `fail` and `finish` run, and retries a transient one; `precapture` gives main's answer for a permanent problem and retries a transient one; the probe treats a transient problem as "not ready yet" (the durable wait polls again) and probes without a client for a permanent one; the final check, in its own step `finish:check`, is retried there for a transient problem and given up, logged, for a permanent one or after its retries (DEPLOYOPS-010, as amended by 9.1, 10.1 and 10.2). Verify: the `[DEPLOYOPS-010]` step tests.
 - [x] 6.3 `/setup` checks for a configured App before the stray-secrets page, and a database that cannot be read for that check answers 503 with `retry-after` (DEPLOYOPS-008, design D4). Verify: the `[DEPLOYOPS-008]` ordering and 503 tests.
 - [x] 6.4 The setup cookie is issued again for a fresh hour at `POST /setup/app`; the recovery page states the attempts actually made (DEPLOYOPS-008, DEPLOYOPS-009, design D2). Verify: the renewal and recovery tests.
 - [x] 6.5 No stale `SETUP_TOKEN` wording anywhere: the documentation test scans every tracked file (DEPLOYOPS-008). Verify: the `[DEPLOYOPS-008]` documentation test.
@@ -67,6 +67,12 @@
 ## 9. Final check of the minimal branch
 
 - [x] 9.1 The probe treats a transient credential problem as "not ready yet", with the probe's interval and the readiness deadline, so the durable wait polls again and the next poll resolves afresh; only a permanent problem or missing credentials probe without a client (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` probe test.
-- [x] 9.2 `finish` throws a transient credential problem, so the step's own retries cover an outage (closing the review and deleting its input are idempotent); a permanent one gives the check up, logged (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` finish test.
+- [x] 9.2 Superseded by 10.2: the final check now has its own step.
 - [x] 9.3 A renewal is always a full hour: fixed text and `Max-Age` (DEPLOYOPS-008).
 - [x] 9.4 The step tests pass raw resolvers, as production does, so the wrapping inside the helpers is what they exercise.
+
+## 10. Fixed deadline and the final check
+
+- [x] 10.1 The readiness deadline is computed once, by the first probe inside its step, and recorded with its answer; every later probe, on every replay of `run()`, is given it, and only the first probe reads the review input for it (LIFE-013, DEPLOYOPS-010, design D8). Verify: the replaying-runtime tests, a database outage and a preview that never appears.
+- [x] 10.2 `finish` cleans up (idempotent) and `finish:check` publishes the final check with its own retries; a `finish:check` that still fails is logged (`check_not_published`) and the Workflow ends with its outcome (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` final-check test.
+- [x] 10.3 Design D8 states that resolver errors that are not a `YomoraiError` count as transient, bounded by the fixed deadline in the probe.

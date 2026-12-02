@@ -23,6 +23,7 @@ import { createTracer, exporterFromEnv, Metrics, scoreExporterFromEnv, type Logg
 import { createTestGenerator } from '@yomorai/testgen';
 import { configurationFailure, CREDENTIALS_NOT_SET } from './app-credentials.ts';
 import { effectiveConfig } from './repo-config.ts';
+import type { ProbeAnswer } from './review-steps.ts';
 
 /**
  * What the review workflow does, without the Workflows runtime around it.
@@ -242,19 +243,25 @@ export async function precaptureStep<R>(resolve: ResolveGithub, run: (github: Gi
   return run(resolved.github);
 }
 
-/** A deployment probe's answer: ready, or poll again after `retryInMs` until `deadlineMs`. */
-export type ProbeAnswer = { ready: true } | { ready: false; retryInMs: number; deadlineMs: number };
+export type { ProbeAnswer };
 
 /** How long the durable wait sleeps between two deployment probes. */
 export const PROBE_RETRY_MS = 10_000;
 
 /**
  * The deployment probe. Missing credentials or a permanent credential problem probe without a client, as main
- * probes without credentials (logged as `probe_without_client`). A transient one (the database could not be read)
- * is "not ready yet": the durable wait polls again after PROBE_RETRY_MS, until `deadline()`, and the next poll
- * resolves the client afresh. It never ends the wait early, and never fails the probe step.
+ * probes without credentials (logged as `probe_without_client`). A transient one is "not ready yet": the durable wait
+ * polls again after PROBE_RETRY_MS and the next poll resolves the client afresh, until the readiness deadline. That
+ * deadline is `deadlineMs`, fixed by the first probe; only the first probe computes it (`firstDeadline`). Any error
+ * that is not a YomoraiError counts as transient (a driver error cannot be told from a bug), bounded by the deadline.
  */
-export async function probeStep(resolve: ResolveGithub, logger: Logger, probe: (github: GitHubPort | null) => Promise<ProbeAnswer>, deadline: () => Promise<number>): Promise<ProbeAnswer> {
+export async function probeStep(
+  resolve: ResolveGithub,
+  logger: Logger,
+  probe: (github: GitHubPort | null) => Promise<ProbeAnswer>,
+  deadlineMs: number | undefined,
+  firstDeadline: () => Promise<number>,
+): Promise<ProbeAnswer> {
   let github: GitHubPort | null;
   try {
     github = await githubClient(resolve);
@@ -262,7 +269,7 @@ export async function probeStep(resolve: ResolveGithub, logger: Logger, probe: (
     const code = (error as YomoraiError).code;
     if (!isPermanent(error)) {
       logger.warn('probe_credentials_unavailable', { code });
-      return { ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs: await deadline() };
+      return { ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs: deadlineMs ?? (await firstDeadline()) };
     }
     logger.warn('probe_without_client', { code });
     github = null;
@@ -483,7 +490,7 @@ export async function runPreparedBatch(
 export const readinessDeadline = (config: RepoConfig, startedAtMs: number): number =>
   startedAtMs + Math.max(config.environments.preview.readiness.timeoutSeconds, config.environments.production.readiness.timeoutSeconds) * 1000;
 
-/** The readiness deadline of a prepared review. */
+/** The readiness deadline of a prepared review probed first now: read once, by the first probe only. */
 export async function probeDeadline(inputs: BlobStore, inputKey: string, startedAtMs: number): Promise<number> {
   return readinessDeadline((await loadPrepared(inputs, inputKey)).config, startedAtMs);
 }
@@ -492,13 +499,19 @@ export async function probeDeadline(inputs: BlobStore, inputKey: string, started
  * Are both deployments ready? One check, no waiting: discovery is run with a sleep that ends the check,
  * and the Workflow sleeps durably before the next one (LIFE-013).
  */
-export async function probeDeployments(p: Pick<EnginePorts, 'github' | 'secrets' | 'fetch' | 'clock'>, inputs: BlobStore, inputKey: string, startedAtMs: number): Promise<ProbeAnswer> {
+export async function probeDeployments(
+  p: Pick<EnginePorts, 'github' | 'secrets' | 'fetch' | 'clock'>,
+  inputs: BlobStore,
+  inputKey: string,
+  startedAtMs: number,
+  fixedDeadlineMs?: number,
+): Promise<ProbeAnswer> {
   const input = await loadPrepared(inputs, inputKey);
   const { target, config } = input;
   // Deployments given with the input (an operator self-test) are not discovered; without GitHub the stage decides.
   if (input.deployments || !p.github) return { ready: true };
   const github = p.github;
-  const deadlineMs = readinessDeadline(config, startedAtMs);
+  const deadlineMs = fixedDeadlineMs ?? readinessDeadline(config, startedAtMs);
   class NotYet extends Error {}
   for (const environment of ['preview', 'production'] as const) {
     try {

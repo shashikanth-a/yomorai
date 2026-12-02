@@ -26,7 +26,7 @@ import {
   type EnginePorts,
   type Prepared,
 } from './review-run.ts';
-import { runReviewSteps, type StepRuntime } from './review-steps.ts';
+import { finishReview, runReviewSteps, type StepRuntime } from './review-steps.ts';
 import { browserLimitOf } from './browser-slots.ts';
 import { withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } from './engine-ports.ts';
 
@@ -119,6 +119,10 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       });
     });
 
+    const runtime: StepRuntime = {
+      do: (name, config, run) => step.do(name, config as never, run as never) as never,
+      sleep: (name, ms) => step.sleep(name, ms),
+    };
     let outcome: { status: string; reason?: string };
     // Missing or unusable credentials are answered by `prepare` itself, which resolves them.
     if (!prepared.ok) {
@@ -129,18 +133,16 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       outcome = { status: 'failed', reason: message };
     } else {
       const inputKey = prepared.inputKey;
-      const startedAt = Date.now();
-      const runtime: StepRuntime = {
-        do: (name, config, run) => step.do(name, config as never, run as never) as never,
-        sleep: (name, ms) => step.sleep(name, ms),
-      };
       outcome = await runReviewSteps(runtime, {
-        probeDeployments: () =>
+        // Date.now() inside the step: only the first probe uses it, to fix the deadline it records; later probes,
+        // and replays, are given that recorded deadline.
+        probeDeployments: (deadlineMs) =>
           probeStep(
             resolveGithub,
             logger,
-            (github) => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, startedAt),
-            () => probeDeadline(inputs, inputKey, startedAt),
+            (github) => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, Date.now(), deadlineMs),
+            deadlineMs,
+            () => probeDeadline(inputs, inputKey, Date.now()),
           ),
         runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage)),
         runPerformance: () => withPorts('stage:measure_performance', (ports) => runPreparedPerformance(ports, inputs, inputKey)),
@@ -158,17 +160,25 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       });
     }
 
-    // Retried as a whole (a transient credential problem in the final check is thrown for that), so everything before
-    // the check is idempotent: closing a closed review releases nothing more, and deleting a deleted input is a no-op.
-    await step.do('finish', { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' }, async () => {
-      await ledger.closeReview(reviewId);
-      if (prepared.ok) await inputs.delete(prepared.inputKey);
-      const review = await agent.getReview(reviewId);
-      // A finished review was published by the engine. Any other ending is shown as what it is, never as a result (LIFE-007).
-      if (review && review.state !== 'succeeded' && review.state !== 'running') {
-        await finishStep(resolveGithub, logger, (github) => publishReviewCheck(github, review, { dashboardUrl: env.DASHBOARD_URL ?? null }));
-      }
-    });
+    await finishReview(
+      runtime,
+      {
+        // Idempotent, so a retried step is safe: closing a closed review releases nothing more; deleting a deleted
+        // input is a no-op.
+        cleanup: async () => {
+          await ledger.closeReview(reviewId);
+          if (prepared.ok) await inputs.delete(prepared.inputKey);
+        },
+        check: async () => {
+          const review = await agent.getReview(reviewId);
+          // A finished review was published by the engine. Any other ending is shown as what it is, never as a result (LIFE-007).
+          if (review && review.state !== 'succeeded' && review.state !== 'running') {
+            await finishStep(resolveGithub, logger, (github) => publishReviewCheck(github, review, { dashboardUrl: env.DASHBOARD_URL ?? null }));
+          }
+        },
+      },
+      logger,
+    );
     return outcome;
   }
 }

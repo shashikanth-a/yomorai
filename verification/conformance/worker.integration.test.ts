@@ -882,7 +882,7 @@ describe('worker: review as Workflow steps', () => {
     return { review, inputKey: prepared.inputKey };
   }
   const steps = (inputKey: string, portsFor: (holder: string) => EnginePorts, batches: string[] = []): ReviewSteps => ({
-    probeDeployments: () => probeDeployments({ github: w.github, secrets: { get: async () => null }, fetch: w.ports().fetch, clock: w.clock }, w.inputs, inputKey, w.clock.now()),
+    probeDeployments: (deadlineMs) => probeDeployments({ github: w.github, secrets: { get: async () => null }, fetch: w.ports().fetch, clock: w.clock }, w.inputs, inputKey, w.clock.now(), deadlineMs),
     runUntil: (stage) => runPreparedUntil(portsFor('stage:' + stage), w.inputs, inputKey, stage),
     planned: async () => {
       const { scenarios, config } = await plannedScenarios(portsFor('plan'), w.inputs, inputKey);
@@ -966,8 +966,8 @@ describe('worker: review as Workflow steps', () => {
     const base = steps(inputKey, () => w.ports());
     const r: ReviewSteps = {
       ...base,
-      probeDeployments: async () => {
-        const p = await base.probeDeployments();
+      probeDeployments: async (deadlineMs) => {
+        const p = await base.probeDeployments(deadlineMs);
         if (++probes === 3) currentPreviewBuild = sha(1);
         return p;
       },
@@ -976,6 +976,45 @@ describe('worker: review as Workflow steps', () => {
     expect(outcome.status).toBe('succeeded');
     const names = s.log.map((l) => l.name);
     expect(names.slice(0, 7)).toEqual(['deployments:probe:1', 'deployments:wait:1', 'deployments:probe:2', 'deployments:wait:2', 'deployments:probe:3', 'deployments:wait:3', 'deployments:probe:4']);
+  });
+
+  it('[LIFE-013] a preview that never appears ends the durable wait at the deadline fixed by the first probe, though the Workflow replays after every sleep', async () => {
+    const { inputKey } = await approvedMany();
+    currentPreviewBuild = sha(9);
+    const start = w.clock.now();
+    // Workflows semantics: recorded step results; a durable sleep ends the run, replayed once it has elapsed.
+    const record = new Map<string, unknown>();
+    class Replay extends Error {}
+    const runtime: StepRuntime = {
+      async do(name, _config, run) {
+        if (!record.has(name)) record.set(name, await run());
+        return structuredClone(record.get(name)) as never;
+      },
+      async sleep(name, ms) {
+        if (record.has(name)) return;
+        record.set(name, true);
+        w.clock.advance(ms);
+        throw new Replay();
+      },
+    };
+    const r: ReviewSteps = { ...steps(inputKey, () => w.ports()), runUntil: async () => ({ status: 'failed', reason: 'the preview did not become ready' }) };
+    let outcome: Awaited<ReturnType<typeof runReviewSteps>> | null = null;
+    for (let replays = 0; replays < 50 && !outcome; replays++) {
+      outcome = await runReviewSteps(runtime, r).catch((error: unknown) => {
+        if (error instanceof Replay) return null;
+        throw error;
+      });
+    }
+    expect(outcome).toMatchObject({ status: 'failed' });
+    // The longer readiness timeout of the two environments after the first probe, whatever the replays.
+    const first = record.get('deployments:probe:1') as { ready: false; retryInMs: number; deadlineMs: number };
+    const timeout = first.deadlineMs - start;
+    expect(timeout).toBeGreaterThanOrEqual(5_000);
+    expect(w.clock.now()).toBe(first.deadlineMs);
+    const probes = [...record.keys()].filter((k) => k.startsWith('deployments:probe:'));
+    expect(probes).toHaveLength(Math.ceil(timeout / first.retryInMs));
+    for (const name of probes) expect((record.get(name) as { deadlineMs: number }).deadlineMs).toBe(first.deadlineMs);
+    currentPreviewBuild = sha(1);
   });
 
   it('[LIFE-014] a permanent failure ends the step without retries, and a retried batch reserves under the same operation keys', async () => {

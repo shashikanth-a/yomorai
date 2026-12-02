@@ -47,7 +47,7 @@ import {
   withResolvedGithub,
   type Prepared,
 } from '../../apps/worker/src/review-run.ts';
-import { runReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
+import { finishReview, runReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import {
   handleSetup,
   issueSetupCookie,
@@ -1138,11 +1138,12 @@ describe('one-click setup: stored credentials in a review run', () => {
     // The real probe answers ready with a client; without one, ready too (the stage decides, as on main).
     const steps = (resolve: () => Promise<GitHubPort | null>) =>
       runReviewSteps(runtime, {
-        probeDeployments: () =>
+        probeDeployments: (deadlineMs) =>
           probeStep(
             resolve,
             logger,
             async (github) => (probedWith.push(github), { ready: true as const }),
+            deadlineMs,
             async () => deadline,
           ),
         runUntil: async () => (stages++, { status: 'succeeded' }),
@@ -1166,6 +1167,7 @@ describe('one-click setup: stored credentials in a review run', () => {
         d1Blip,
         logger,
         async () => ({ ready: true as const }),
+        undefined,
         async () => deadline,
       ),
     ).toEqual({ ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs: deadline });
@@ -1179,6 +1181,94 @@ describe('one-click setup: stored credentials in a review run', () => {
       expect(probedWith).toEqual([null]);
     }
     expect(events.filter((e) => e.event === 'probe_without_client').map((e) => (e as unknown as { code: string }).code)).toEqual(['invalid_config']);
+  });
+
+  it('[DEPLOYOPS-010, LIFE-013] a database outage that outlasts the wait ends it at the deadline fixed by the first probe, though the Workflow replays after every durable sleep', async () => {
+    const { sink, events } = memorySink();
+    const logger = createLogger({ sink });
+    const READINESS_MS = 5 * 60_000;
+    let now = NOW;
+    // Workflows semantics: a finished step's result is recorded; a durable sleep ends the run, which is replayed
+    // from the start once it has elapsed, finished steps answering from the record.
+    const record = new Map<string, unknown>();
+    class Replay extends Error {}
+    const runtime: StepRuntime = {
+      async do(name, _config, run) {
+        if (!record.has(name)) record.set(name, await run());
+        return structuredClone(record.get(name)) as never;
+      },
+      async sleep(name, ms) {
+        if (record.has(name)) return;
+        record.set(name, true);
+        now += ms;
+        throw new Replay();
+      },
+    };
+    let firstDeadlines = 0;
+    const run = () =>
+      runReviewSteps(runtime, {
+        // What workflow.ts does, with the database down for good: the first probe fixes the deadline from "now".
+        probeDeployments: (deadlineMs) =>
+          probeStep(
+            d1Blip,
+            logger,
+            async () => ({ ready: true as const }),
+            deadlineMs,
+            async () => (firstDeadlines++, now + READINESS_MS),
+          ),
+        runUntil: async () => ({ status: 'failed', reason: 'deployments not found' }),
+        planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
+        runBatch: async () => ({ derived: {} }),
+        chooseDerived: () => [],
+        now: () => now,
+      });
+    let outcome: Awaited<ReturnType<typeof run>> | null = null;
+    for (let replays = 0; replays < 200 && !outcome; replays++) {
+      outcome = await run().catch((error: unknown) => {
+        if (error instanceof Replay) return null;
+        throw error;
+      });
+    }
+    expect(outcome).toMatchObject({ status: 'failed' });
+    // The deadline was computed once, and the wait ended there: not before, and not a poll interval after.
+    expect(firstDeadlines).toBe(1);
+    expect(now).toBe(NOW + READINESS_MS);
+    const probes = [...record.keys()].filter((k) => k.startsWith('deployments:probe:'));
+    // One probe per poll interval; the check after the last sleep uses the last recorded answer.
+    expect(probes).toHaveLength(READINESS_MS / PROBE_RETRY_MS);
+    for (const name of probes) expect(record.get(name)).toEqual({ ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs: NOW + READINESS_MS });
+    expect(events.filter((e) => e.event === 'probe_credentials_unavailable')).toHaveLength(probes.length);
+  });
+
+  it('[DEPLOYOPS-010] the final check is its own step after the cleanup: an outage longer than its retries is given up, logged, and the review still ends with its outcome', async () => {
+    const { sink, events } = memorySink();
+    const logger = createLogger({ sink });
+    const attempts = new Map<string, number>();
+    let cleanups = 0;
+    const published: GitHubPort[] = [];
+    // The database stays down for longer than finish:check retries.
+    await expect(
+      finishReview(
+        workflowRuntime(attempts),
+        {
+          cleanup: async () => void cleanups++,
+          check: () => finishStep(d1Blip, logger, async (github) => void published.push(github)),
+        },
+        logger,
+      ),
+    ).resolves.toBeUndefined();
+    expect(cleanups).toBe(1);
+    expect(attempts.get('finish')).toBe(1);
+    expect(attempts.get('finish:check')).toBe(5);
+    expect(published).toEqual([]);
+    expect(events.filter((e) => e.event === 'check_not_published').map((e) => (e as unknown as { code: string }).code)).toEqual(['provider_unavailable']);
+    // A blip shorter than the retries: the check is published; the cleanup is not repeated.
+    attempts.clear();
+    const blip = flaky(2);
+    await finishReview(workflowRuntime(attempts), { cleanup: async () => void cleanups++, check: () => finishStep(blip.resolve, logger, async (github) => void published.push(github)) }, logger);
+    expect(cleanups).toBe(2);
+    expect(attempts.get('finish:check')).toBe(3);
+    expect(published).toEqual([client]);
   });
 
   it('[DEPLOYOPS-010] a stage step resolves the client eagerly: a database blip is retried by the stage runner, never turned into an internal or permanent failure', async () => {
@@ -1218,7 +1308,7 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(attempts.get('stage:discover_deployments')).toBe(1);
   });
 
-  it('[DEPLOYOPS-010] finish: a transient credential problem is thrown, so the finish step retries as a whole; a permanent one gives the check up, logged, and never throws', async () => {
+  it('[DEPLOYOPS-010] the final check: a transient credential problem is thrown, so finish:check retries; a permanent one gives the check up, logged, and never throws', async () => {
     const { sink, events } = memorySink();
     const logger = createLogger({ sink });
     const published: GitHubPort[] = [];
@@ -1231,17 +1321,11 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(published).toEqual([]);
     // Transient: thrown, retryable, for the step's own retries.
     await expect(finishStep(d1Blip, logger, publish)).rejects.toMatchObject({ code: 'provider_unavailable', retryable: true });
-    // Through the step runtime with the workflow's finish retries: the cleanup runs again on each attempt (idempotent),
-    // and the check is published once the database answers.
+    // Through the step runtime: finish:check's own retries cover a blip, and the check is published.
     const attempts = new Map<string, number>();
     const blip = flaky(2);
-    let cleanups = 0;
-    await workflowRuntime(attempts).do('finish', { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' }, async () => {
-      cleanups++;
-      await finishStep(blip.resolve, logger, publish);
-    });
-    expect(attempts.get('finish')).toBe(3);
-    expect(cleanups).toBe(3);
+    await workflowRuntime(attempts).do('finish:check', { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' }, () => finishStep(blip.resolve, logger, publish));
+    expect(attempts.get('finish:check')).toBe(3);
     expect(published).toEqual([client]);
   });
 
