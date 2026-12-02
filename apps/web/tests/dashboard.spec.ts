@@ -873,6 +873,49 @@ test.describe('memory', () => {
   });
 });
 
+test.describe('re-run', () => {
+  test('[DASH-010, LIFE-019] Re-run of a finished review opens the new review and says it started; pressed again at once, it says what it found', async ({ page }) => {
+    test.setTimeout(600_000);
+    const prNumber = be('live').prNumber;
+    const post = () => api<StartReviewResponse>('live', '/api/repos/larkspur/shop/reviews', { method: 'POST', body: JSON.stringify({ prNumber }) });
+    const finish = (id: string) =>
+      expect
+        .poll(async () => (await api<ReviewDetail>('live', '/api/reviews/' + id)).body.review.state, { timeout: 240_000, intervals: [1_000] })
+        .toMatch(/^(succeeded|failed|cancelled|budget_exhausted)$/);
+    // A finished review of the head: this slot's backend runs one test at a time, so nothing else starts one meanwhile.
+    const first = (await post()).body.reviewId;
+    await finish(first);
+    await open(page, 'live', R + '/reviews/' + first);
+    const rerun = page.getByRole('button', { name: 'Re-run' });
+    await rerun.click();
+    // The dashboard opens the review the request created and says what happened; it never stays silent.
+    await expect(page).not.toHaveURL(new RegExp('/reviews/' + first + '$'));
+    const second = /\/reviews\/([^/?#]+)$/.exec(new URL(page.url()).pathname)![1]!;
+    const notice = page.getByTestId('rerun-notice');
+    await expect(notice).toHaveAttribute('data-outcome', 'started');
+    await expect(notice).toContainText('again');
+    const { body: created } = await api<ReviewDetail>('live', '/api/reviews/' + second);
+    expect(created.review).toMatchObject({ trigger: 'rerun', target: { headSha: (await api<ReviewDetail>('live', '/api/reviews/' + first)).body.review.target.headSha } });
+    await expect(page.locator('header.review-head')).toContainText(created.review.target.headSha.slice(0, 7));
+
+    // Pressed again on the finished review: the request finds the review of the head (running, or, if it was quick,
+    // finished and so run again), opens it and says which.
+    await open(page, 'live', R + '/reviews/' + first);
+    await rerun.click();
+    await expect(page).not.toHaveURL(new RegExp('/reviews/' + first + '$'));
+    const outcome = await notice.getAttribute('data-outcome');
+    const shown = /\/reviews\/([^/?#]+)$/.exec(new URL(page.url()).pathname)![1]!;
+    if (outcome === 'already_running') {
+      expect(shown).toBe(second);
+      await expect(notice).toContainText('nothing new was started');
+    } else {
+      expect(outcome).toBe('started');
+      expect(shown).not.toBe(second);
+    }
+    await finish(shown);
+  });
+});
+
 test.describe('pre-capture', () => {
   test('[AUTHZ-008] pre-capture is off by default; a maintainer turns it on and off after a statement that it executes against production before and independently of pull-request approval, and each change is audited', async ({
     page,

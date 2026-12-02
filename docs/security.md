@@ -35,6 +35,19 @@ your money. Everything below exists to keep that contained.
   stored as the full 40-character SHA. Other channels: the check run's
   approval button, the approval checkbox in Yomorai's pull-request comment,
   the dashboard, `yomorai approve`, the API.
+- **Asking for a review is an approval channel (AUTHZ-010).** A request for a
+  review of the head (`/yomorai review`, the check's **Run review** and
+  **Run again** buttons, GitHub's **Re-run** of the check run or of all checks,
+  **Re-run** in the dashboard) approves that exact head when the requester
+  passes the same validation as `/yomorai approve`: live permission at the
+  approver minimum, self-approval only with `trust.allowSelfApproval`, forks
+  only with `trust.forks.allow`. The approval records the channel and is
+  audited. A request from GitHub by anyone else is refused, audited and
+  answered once, and creates nothing, so a collaborator cannot make a
+  re-run start, or leave reviews waiting, by pressing a button. In the
+  dashboard their request creates a review that waits for a maintainer. A
+  button is bound to the commit of its check; on an older commit it starts
+  nothing. A redelivered event is handled once (LIFE-004).
 - The comment's checkbox (GH-006) is the same command, given by the person
   who ticks it. Anyone who can edit the comment can tick it, but it approves
   only if that person's permission, read live from GitHub when the edit

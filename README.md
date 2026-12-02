@@ -27,7 +27,11 @@ account, and there is no Yomorai-operated service.
    the exact head commit.
 2. Nothing runs without an approval of that exact commit. A maintainer
    approves it (`/yomorai approve <sha>`, the check-run button, the checkbox
-   in Yomorai's comment, the dashboard or the CLI), or, if the repository opts
+   in Yomorai's comment, the dashboard or the CLI), or starts it by asking:
+   `/yomorai review`, the check's **Run review** or **Run again** button,
+   GitHub's **Re-run**, or **Re-run** in the dashboard is the maintainer's
+   approval of the head, and a finished review is run again as a new review
+   of the same commit. Or, if the repository opts
    in with `trust.autoApproveAuthors`, policy does, for a branch of the
    repository itself whose author and pusher hold that permission, read live
    on every push. A fork always needs a maintainer. A new push invalidates the

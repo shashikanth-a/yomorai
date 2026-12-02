@@ -7,7 +7,7 @@ Governs how a review progresses from a triggering event to a published result: i
 ## ADDED Requirements
 
 ### Requirement: Review is bound to an immutable target
-ID LIFE-001 (critical). Every review SHALL be identified by repository, PR number, base SHA and head SHA, and these values SHALL NOT change after the review is created. A new head SHA SHALL create a new review.
+ID LIFE-001 (critical). Every review SHALL be identified by repository, PR number, base SHA and head SHA, and these values SHALL NOT change after the review is created. A new head SHA SHALL create a new review; a re-run of a finished review creates another review of the same target (LIFE-019).
 
 #### Scenario: New commit creates a new review
 - **WHEN** a PR receives a push that changes its head SHA while a review for the previous SHA exists
@@ -74,7 +74,7 @@ ID LIFE-009 (critical). Every GitHub webhook delivery SHALL be verified against 
 - **THEN** it is rejected with 401, no review is created or changed, and an audit record is written
 
 ### Requirement: Review triggers
-ID LIFE-010. A review SHALL be created when a PR is opened, reopened, marked ready for review or receives a new head commit, and when a maintainer issues `/yomorai review`. Repositories SHALL be able to restrict triggers by base branch, changed-path globs, labels and draft state; a PR that matches no trigger SHALL get no review and no check.
+ID LIFE-010. A review SHALL be created when a PR is opened, reopened, marked ready for review or receives a new head commit, and when someone who may approve issues `/yomorai review` (AUTHZ-010). Repositories SHALL be able to restrict triggers by base branch, changed-path globs, labels and draft state; a PR that matches no trigger SHALL get no review, only the neutral "Not reviewed yet" check of GH-010.
 
 #### Scenario: Path filter excludes PR
 - **WHEN** triggers are limited to `apps/web/**` and a PR changes only `docs/**`
@@ -83,6 +83,10 @@ ID LIFE-010. A review SHALL be created when a PR is opened, reopened, marked rea
 #### Scenario: Draft PR
 - **WHEN** draft PRs are excluded and a draft PR is opened
 - **THEN** no review is created until the PR is marked ready for review
+
+#### Scenario: `/yomorai review` by someone who may not approve
+- **WHEN** someone below the approver threshold comments `/yomorai review`
+- **THEN** nothing is created and one reply says who can start a review
 
 ### Requirement: Observability
 ID LIFE-011. Every stage SHALL emit structured log events carrying review ID, stage, attempt, outcome and duration, with no secret values, and SHALL record counters and durations per stage and provider; a single trace ID SHALL link the webhook, the workflow, browser executions, model calls and publication of one review.

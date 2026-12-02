@@ -170,6 +170,17 @@ export interface StartReviewResponse {
   reviewId: string;
   created: boolean;
   state: Review['state'];
+  /**
+   * DASH-010: what the request did, for the person who asked.
+   * - `started`: the requester may approve, so the request approved the head and the review runs.
+   * - `waiting_for_approval`: the review waits for a maintainer (`message` says why).
+   * - `already_running`: a review of the head is already queued or running; nothing new was created.
+   */
+  outcome?: 'started' | 'waiting_for_approval' | 'already_running';
+  /** LIFE-019: the head's previous review had finished and this one was created for the same commit. */
+  rerun?: boolean;
+  /** One sentence the dashboard shows. */
+  message?: string;
 }
 
 export const ApproveRequest = z.strictObject({ sha: z.string().regex(/^[0-9a-f]{7,40}$/i) });

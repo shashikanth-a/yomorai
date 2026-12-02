@@ -23,6 +23,8 @@ import filesPage2 from './fixtures/github/pull-files-page2.json';
 import pullRequest from './fixtures/github/pull-request.json';
 import repository from './fixtures/github/repository.json';
 import hookCheckRun from './fixtures/github/webhook-check-run-requested-action.json';
+import hookCheckRunRerequested from './fixtures/github/webhook-check-run-rerequested.json';
+import hookCheckSuiteRerequested from './fixtures/github/webhook-check-suite-rerequested.json';
 import hookDeploymentStatus from './fixtures/github/webhook-deployment-status.json';
 import hookInstallation from './fixtures/github/webhook-installation-created.json';
 import hookComment from './fixtures/github/webhook-issue-comment-created.json';
@@ -582,7 +584,8 @@ describe('GitHub App manifest', () => {
       deployments: 'read',
       metadata: 'read',
     });
-    expect([...manifest.default_events].sort()).toEqual(['check_run', 'deployment_status', 'issue_comment', 'pull_request']);
+    // GH-010: check_suite carries GitHub's Re-run of every check of a commit.
+    expect([...manifest.default_events].sort()).toEqual(['check_run', 'check_suite', 'deployment_status', 'issue_comment', 'pull_request']);
     expect(manifest.hook_attributes).toEqual({ url: input.webhookUrl, active: true });
     expect(manifest).toMatchObject({ name: 'Yomorai', url: input.url, public: false });
 
@@ -805,6 +808,21 @@ describe('webhook intake', () => {
     });
     expect(parseWebhook('check_run', 'd-6', { ...hookCheckRun, action: 'completed' })).toEqual({ kind: 'ignored', reason: 'check_run_action_not_handled' });
     expect(parseWebhook('check_run', 'd-6', { ...hookCheckRun, requested_action: {} })).toEqual({ kind: 'ignored', reason: 'malformed_payload' });
+  });
+
+  it("[GH-010, LIFE-019] parses GitHub's Re-run of a check run and of a check suite, with who pressed it", () => {
+    const common = { kind: 'rerun_requested', repository: REPO, installationId: 61000001, headSha: SHA_B, prNumbers: [7], actor: 'maint-grace' };
+    expect(parseWebhook('check_run', 'd-10', hookCheckRunRerequested)).toEqual({ ...common, source: 'check_run', deliveryId: 'd-10', checkName: 'Yomorai', externalId: 'yomorai:rev_1' });
+    expect(parseWebhook('check_suite', 'd-11', hookCheckSuiteRerequested)).toEqual({ ...common, source: 'check_suite', deliveryId: 'd-11', checkName: '', externalId: '' });
+    // A fork's head: GitHub lists no pull requests.
+    expect(parseWebhook('check_suite', 'd-12', { ...hookCheckSuiteRerequested, check_suite: { ...hookCheckSuiteRerequested.check_suite, pull_requests: [] } })).toMatchObject({ prNumbers: [] });
+    expect(parseWebhook('check_suite', 'd-13', { ...hookCheckSuiteRerequested, action: 'completed' })).toEqual({ kind: 'ignored', reason: 'check_suite_action_not_handled' });
+    expect(parseWebhook('check_suite', 'd-14', { ...hookCheckSuiteRerequested, action: 'requested' })).toEqual({ kind: 'ignored', reason: 'check_suite_action_not_handled' });
+    expect(parseWebhook('check_run', 'd-15', { ...hookCheckRunRerequested, sender: { login: 'ci[bot]', type: 'Bot' } })).toEqual({ kind: 'ignored', reason: 'rerun_by_bot' });
+    expect(parseWebhook('check_run', 'd-16', { ...hookCheckRunRerequested, check_run: { ...hookCheckRunRerequested.check_run, head_sha: 'nope' } })).toEqual({
+      kind: 'ignored',
+      reason: 'malformed_payload',
+    });
   });
 
   it('[DEPLOY-001] parses a deployment_status delivery with its SHA, state, environment URL and deployment id', () => {

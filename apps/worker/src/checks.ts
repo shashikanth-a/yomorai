@@ -4,6 +4,7 @@ import {
   checkExternalId,
   COMMENT_MARKER,
   hasStatusComment,
+  renderNotReviewedCheck,
   renderPendingCheck,
   renderStatusComment,
   renderUnconfiguredCheck,
@@ -86,10 +87,39 @@ export function dashboardUrlOf(configured: string | null | undefined, requestUrl
   }
 }
 
-/** The review id carried by a check run's external id, or null when the check is not ours. */
+/** The review id carried by a check run's external id, or null when the check is not of a review of ours. */
 export function reviewIdOfCheck(externalId: string): string | null {
   const prefix = checkExternalId('');
+  if (externalId === NOT_REVIEWED_CHECK_ID || externalId === CONFIG_CHECK_ID || externalId === UNCONFIGURED_EXTERNAL_ID) return null;
   return externalId.startsWith(prefix) && externalId.length > prefix.length ? externalId.slice(prefix.length) : null;
+}
+
+/** Whether a check run is one this App writes: its name and an external id of ours. */
+export const isOwnCheck = (name: string, externalId: string): boolean => name === CHECK_NAME && externalId.startsWith(checkExternalId(''));
+
+/** GH-010: the external id of the check of a commit that no trigger reviewed; one per commit. */
+export const NOT_REVIEWED_CHECK_ID = 'yomorai:not-reviewed';
+
+/**
+ * GH-010: a commit the repository's triggers did not review gets one neutral check saying why, with a **Run review**
+ * button. The external id is fixed, so the same commit always gets the same check run (idempotent per SHA).
+ */
+export async function publishNotReviewedCheck(
+  github: GitHubPort,
+  input: { repository: string; headSha: string; reason?: string | null; refusal?: { actor: string; message: string } | null; dashboardUrl: string | null },
+): Promise<number> {
+  const check = renderNotReviewedCheck({ headSha: input.headSha, reason: input.reason ?? null, refusal: input.refusal ?? null, dashboardUrl: input.dashboardUrl, repository: input.repository });
+  return github.upsertCheckRun({
+    repository: input.repository,
+    headSha: input.headSha,
+    name: CHECK_NAME,
+    externalId: NOT_REVIEWED_CHECK_ID,
+    status: check.status,
+    ...(check.conclusion ? { conclusion: check.conclusion } : {}),
+    title: check.title,
+    summary: check.summary,
+    ...(check.actions ? { actions: check.actions } : {}),
+  });
 }
 
 /** The external id of the check that reports a configuration problem of a commit, not of a review. */

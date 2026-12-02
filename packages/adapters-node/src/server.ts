@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { userInfo } from 'node:os';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { serve } from '@hono/node-server';
-import { createApi, reviewEvents, ReviewEventHub, type ApiHost, type ApiOptions, type CoordinatorFacade, type Identity } from '@yomorai/api';
+import { createApi, reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type ApiOptions, type CoordinatorFacade, type Identity } from '@yomorai/api';
 import { iso, type PullRequestSnapshot } from '@yomorai/core';
 import {
   TERMINAL_STATES,
@@ -267,7 +267,7 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
         });
       running.set(reviewId, run);
     }
-    return { reviewId, created: requested.created, state: engine.coordinator.getReview(reviewId)!.state };
+    return startReviewResponse(requested, pr.headSha, engine.coordinator.getReview(reviewId)!.state);
   }
 
   /** Files and patches come straight from the approved candidates; a pull request needs the engine's GitHub client. */

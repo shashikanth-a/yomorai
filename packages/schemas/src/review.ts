@@ -92,7 +92,8 @@ export const Review = z.strictObject({
   id: Id,
   target: ReviewTarget,
   state: ReviewState,
-  trigger: z.enum(['pull_request', 'command', 'cli', 'mcp', 'api']),
+  /** `rerun`: a person asked again for the commit of a finished review; that review is kept as history (LIFE-019). */
+  trigger: z.enum(['pull_request', 'command', 'cli', 'mcp', 'api', 'rerun']),
   createdAt: IsoTime,
   updatedAt: IsoTime,
   stages: z.array(StageRecord),

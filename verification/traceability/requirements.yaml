@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 223
-critical: 80
+count: 227
+critical: 82
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -1672,6 +1672,35 @@ requirements:
       - "8.5"
       - "8.6"
       - "8.7"
+  - id: GH-010
+    title: Buttons on the check
+    capability: github-reporting
+    critical: false
+    statement: The completed check of a finished review SHALL carry a **Run again** button, and a commit no trigger reviewed SHALL get one neutral "Not reviewed yet" check with a **Run review** button. A press, or GitHub's Re-run of Yomorai's check run or check suite, SHALL be a request for a review of that check's commit by whoever pressed it (AUTHZ-010). A refused Run review SHALL be explained on its check. The App manifest SHALL subscribe to `check_suite`.
+    spec: openspec/changes/rerun/specs/github-reporting/spec.md
+    acceptance:
+      - Run again
+      - A commit no trigger reviewed
+      - Pressed without permission
+      - GitHub's Re-run
+      - An older commit
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[GH-010]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[GH-010]"
+    tasks:
+      - "2.1"
+      - "2.2"
+      - "2.3"
+      - "2.4"
+      - "4.1"
+      - "4.2"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -2710,7 +2739,7 @@ requirements:
     title: Approval channels
     capability: review-authorization
     critical: false
-    statement: Maintainers SHALL be able to approve via a PR comment command naming the SHA (`/yomorai approve <sha>`), a GitHub check run action, the dashboard or the CLI; all channels SHALL apply the same validation.
+    statement: Maintainers SHALL be able to approve via a PR comment command naming the SHA (`/yomorai approve <sha>`), a GitHub check run action, the dashboard or the CLI, and by requesting a review of the head (AUTHZ-010); all channels SHALL apply the same validation.
     spec: openspec/changes/yomorai-v0-0-1/specs/review-authorization/spec.md
     acceptance:
       - Dashboard approval
@@ -2721,6 +2750,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[AUTHZ-006]"
     tasks:
+      - "1.1"
       - "6.3"
       - "17.2"
   - id: AUTHZ-007
@@ -2806,6 +2836,43 @@ requirements:
       - "1.4"
       - "1.5"
       - "1.6"
+  - id: AUTHZ-010
+    title: A maintainer's request for a review is their approval
+    capability: review-authorization
+    critical: true
+    statement: A request for a review of a pull request's head by a person who may approve it (AUTHZ-004 threshold, read live, and the self-approval and fork rules of `/yomorai approve`) SHALL be an approval of that exact head SHA, recorded with its channel and audited, and the review SHALL start. Anyone else's request SHALL wait for approval when made from the dashboard or the API, and SHALL be refused, explained once and create nothing when made from GitHub.
+    spec: openspec/changes/rerun/specs/review-authorization/spec.md
+    acceptance:
+      - A maintainer re-runs from the dashboard
+      - A collaborator re-runs from the dashboard
+      - "`/yomorai review` by a maintainer"
+      - "`/yomorai review` by a collaborator"
+      - The author re-runs their own pull request
+      - A fork's pull request
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUTHZ-010]"
+      - kind: model
+        where: formal/approval/Approval.tla
+        ref: ApproverHadPermission, ExecOnlyByPermittedApproval, ExecImpliesApprovedSha
+      - kind: property
+        where: verification/model-based/
+        ref: "[AUTHZ-010]"
+    tasks:
+      - "1.1"
+      - "1.3"
+      - "1.4"
+      - "1.5"
+      - "1.6"
+      - "2.3"
+      - "2.4"
+      - "4.1"
+      - "4.2"
   - id: DASH-001
     title: Access control
     capability: review-dashboard
@@ -2991,11 +3058,34 @@ requirements:
       - "1.10"
       - "21.1"
       - "21.4"
+  - id: DASH-010
+    title: Re-run says what happened
+    capability: review-dashboard
+    critical: false
+    statement: "After Re-run, the dashboard SHALL say what the request did: the review started, it waits for a maintainer's approval (and why), or a review of the head is already running. When the request created or found a review other than the one shown, the dashboard SHALL open that review. It SHALL never do nothing silently."
+    spec: openspec/changes/rerun/specs/review-dashboard/spec.md
+    acceptance:
+      - Re-run by a maintainer
+      - Re-run by a collaborator
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DASH-010]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[DASH-010]"
+    tasks:
+      - "3.1"
+      - "3.2"
+      - "4.2"
   - id: LIFE-001
     title: Review is bound to an immutable target
     capability: review-lifecycle
     critical: true
-    statement: Every review SHALL be identified by repository, PR number, base SHA and head SHA, and these values SHALL NOT change after the review is created. A new head SHA SHALL create a new review.
+    statement: Every review SHALL be identified by repository, PR number, base SHA and head SHA, and these values SHALL NOT change after the review is created. A new head SHA SHALL create a new review; a re-run of a finished review creates another review of the same target (LIFE-019).
     spec: openspec/changes/yomorai-v0-0-1/specs/review-lifecycle/spec.md
     acceptance:
       - New commit creates a new review
@@ -3014,6 +3104,7 @@ requirements:
         where: verification/model-based/
         ref: "[LIFE-001]"
     tasks:
+      - "1.1"
       - "6.1"
       - "17.1"
   - id: LIFE-002
@@ -3082,6 +3173,7 @@ requirements:
         where: verification/model-based/
         ref: "[LIFE-004]"
     tasks:
+      - "1.2"
       - "6.2"
       - "17.1"
   - id: LIFE-005
@@ -3219,11 +3311,12 @@ requirements:
     title: Review triggers
     capability: review-lifecycle
     critical: false
-    statement: A review SHALL be created when a PR is opened, reopened, marked ready for review or receives a new head commit, and when a maintainer issues `/yomorai review`. Repositories SHALL be able to restrict triggers by base branch, changed-path globs, labels and draft state; a PR that matches no trigger SHALL get no review and no check.
+    statement: A review SHALL be created when a PR is opened, reopened, marked ready for review or receives a new head commit, and when someone who may approve issues `/yomorai review` (AUTHZ-010). Repositories SHALL be able to restrict triggers by base branch, changed-path globs, labels and draft state; a PR that matches no trigger SHALL get no review, only the neutral "Not reviewed yet" check of GH-010.
     spec: openspec/changes/yomorai-v0-0-1/specs/review-lifecycle/spec.md
     acceptance:
       - Path filter excludes PR
       - Draft PR
+      - "`/yomorai review` by someone who may not approve"
     methods:
       - acceptance
     artifacts:
@@ -3231,6 +3324,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[LIFE-010]"
     tasks:
+      - "1.1"
       - "6.2"
       - "17.1"
   - id: LIFE-011
@@ -3337,6 +3431,44 @@ requirements:
         ref: must be killed
     tasks:
       - "9.1"
+      - "17.1"
+  - id: LIFE-019
+    title: A finished review can be run again
+    capability: review-lifecycle
+    critical: true
+    statement: A request for a review of a pull request's head SHALL return the head's live review when one exists, never creating a second live review for a target. When the head's newest review has finished, the request SHALL create a new review of the same target with trigger `rerun`, keeping the finished one as history. The newest review of a target SHALL be its current review everywhere. A request whose delivery id was already handled SHALL change nothing.
+    spec: openspec/changes/rerun/specs/review-lifecycle/spec.md
+    acceptance:
+      - What finished means
+      - The current review
+      - Re-run of a finished review
+      - A review is already live
+      - Two clicks
+      - Redelivered Re-run
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-019]"
+      - kind: model
+        where: formal/approval/Approval.tla
+        ref: ExecOnlyByPermittedApproval, ApprovalsOnlyForHead, NoExecOnStaleApproval
+      - kind: property
+        where: verification/model-based/
+        ref: "[LIFE-019]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.4"
+      - "1.5"
+      - "1.6"
+      - "2.3"
+      - "2.4"
+      - "4.1"
+      - "4.2"
       - "17.1"
   - id: RUNTIME-001
     title: Runtime evidence collection

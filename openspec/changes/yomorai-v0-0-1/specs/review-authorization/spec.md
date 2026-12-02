@@ -46,7 +46,7 @@ ID AUTHZ-005. Each repository SHALL have a trust policy defining minimum approve
 - **THEN** that scenario is skipped as `not_authorized` and the report states why
 
 ### Requirement: Approval channels
-ID AUTHZ-006. Maintainers SHALL be able to approve via a PR comment command naming the SHA (`/yomorai approve <sha>`), a GitHub check run action, the dashboard or the CLI; all channels SHALL apply the same validation.
+ID AUTHZ-006. Maintainers SHALL be able to approve via a PR comment command naming the SHA (`/yomorai approve <sha>`), a GitHub check run action, the dashboard or the CLI, and by requesting a review of the head (AUTHZ-010); all channels SHALL apply the same validation.
 
 #### Scenario: Dashboard approval
 - **WHEN** a maintainer approves from the dashboard

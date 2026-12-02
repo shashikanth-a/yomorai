@@ -1,0 +1,17 @@
+{
+  "action": "rerequested",
+  "check_suite": {
+    "id": 5500001,
+    "head_branch": "round-buttons",
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "status": "completed",
+    "conclusion": "success",
+    "app": { "id": 4002, "slug": "yomorai" },
+    "pull_requests": [
+      { "url": "https://api.github.com/repos/acme/shop/pulls/7", "id": 2190000007, "number": 7, "head": { "ref": "round-buttons", "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }, "base": { "ref": "main", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } }
+    ]
+  },
+  "repository": { "id": 9001, "name": "shop", "full_name": "acme/shop", "private": false, "owner": { "login": "acme", "id": 2001, "type": "Organization" } },
+  "sender": { "login": "maint-grace", "id": 1002, "type": "User" },
+  "installation": { "id": 61000001, "node_id": "MDIzFixture" }
+}

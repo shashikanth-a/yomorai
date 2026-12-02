@@ -61,6 +61,8 @@ export type ApprovalAction =
   | ({ type: 'push' } & HeadDelivery)
   | ({ type: 'ready' } & ReadyDelivery)
   | { type: 'approve'; user: string; sha: number }
+  /** AUTHZ-010, LIFE-019: `user` asks for a review of the head; `mayWait`: from the dashboard (true) or from GitHub (false). */
+  | { type: 'request'; user: string; mayWait: boolean }
   | { type: 'revoke' }
   | { type: 'start' }
   | { type: 'finish' };
@@ -123,6 +125,14 @@ export function approvalStep(k: ApprovalConstants, s: ApprovalState, a: Approval
       // A maintainer may approve a draft's head too (state "none"): that creates its review, approved.
       if ((s.state !== 'pending_approval' && s.state !== 'none') || !canApprove(a.user) || a.sha !== s.head) return null;
       return { ...s, approvals: uniq([...s.approvals, a.sha + ':' + a.user]), everOk: uniq([...s.everOk, a.sha]), state: 'queued' };
+    case 'request': {
+      // Request(u, mayWait): no live review (none, or the head's review finished) creates one; a waiting one is kept.
+      if (s.state !== 'none' && s.state !== 'pending_approval' && s.state !== 'done') return null;
+      const kept = s.state === 'done' ? [] : s.approvals;
+      if (canApprove(a.user)) return { ...s, approvals: uniq([...kept, s.head + ':' + a.user]), everOk: uniq([...s.everOk, s.head]), state: 'queued' };
+      if (!a.mayWait) return null;
+      return { ...s, approvals: kept, state: 'pending_approval' };
+    }
     case 'revoke':
       if (s.state !== 'queued') return null;
       return { ...s, approvals: [], state: 'pending_approval' };
@@ -151,6 +161,12 @@ export const approvalInvariants: Record<string, (k: ApprovalConstants, s: Approv
   PolicyApprovalOnlyTrustedSameRepo: (k, s) => byPolicyApprovals(s).every((x) => k.autoApprove && !s.forkShas.includes(x) && s.trustedShas.includes(x)),
   PolicyApprovalAuthorAndSenderTrusted: (_k, s) => byPolicyApprovals(s).every((x) => s.trustedShas.includes(x) && s.senderShas.includes(x)),
   PolicyApprovalWriterTrusted: (_k, s) => byPolicyApprovals(s).every((x) => s.writerShas.includes(x)),
+  ExecOnlyByPermittedApproval: (k, s) =>
+    s.state !== 'running' ||
+    s.approvals.some((x) => {
+      const u = approverOf(x);
+      return shaOf(x) === s.head && ((k.maintainers.includes(u) && (u !== k.author || k.selfApprove)) || (u === POLICY_APPROVER && k.autoApprove));
+    }),
   NoForkExecWithoutMaintainer: (_k, s) => !(s.state === 'running' && s.forkShas.includes(s.head)) || s.approvals.some((x) => shaOf(x) === s.head && approverOf(x) !== POLICY_APPROVER),
 };
 

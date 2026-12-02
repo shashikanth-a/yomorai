@@ -64,6 +64,25 @@ export type WebhookEvent =
       actor: string;
     }
   | {
+      /**
+       * LIFE-019: a person pressed GitHub's own Re-run on a check run (`check_run` `rerequested`) or re-ran all
+       * checks of a commit (`check_suite` `rerequested`). GitHub sends these only to the App that created the check
+       * run or suite; the receiver still matches the check against its own name and external id.
+       */
+      kind: 'rerun_requested';
+      source: 'check_run' | 'check_suite';
+      repository: string;
+      installationId: number | null;
+      deliveryId: string;
+      headSha: string;
+      /** The check run's name and external id; empty for a suite. */
+      checkName: string;
+      externalId: string;
+      prNumbers: number[];
+      /** Who pressed it (the event's sender). */
+      actor: string;
+    }
+  | {
       kind: 'deployment_status';
       repository: string;
       installationId: number | null;
@@ -182,6 +201,28 @@ function parseCommentEdit(deliveryId: string, p: Json, repository: string, insta
   return { kind: 'comment_edited', repository, installationId, deliveryId, prNumber, commentId, actor, body, previousBody: from };
 }
 
+const pullRequestNumbers = (v: unknown): number[] => (Array.isArray(v) ? v : []).map((r) => int(obj(r).number)).filter((n): n is number => n !== null);
+
+/** LIFE-019: GitHub's Re-run of a check run, or of every check of a commit, by a person. */
+function parseRerequest(source: 'check_run' | 'check_suite', deliveryId: string, p: Json, subject: Json, repository: string, installationId: number | null): WebhookEvent {
+  if (isBot(p.sender)) return ignored('rerun_by_bot');
+  const headSha = str(subject.head_sha);
+  const actor = str(obj(p.sender).login);
+  if (!FULL_SHA.test(headSha) || !actor) return ignored('malformed_payload');
+  return {
+    kind: 'rerun_requested',
+    source,
+    repository,
+    installationId,
+    deliveryId,
+    headSha,
+    checkName: source === 'check_run' ? str(subject.name).slice(0, 100) : '',
+    externalId: source === 'check_run' ? str(subject.external_id).slice(0, 200) : '',
+    prNumbers: pullRequestNumbers(subject.pull_requests),
+    actor,
+  };
+}
+
 /** Turn a verified delivery into an event the engine understands, or `ignored` with the reason. */
 export function parseWebhook(eventName: string, deliveryId: string, payload: unknown): WebhookEvent {
   if (!isObject(payload)) return ignored('malformed_payload');
@@ -229,6 +270,7 @@ export function parseWebhook(eventName: string, deliveryId: string, payload: unk
     }
 
     case 'check_run': {
+      if (p.action === 'rerequested') return parseRerequest('check_run', deliveryId, p, obj(p.check_run), repository, installationId);
       if (p.action !== 'requested_action') return ignored('check_run_action_not_handled');
       const run = obj(p.check_run);
       const identifier = str(obj(p.requested_action).identifier);
@@ -245,10 +287,14 @@ export function parseWebhook(eventName: string, deliveryId: string, payload: unk
         headSha,
         checkRunId,
         externalId: str(run.external_id),
-        prNumbers: (Array.isArray(run.pull_requests) ? run.pull_requests : []).map((r) => int(obj(r).number)).filter((n): n is number => n !== null),
+        prNumbers: pullRequestNumbers(run.pull_requests),
         actor,
       };
     }
+
+    case 'check_suite':
+      if (p.action !== 'rerequested') return ignored('check_suite_action_not_handled');
+      return parseRerequest('check_suite', deliveryId, p, obj(p.check_suite), repository, installationId);
 
     case 'deployment_status': {
       const status = obj(p.deployment_status);

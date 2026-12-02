@@ -83,6 +83,8 @@ export const AuditAction = z.enum([
   'memory_entry_refused',
   'noise_candidate_proposed',
   'noise_candidate_dismissed',
+  // LIFE-019: a finished review's commit was reviewed again; the earlier review stays as history.
+  'review_rerun',
 ]);
 export type AuditAction = z.infer<typeof AuditAction>;
 

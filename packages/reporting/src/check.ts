@@ -23,6 +23,27 @@ export function approveActionIdentifier(headSha: string): string {
   return ('approve:' + headSha).slice(0, ACTION_IDENTIFIER_MAX);
 }
 
+/**
+ * GH-010: the identifier of the **Run again** and **Run review** buttons. Like the approve button it carries a
+ * prefix of the SHA (GitHub allows 20 characters); the receiver matches it against the check run's own head SHA,
+ * and a press is a request for a review of that commit by the person who pressed it (AUTHZ-010).
+ */
+export function runActionIdentifier(headSha: string): string {
+  return ('run:' + headSha).slice(0, ACTION_IDENTIFIER_MAX);
+}
+
+/** GH-010: the button on the check of a finished review: review the same commit again (LIFE-019). */
+export const runAgainAction = (headSha: string): NonNullable<CheckOutput['actions']>[number] => ({
+  label: 'Run again',
+  description: 'Review this commit again',
+  identifier: runActionIdentifier(headSha),
+});
+
+/** The Run again button, on a check of a known commit only. */
+const again = (headSha: string): Pick<CheckOutput, 'actions'> => (/^[0-9a-f]{40}$/.test(headSha) ? { actions: [runAgainAction(headSha)] } : {});
+
+const rerunHint = "\n\nA maintainer can press **Run again** on this check (or GitHub's **Re-run**) to review this commit again.";
+
 export interface PendingCheckInput extends LinkOptions {
   state: ReviewState;
   headSha: string;
@@ -88,7 +109,8 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
         status: 'completed',
         conclusion: 'cancelled',
         title: 'Review cancelled',
-        summary: `The review of commit ${commit} was cancelled. No result was produced for it.` + reasonLine(input.reason) + more,
+        summary: `The review of commit ${commit} was cancelled. No result was produced for it.` + reasonLine(input.reason) + rerunHint + more,
+        ...again(input.headSha),
       };
     case 'superseded':
       return {
@@ -114,7 +136,9 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
           (f?.message?.trim() ? `\n\n${md(f.message, 400)}` : '') +
           '\n\nThis is a failure of the review itself, not a finding about the pull request.' +
           reasonLine(input.reason) +
+          rerunHint +
           more,
+        ...again(input.headSha),
       };
     }
     case 'budget_exhausted':
@@ -123,7 +147,11 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
         conclusion: 'neutral',
         title: 'Partial review: budget exhausted',
         summary:
-          `**◌ Partial review** — the budget was exhausted before the review of commit ${commit} finished. Whatever was produced is partial and supports no verdict.` + reasonLine(input.reason) + more,
+          `**◌ Partial review** — the budget was exhausted before the review of commit ${commit} finished. Whatever was produced is partial and supports no verdict.` +
+          reasonLine(input.reason) +
+          rerunHint +
+          more,
+        ...again(input.headSha),
       };
     case 'succeeded':
     default:
@@ -131,7 +159,8 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
         status: 'completed',
         conclusion: 'neutral',
         title: 'Review finished',
-        summary: `The review of commit ${commit} finished, but no report is available to show here.` + reasonLine(input.reason) + more,
+        summary: `The review of commit ${commit} finished, but no report is available to show here.` + reasonLine(input.reason) + rerunHint + more,
+        ...again(input.headSha),
       };
   }
 }
@@ -207,5 +236,52 @@ export function renderCheck(report: ReviewReport | null, review: CheckReview, op
     title: finishedTitle(shown, conclusion, budgetExhausted),
     summary: renderSummary(shown, opts),
     text: renderDetails(shown, opts),
+    // GH-010: a finished review can be run again for the same commit from the check itself.
+    ...again(report.target.headSha),
+  };
+}
+
+/** Why no review was created for a commit, in words (LIFE-010 trigger reasons). */
+const NOT_TRIGGERED: Record<string, string> = {
+  draft: 'the pull request is a draft and drafts are not reviewed automatically',
+  labels: 'the pull request has none of the labels that start a review',
+  paths: 'the pull request changes none of the paths that start a review',
+  paths_unknown: 'the changed files could not be read',
+  base_branch: 'its base branch is not one that starts a review',
+  event_not_enabled: 'this event does not start a review in this repository',
+};
+
+export interface NotReviewedCheckInput extends LinkOptions {
+  headSha: string;
+  /** The trigger's reason (LIFE-010), when known. */
+  reason?: string | null;
+  /** A press of **Run review** that was refused, explained to whoever looks at the check. */
+  refusal?: { actor: string; message: string } | null;
+}
+
+/**
+ * GH-010: the neutral check of a commit that the repository's triggers did not review. It says why and carries a
+ * **Run review** button: a press by someone who may approve starts the review of exactly this commit (AUTHZ-010).
+ */
+export function renderNotReviewedCheck(input: NotReviewedCheckInput): CheckOutput {
+  const sha7 = shortSha(input.headSha);
+  const why = input.reason ? (NOT_TRIGGERED[input.reason] ?? 'no trigger of this repository matched it') : 'no trigger of this repository matched it';
+  const refused = input.refusal ? `\n\n**Not started:** ${md(input.refusal.actor, 60)} pressed **Run review**, but ${md(input.refusal.message, 400)}` : '';
+  return {
+    status: 'completed',
+    conclusion: 'neutral',
+    title: `Not reviewed yet: ${sha7}`,
+    summary:
+      [
+        `Yomorai has not reviewed commit ${code(sha7)}: ${why}.`,
+        '',
+        'To review it now, someone with permission to approve reviews can do one of the following:',
+        '',
+        `- Press **Run review** on this check.`,
+        `- Comment ${code('/yomorai review')} on the pull request.`,
+        '',
+        `Either one approves exactly this commit (${code(input.headSha, 64)}) and starts the review.`,
+      ].join('\n') + refused,
+    actions: [{ label: 'Run review', description: 'Review this commit now', identifier: runActionIdentifier(input.headSha) }],
   };
 }

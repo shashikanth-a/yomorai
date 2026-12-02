@@ -201,7 +201,9 @@ yomorai review --remote --pr <n> [--repo owner/name] [--url <deployment>]
 
 Asks the deployment to review the pull request and follows its events until
 it finishes or waits for a person. A pull request that needs approval prints
-the `yomorai approve` command for it and exits 3. The Cloudflare deployment
+the `yomorai approve` command for it and exits 3. When the head's review has
+finished, the request reviews the commit again as a new review; while one is
+waiting, queued or running, it follows that one. The Cloudflare deployment
 accepts only `prNumber`: passing `--production`, `--preview`, `--categories`,
 `--routes` or `--viewports` with `--remote` is refused with `invalid_input`,
 because a deployment takes these from the repository configuration.

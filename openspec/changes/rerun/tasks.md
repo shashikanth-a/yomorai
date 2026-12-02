@@ -1,0 +1,27 @@
+# Tasks
+
+## 1. Re-run and approval by request (LIFE-019, AUTHZ-010)
+
+- [x] 1.1 Amend LIFE-001, LIFE-010 and AUTHZ-006 in `yomorai-v0-0-1` in place (the registry does not support MODIFIED deltas) (LIFE-019, AUTHZ-010).
+- [x] 1.2 Coordinator `requestReview`: a live review of the head is returned; a finished one gets a new review of the same target (trigger `rerun`, audited `review_rerun`), `byTarget` names the newest; delivery ids are remembered with the review they returned (LIFE-019, LIFE-004).
+- [x] 1.3 Coordinator: `approve` on a request is an approval of the head through the one validator (threshold, self-approval, forks), audited with its channel; `required` refuses and creates nothing (AUTHZ-010).
+- [x] 1.4 `formal/approval`: `Request(u, mayWait)` creates a review for a finished head and approves only with a maintainer's permission; `ExecOnlyByPermittedApproval`; `MC_bug_request.cfg` must produce a counterexample; TLC green (AUTHZ-010, LIFE-019).
+- [x] 1.5 Transcribe the model in `verification/model-based/models.ts`; conformance drives requests from the dashboard and from GitHub, and detects a planted request that approves without permission (AUTHZ-010, LIFE-019).
+- [x] 1.6 Tests: finished → new review; live → existing; same delivery → duplicate; maintainer approves; low permission waits or is refused; self-approval; forks (LIFE-019, AUTHZ-010).
+
+## 2. GitHub (GH-010)
+
+- [x] 2.1 Parse `check_run` and `check_suite` `rerequested`; subscribe the manifest to `check_suite` (GH-010).
+- [x] 2.2 Run again on completed checks; the neutral Not reviewed yet check with Run review for untriggered heads; both bound to the check's commit (GH-010).
+- [x] 2.3 Worker: `/yomorai review`, the buttons and GitHub's Re-run go through one path with the sender's live permission; refusals replied once and shown on the not-reviewed check; redeliveries deduplicated (GH-010, AUTHZ-010, LIFE-019).
+- [x] 2.4 Worker integration tests: a dashboard re-run publishes the check and the comment; check and suite rerequested; Run again; Run review; redelivery; older commit; refusal (GH-010, LIFE-019, AUTHZ-010).
+
+## 3. Dashboard (DASH-010)
+
+- [x] 3.1 The start-review response says what happened; the worker host and the local server fill it (DASH-010).
+- [x] 3.2 The review page shows the outcome and opens the review the request created or found; Playwright test (DASH-010).
+
+## 4. Documentation
+
+- [x] 4.1 `docs/concepts.md`, `docs/self-hosting.md` (events table, existing Apps must enable Check suite), `docs/security.md` (a request is an approval channel), `README.md` (GH-010, AUTHZ-010, LIFE-019).
+- [x] 4.2 Map the new requirements in `plan.ts` and regenerate `requirements.yaml` (LIFE-019, AUTHZ-010, GH-010, DASH-010).

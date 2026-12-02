@@ -2,7 +2,7 @@
 (***************************************************************************)
 (* Approval and commit consistency for one pull request.                   *)
 (* Requirements: AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007,    *)
-(* AUTHZ-009.                                                               *)
+(* AUTHZ-009, AUTHZ-010, LIFE-019.                                          *)
 (* Bug = TRUE disables approval invalidation on push and the pre-execution *)
 (* re-check; MC_bug.cfg must produce a counterexample.                     *)
 (* PolicyBug = TRUE lets the trust policy approve a head from a fork;      *)
@@ -12,6 +12,18 @@
 (* PolicyReadyBug = TRUE lets the trust policy approve on an open, reopen  *)
 (* or ready-for-review delivery under a maintain/admin setting;            *)
 (* MC_bug_policy_ready.cfg must produce a counterexample.                  *)
+(* RequestBug = TRUE lets a person's request for a review approve the head *)
+(* without the approver's permission; MC_bug_request.cfg must produce a    *)
+(* counterexample.                                                          *)
+(*                                                                          *)
+(* AUTHZ-010, LIFE-019: a person asks for a review of the current head     *)
+(* (the dashboard, `/yomorai review`, a check button, GitHub's Re-run).    *)
+(* With no live review (a draft's head, or the head's review finished:     *)
+(* state "done" stands for every terminal state) a new review is created;  *)
+(* a waiting review is kept. The request is the head's approval when the   *)
+(* requester may approve; otherwise the review waits (mayWait: dashboard,  *)
+(* API) or nothing happens (from GitHub). A queued or running review is    *)
+(* returned unchanged, so Request is not enabled there.                    *)
 (*                                                                          *)
 (* AUTHZ-009: with AutoApprove, the delivery that brings a review for a    *)
 (* head carries its kind, whether the head is from a fork, the author's    *)
@@ -42,7 +54,8 @@ CONSTANTS MaxSha,       \* head SHAs are 1..MaxSha, each push moves to the next
           Bug,
           PolicyBug,
           PolicyPusherBug,
-          PolicyReadyBug
+          PolicyReadyBug,
+          RequestBug
 
 ASSUME /\ Maintainers \subseteq Users
        /\ Author \in Users
@@ -140,6 +153,20 @@ Approve(u, s) == /\ state \in {"pending_approval", "none"}
                  /\ state' = "queued"
                  /\ UNCHANGED <<head, executed, forkShas, trustedShas, senderShas, writerShas>>
 
+\* AUTHZ-010, LIFE-019: a request by u for the current head. A finished review ("done") is kept as history: the new
+\* review starts without its approval.
+Request(u, mayWait) ==
+    /\ state \in {"none", "pending_approval", "done"}
+    /\ IF CanApprove(u) \/ RequestBug
+       THEN /\ approvals' = (IF Bug \/ state # "done" THEN approvals ELSE {}) \cup {<<head, u>>}
+            /\ everOk' = everOk \cup {head}
+            /\ state' = "queued"
+       ELSE /\ mayWait
+            /\ approvals' = IF Bug \/ state # "done" THEN approvals ELSE {}
+            /\ state' = "pending_approval"
+            /\ UNCHANGED everOk
+    /\ UNCHANGED <<head, executed, forkShas, trustedShas, senderShas, writerShas>>
+
 Revoke == /\ state = "queued"
           /\ approvals' = {}
           /\ state' = "pending_approval"
@@ -160,6 +187,7 @@ Finish == /\ state = "running"
 Next == \/ Push
         \/ ReadyForReview
         \/ \E u \in Users, s \in Shas : Approve(u, s)
+        \/ \E u \in Users, w \in BOOLEAN : Request(u, w)
         \/ Revoke
         \/ Start
         \/ Finish
@@ -208,6 +236,11 @@ PolicyApprovalWriterTrusted ==
 \* AUTHZ-009/001: no fork head ever executes without a maintainer's approval.
 NoForkExecWithoutMaintainer ==
     (state = "running" /\ head \in forkShas) => \E a \in approvals : a[1] = head /\ a[2] \in Users
+
+\* AUTHZ-010, LIFE-019: whatever created the running review (a delivery, an approval, a request or a re-run), it
+\* runs on an approval of its head by someone permitted to approve, or by the trust policy.
+ExecOnlyByPermittedApproval ==
+    state = "running" => \E a \in approvals : a[1] = head /\ (CanApprove(a[2]) \/ (a[2] = PolicyApprover /\ AutoApprove))
 
 \* AUTHZ-007: while running, a valid approval for the head exists.
 NoExecOnStaleApproval ==

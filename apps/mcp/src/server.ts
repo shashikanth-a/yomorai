@@ -112,8 +112,8 @@ const TOOLS = {
   start_review: {
     title: 'Start a review',
     description:
-      'Starts a review comparing a preview deployment with production. Local backend: give productionUrl and previewUrl. Remote backend: give repository and prNumber. A pull request that needs approval returns status pending_approval and nothing is executed.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      'Starts a review comparing a preview deployment with production. Local backend: give productionUrl and previewUrl. Remote backend: give repository and prNumber. A pull request that needs approval returns status pending_approval and nothing is executed. While a review of the commit is waiting or running, that review is returned; once it has finished, a new review of the same commit is created.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     input: z.object({
       repository: z
         .string()

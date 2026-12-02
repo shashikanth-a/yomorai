@@ -16,16 +16,17 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 
 **What these models establish, and what they do not.** They show that the *design* of each protocol keeps its invariants over every reachable state within the stated bounds. They say nothing by themselves about the TypeScript implementation. Implementation conformance is separate evidence: property-based tests that drive the real code with generated event sequences and compare it with a transcription of each model's `Next` relation (VERIFY-004).
 
-## Results (2026-12-01, tla2tools 1.7.4; identical with 1.8.0)
+## Results (2026-12-02, tla2tools 1.7.4; identical with 1.8.0)
 
 | Model | `MC.cfg` | Distinct states | `MC_bug.cfg` counterexample |
 |---|---|---|---|
-| approval | pass | 204,708 | `ApprovalsOnlyForHead` violated |
-| approval (`MC_write.cfg`) | pass | 81,965 | — |
-| approval (`MC_policy_off.cfg`) | pass | 197,652 | — |
+| approval | pass | 280,004 | `ApprovalsOnlyForHead` violated |
+| approval (`MC_write.cfg`) | pass | 112,229 | — |
+| approval (`MC_policy_off.cfg`) | pass | 272,948 | — |
 | approval (`MC_bug_policy_fork.cfg`) | — | — | `PolicyApprovalOnlyTrustedSameRepo` violated |
 | approval (`MC_bug_policy_pusher.cfg`) | — | — | `PolicyApprovalAuthorAndSenderTrusted` violated |
 | approval (`MC_bug_policy_ready.cfg`) | — | — | `PolicyApprovalWriterTrusted` violated |
+| approval (`MC_bug_request.cfg`) | — | — | `ApproverHadPermission` violated |
 | execution | pass | 427,035 | `AtMostOneLive` violated |
 | execution (`MC_bug_edit_stale.cfg`) | — | — | `EditNotStale` violated |
 | execution (`MC_bug_edit_verdict.cfg`) | — | — | `EditKeepsVerdict` violated |
@@ -46,16 +47,16 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 
 ## approval/Approval.tla
 
-Requirements: AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007, AUTHZ-009.
+Requirements: AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007, AUTHZ-009, AUTHZ-010, LIFE-019.
 
 - **State:** `head` (current head SHA), `state` (review state for the head; `none` for a draft head without a review), `approvals` (set of ⟨sha, approver⟩, the approver a user or `PolicyApprover`), `executed` (SHAs where execution started), `everOk` (history of validly approved SHAs), `forkShas`, `trustedShas`, `senderShas` and `writerShas` (history: heads from a fork; heads whose author permission, and whose delivery's sender permission, read live for them, met `trust.autoApproveAuthors`; heads whose writer, who pushed them, met it).
-- **Actions:** `Init` (the pull request is opened, kind "open") and `Push` (kind "push") bring a head, a draft or not, from a fork or not, with a writer; `ReadyForReview` (kind "open") creates the review of a draft's head. Each review-creating delivery carries the author's and the sender's live permissions (`ok`, `low`, `unreadable`). For a push the sender is the writer, so its read is the writer's permission or `unreadable`; for an open the sender is independent of the writer. Under `WriteSetting` the writer of a same-repository head always meets the setting (pushing to the repository takes write). With `AutoApprove`, a same-repository head with both reads `ok` is approved by policy in the same atomic step if the delivery is a push, or the setting is `write`. `Approve(u, s)` (also on a draft's head, creating its review), `Revoke`, `Start`, `Finish`.
-- **Invariants:** `ExecImpliesApprovedSha`, `ApprovalsOnlyForHead`, `ApproverHadPermission`, `NoExecOnStaleApproval`, `PolicyApprovalOnlyTrustedSameRepo` (a policy approval is only for a trusted same-repository head), `PolicyApprovalAuthorAndSenderTrusted` (author and sender both met the setting), `PolicyApprovalWriterTrusted` (whoever pushed the head met the setting, whoever sent the approving delivery), `NoForkExecWithoutMaintainer`.
+- **Actions:** `Init` (the pull request is opened, kind "open") and `Push` (kind "push") bring a head, a draft or not, from a fork or not, with a writer; `ReadyForReview` (kind "open") creates the review of a draft's head. Each review-creating delivery carries the author's and the sender's live permissions (`ok`, `low`, `unreadable`). For a push the sender is the writer, so its read is the writer's permission or `unreadable`; for an open the sender is independent of the writer. Under `WriteSetting` the writer of a same-repository head always meets the setting (pushing to the repository takes write). With `AutoApprove`, a same-repository head with both reads `ok` is approved by policy in the same atomic step if the delivery is a push, or the setting is `write`. `Approve(u, s)` (also on a draft's head, creating its review), `Request(u, mayWait)` (AUTHZ-010, LIFE-019: a person asks for a review of the head; with no review, or a finished one (`done` stands for every terminal state), a new review is created without the old approval; it is approved by the request when `u` may approve, else it waits (`mayWait`, the dashboard) or nothing happens (from GitHub); a queued or running review is returned unchanged), `Revoke`, `Start`, `Finish`.
+- **Invariants:** `ExecImpliesApprovedSha`, `ApprovalsOnlyForHead`, `ApproverHadPermission`, `NoExecOnStaleApproval`, `PolicyApprovalOnlyTrustedSameRepo` (a policy approval is only for a trusted same-repository head), `PolicyApprovalAuthorAndSenderTrusted` (author and sender both met the setting), `PolicyApprovalWriterTrusted` (whoever pushed the head met the setting, whoever sent the approving delivery), `NoForkExecWithoutMaintainer`, `ExecOnlyByPermittedApproval` (a running review, however it was created, holds an approval of its head by a permitted approver or the policy).
 - **Liveness:** `ApprovedEventuallyStarts` — a queued review starts, or is sent back by a push or revoke (weak fairness on `Start`).
 - **Bounds:** 3 SHAs, 3 users (2 maintainers, one of them the author), self-approval off; `AutoApprove` on with a `maintain`/`admin` setting in `MC.cfg`, with `write` in `MC_write.cfg`, off in `MC_policy_off.cfg`.
 - **Assumptions:** the permission check is evaluated atomically with recording the approval; one pull request; the writer of a same-repository head holds write.
 - **Abstraction limits:** permissions do not change over time (a maintainer losing permission after approving is not modelled); SHAs are consecutive integers; approval channels are not distinguished; a head has one writer (a head built from several people's commits is modelled by whoever pushed it).
-- **Bug variants:** `MC_bug.cfg`: pushes keep old approvals and `Start` skips the re-check. `MC_bug_policy_fork.cfg`: the policy approves fork heads. `MC_bug_policy_pusher.cfg`: the policy ignores the sender's permission. `MC_bug_policy_ready.cfg`: under `maintain`/`admin` the policy approves on an open or ready-for-review delivery, whose sender may not be the head's writer.
+- **Bug variants:** `MC_bug.cfg`: pushes keep old approvals and `Start` skips the re-check. `MC_bug_policy_fork.cfg`: the policy approves fork heads. `MC_bug_policy_pusher.cfg`: the policy ignores the sender's permission. `MC_bug_policy_ready.cfg`: under `maintain`/`admin` the policy approves on an open or ready-for-review delivery, whose sender may not be the head's writer. `MC_bug_request.cfg`: a request (or re-run) approves the head without the requester's permission.
 
 ## execution/Execution.tla
 
@@ -68,6 +69,7 @@ Requirements: LIFE-001, LIFE-002, LIFE-004, LIFE-005, LIFE-006, LIFE-007, LIFE-0
 - **Liveness:** `RunningEventuallyTerminal` (weak fairness on `StageOk`, `Publish` and `Finish` per SHA).
 - **Bounds:** 3 SHAs, 2 deliveries per SHA, 2 stages, 1 retry, 2 verdicts.
 - **Assumptions:** deliveries are processed one at a time (single-writer per repository); a stage's completion is recorded atomically with its effect.
+- **Re-runs:** a person's re-run of a finished review (LIFE-019) is a new review of the same target, not a delivery; it is modelled in `approval/Approval.tla` (`Request`). Here `runs` counts the executions one review's deliveries can cause.
 - **Abstraction limits:** approval is abstracted away (see `approval`); staleness is judged against the newest head the orchestrator has *accepted* (`known`), not GitHub's true head — a push whose webhook has not yet arrived cannot be seen, which is the residual window recorded in the threat model; one pull request; the 14 real stages are represented by 2; the conclusion is an abstract value (what the descriptions add is not modelled, because the classifier never sees them, VISUAL-008).
 - **Bug variants:** `MC_bug.cfg`: newer deliveries do not supersede older reviews and `Publish` does not check staleness (violates `AtMostOneLive`/`NoPublishWhenStale`). `MC_bug_edit_stale.cfg`: the edit does not re-check that the review still runs for the newest head (violates `EditNotStale`). `MC_bug_edit_verdict.cfg`: the edit carries a recomputed conclusion (violates `EditKeepsVerdict`).
 

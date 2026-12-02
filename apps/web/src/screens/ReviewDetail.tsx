@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import type { EvidenceView, Finding, ReviewDetail, ReviewEvent, Scenario, StageRecord, StartReviewResponse } from '@yomorai/schemas';
 import { getBlob, isApiFailure, repoPath, sendJson } from '../api/client.ts';
 import { subscribeReviewEvents } from '../api/events.ts';
@@ -570,6 +570,19 @@ function CostPanel({ reviewId, terminal }: { reviewId: string; terminal: boolean
   );
 }
 
+interface RerunNotice {
+  reviewId: string;
+  outcome: NonNullable<StartReviewResponse['outcome']>;
+  message: string;
+}
+
+/** For a server that does not describe the outcome itself. */
+function rerunFallback(res: StartReviewResponse, prNumber: number): string {
+  if (res.state === 'pending_approval') return 'The review of #' + prNumber + ' is waiting for a maintainer to approve it.';
+  if (res.created) return 'A new review of #' + prNumber + ' started.';
+  return 'A review of the head of #' + prNumber + ' is already ' + res.state.replace(/_/g, ' ') + '; nothing new was started.';
+}
+
 function Actions({ detail, repository }: { detail: ReviewDetail; repository: string }) {
   const rights = useRights(repository);
   const client = useQueryClient();
@@ -593,12 +606,19 @@ function Actions({ detail, repository }: { detail: ReviewDetail; repository: str
     },
     onError: fail,
   });
+  // DASH-010: a re-run always says what happened: started, waiting for approval, or already running. The answer is
+  // carried to the review it names, which the dashboard opens when it is not this one.
+  const location = useLocation();
+  const carried = (location.state as { rerun?: RerunNotice } | null)?.rerun ?? null;
+  const [notice, setNotice] = useState<RerunNotice | null>(null);
+  const shownNotice = notice?.reviewId === r.id ? notice : carried?.reviewId === r.id ? carried : null;
   const rerun = useMutation({
     mutationFn: () => sendJson<StartReviewResponse>('POST', repoPath(repository) + '/reviews', { prNumber: r.target.prNumber }),
     onSuccess: (res) => {
       done();
-      if (res.reviewId !== r.id) navigate('/' + repository + '/reviews/' + res.reviewId);
-      else setError(res.created ? null : 'The current head of #' + r.target.prNumber + ' already has this review; nothing new was started.');
+      const next: RerunNotice = { reviewId: res.reviewId, outcome: res.outcome ?? (res.created ? 'started' : 'already_running'), message: res.message ?? rerunFallback(res, r.target.prNumber) };
+      setNotice(next);
+      if (res.reviewId !== r.id) navigate('/' + repository + '/reviews/' + res.reviewId, { state: { rerun: next } });
     },
     onError: fail,
   });
@@ -652,6 +672,11 @@ function Actions({ detail, repository }: { detail: ReviewDetail; repository: str
       {error && (
         <p className="err" role="alert">
           {error}
+        </p>
+      )}
+      {shownNotice && (
+        <p className="small" role="status" data-testid="rerun-notice" data-outcome={shownNotice.outcome}>
+          {shownNotice.message}
         </p>
       )}
       <Dialog

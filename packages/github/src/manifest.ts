@@ -35,7 +35,7 @@ export interface AppManifest {
     deployments: 'read';
     metadata: 'read';
   };
-  default_events: ['pull_request', 'issue_comment', 'check_run', 'deployment_status'];
+  default_events: ['pull_request', 'issue_comment', 'check_run', 'check_suite', 'deployment_status'];
 }
 
 export function appManifest(input: AppManifestInput): AppManifest {
@@ -55,6 +55,6 @@ export function appManifest(input: AppManifestInput): AppManifest {
       deployments: 'read',
       metadata: 'read',
     },
-    default_events: ['pull_request', 'issue_comment', 'check_run', 'deployment_status'],
+    default_events: ['pull_request', 'issue_comment', 'check_run', 'check_suite', 'deployment_status'],
   };
 }

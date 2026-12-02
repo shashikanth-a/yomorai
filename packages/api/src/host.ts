@@ -1,4 +1,4 @@
-import type { ApproveResult, BlobStore, Clock, IdGenerator, LoadedConfig, MetadataStore, OpResult, PrState, PullRequestSnapshot } from '@yomorai/core';
+import type { ApproveResult, BlobStore, Clock, IdGenerator, LoadedConfig, MetadataStore, OpResult, PrState, RequestReviewInput, RequestReviewResult as CoreRequestReviewResult } from '@yomorai/core';
 import type {
   Approval,
   LocalSource,
@@ -40,7 +40,7 @@ export interface ScopeUsage {
   remainingUsd: number;
 }
 
-export type RequestReviewResult = { ok: true; reviewId: string; created: boolean } | { ok: false; reason: string };
+export type RequestReviewResult = CoreRequestReviewResult;
 
 /**
  * The repository's coordinator as the API uses it. Calls may cross a process
@@ -55,7 +55,7 @@ export interface CoordinatorFacade {
   approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: Exclude<Approval['channel'], 'policy'> }): Promise<ApproveResult>;
   revoke(input: { reviewId: string; actor: string; permission: Permission }): Promise<OpResult>;
   cancel(input: { reviewId: string; reason: string; actor: { type: 'user' | 'system' | 'github_app'; id: string } }): Promise<OpResult>;
-  requestReview(input: { pr: PullRequestSnapshot; actor: string; permission: Permission; trigger: Review['trigger'] }): Promise<RequestReviewResult>;
+  requestReview(input: RequestReviewInput): Promise<RequestReviewResult>;
   resumeFromHumanAuth(reviewId: string, actor: string): Promise<OpResult>;
 }
 

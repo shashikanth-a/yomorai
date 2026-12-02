@@ -1,4 +1,4 @@
-import { reviewEvents, ReviewEventHub, type ApiHost, type CoordinatorFacade, type Identity, type ScopeUsage } from '@yomorai/api';
+import { reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type CoordinatorFacade, type Identity, type ScopeUsage } from '@yomorai/api';
 import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type MetadataStore, type PullRequestSnapshot } from '@yomorai/core';
 import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo, type RepositoryDetail, type Review, type TestExportRequest, type TestExportResponse } from '@yomorai/schemas';
 import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
@@ -290,11 +290,25 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       // The API has already checked the caller for write access; a token's reach comes from its scope.
       const permission = identity.via === 'token' ? 'write' : await github.getPermission(repository, identity.login);
       if (!permissionAtLeast(permission, 'write')) throw new YomoraiError('not_authorized', 'Requesting a review needs write permission.');
-      const requested = await agent.requestReview({ pr: snapshot, actor: identity.login, permission, trigger: 'api' });
+      // AUTHZ-010: a requester who may approve (live permission, self-approval, forks) approves this exact head by
+      // asking; anyone else's request waits for a maintainer. LIFE-019: a finished review of the head is re-run.
+      const requested = await agent.requestReview({
+        pr: snapshot,
+        actor: identity.login,
+        permission,
+        trigger: 'api',
+        approve: { channel: identity.via === 'token' ? 'api' : 'dashboard', required: false },
+      });
       if (!requested.ok) throw new YomoraiError('stale_review', 'The review could not be requested (' + requested.reason + ').');
-      if (requested.created) await showCheck(github, agent, requested.reviewId);
+      if (requested.approved) {
+        // The same path as every approval: the start validates it again (AUTHZ-007).
+        const started = await agent.startExecution(requested.reviewId, { dashboardUrl: p.dashboardUrl });
+        if (!started.ok) p.logger.warn('execution_not_started', { reviewId: requested.reviewId, reason: started.reason });
+      }
+      // GH-001, GH-006: the check and the consolidated comment show the new or approved review at once.
+      if (requested.created || requested.approved) await showCheck(github, agent, requested.reviewId, { comment: true });
       const review = await agent.getReview(requested.reviewId);
-      return { reviewId: requested.reviewId, created: requested.created, state: review?.state ?? 'pending_approval' };
+      return startReviewResponse(requested, snapshot.headSha, review?.state ?? 'pending_approval');
     },
 
     async ledgerUsage(scopes) {

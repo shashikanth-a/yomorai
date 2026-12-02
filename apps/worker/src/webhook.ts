@@ -5,7 +5,17 @@ import { COMMENT_MARKER, tickedApproval } from '@yomorai/reporting';
 import { hostedConfigIssues, YomoraiError, permissionAtLeast, type AuditInput, type ConfigIssue, type Permission, type Review } from '@yomorai/schemas';
 import { escapeMarkdown } from '@yomorai/security';
 import type { Logger } from '@yomorai/telemetry';
-import { publishConfigCheck, publishReviewCheck, publishStatusComment, publishUnconfiguredCheck, reviewIdOfCheck, type SuggestionCache } from './checks.ts';
+import {
+  isOwnCheck,
+  NOT_REVIEWED_CHECK_ID,
+  publishConfigCheck,
+  publishNotReviewedCheck,
+  publishReviewCheck,
+  publishStatusComment,
+  publishUnconfiguredCheck,
+  reviewIdOfCheck,
+  type SuggestionCache,
+} from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { RepoSetup } from './repo-core.ts';
 
@@ -21,7 +31,9 @@ import type { RepoSetup } from './repo-core.ts';
  * Every approval channel here ends in the agent's `approve`, with the
  * approver's permission fetched from GitHub at that moment (AUTHZ-004,
  * AUTHZ-006): the comment command, the check-run button and the checkbox of
- * the consolidated comment (GH-006). The one exception is the trust policy
+ * the consolidated comment (GH-006). A person's request for a review from GitHub (`/yomorai review`, the
+ * check's Run again and Run review buttons, GitHub's own Re-run) is an approval through the same validator, and is
+ * refused when that person may not approve (AUTHZ-010). The one exception is the trust policy
  * (AUTHZ-009), which the agent applies to a new review given the author's
  * and the sender's (pusher's) permissions read here for that head. Execution starts only through
  * `startExecution`, which checks the approval again (AUTHZ-007).
@@ -154,6 +166,8 @@ export async function handleWebhook(ctx: WebhookContext, rawBody: Uint8Array, he
         return await onCommand(ctx, event, log);
       case 'check_run_action':
         return await onCheckRunAction(ctx, event, log);
+      case 'rerun_requested':
+        return await onRerunRequested(ctx, event, log);
       case 'comment_edited':
         return await onCommentEdited(ctx, event, log);
     }
@@ -299,6 +313,14 @@ async function onPullRequest(ctx: WebhookContext, event: Extract<WebhookEvent, {
   }
   // AUTHZ-001, GH-006: a new review waits; the check and the comment say how a maintainer approves exactly this commit.
   if (result.outcome === 'created') await publish(ctx, p, result.reviewId, log, undefined, { comment: true });
+  // GH-010: a new head that no trigger reviews gets one neutral check with a Run review button.
+  if (result.outcome === 'not_triggered' && NEW_HEAD_ACTIONS.has(delivery.action)) {
+    try {
+      await publishNotReviewedCheck(p.github, { repository: event.repository, headSha: delivery.pr.headSha, reason: result.reason ?? null, dashboardUrl: ctx.dashboardUrl });
+    } catch (error) {
+      log.warn('not_reviewed_check_not_published', { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
   return ok(result.outcome, { reviewId: result.reviewId, ...(result.reason ? { reason: result.reason } : {}) });
 }
 
@@ -329,22 +351,9 @@ async function onCommand(ctx: WebhookContext, event: Extract<WebhookEvent, { kin
   const refresh = async () => p.agent.requestReview({ pr: snapshotOf(await p.github.getPullRequest(repository, prNumber)), actor, permission, trigger: 'command' });
 
   switch (event.command) {
-    case 'review': {
-      const requested = await refresh();
-      if (!requested.ok) {
-        await reply(
-          p,
-          repository,
-          prNumber,
-          actor,
-          requested.reason === 'insufficient_permission' ? 'Requesting a review needs write permission on this repository.' : 'A review could not be requested (' + requested.reason + ').',
-          log,
-        );
-        return ok('denied', { reason: requested.reason });
-      }
-      const review = await publish(ctx, p, requested.reviewId, log);
-      return ok(requested.created ? 'created' : 'existing', { reviewId: review?.id ?? requested.reviewId });
-    }
+    case 'review':
+      // AUTHZ-010: only someone who may approve starts a review from a comment; it is the approval of the head.
+      return requestFromGitHub(ctx, p, { repository, prNumber, actor, permission, deliveryId: event.deliveryId, channel: 'comment', via: 'comment' }, log);
     case 'approve': {
       // A pull request opened before the App was installed is unknown here; learn its current head first.
       if (!(await p.agent.getPr(prNumber)) && permissionAtLeast(permission, 'write')) await refresh();
@@ -389,6 +398,7 @@ async function onCommand(ctx: WebhookContext, event: Extract<WebhookEvent, { kin
 }
 
 async function onCheckRunAction(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'check_run_action' }>, log: Logger): Promise<WebhookResponse> {
+  if (event.identifier.startsWith('run:')) return onRunAction(ctx, event, log);
   if (!event.identifier.startsWith('approve:')) return ok('ignored', { reason: 'unknown_action' });
   const prefix = event.identifier.slice('approve:'.length).toLowerCase();
   // The button names a commit prefix; it must be the commit this check run is on.
@@ -407,6 +417,160 @@ async function onCheckRunAction(ctx: WebhookContext, event: Extract<WebhookEvent
     return ok('denied', { reason: result.reason });
   }
   return start(ctx, p, result.reviewId, log);
+}
+
+/**
+ * GH-010: **Run again** on the check of a finished review, or **Run review** on the check of a commit no trigger
+ * reviewed. The button names a commit prefix that must be the commit of that check; a press is a request for a
+ * review of that commit by the person who pressed it, an approval only if they may approve (AUTHZ-010).
+ */
+async function onRunAction(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'check_run_action' }>, log: Logger): Promise<WebhookResponse> {
+  const prefix = event.identifier.slice('run:'.length).toLowerCase();
+  if (!/^[0-9a-f]{7,40}$/.test(prefix) || !event.headSha.startsWith(prefix)) return ok('ignored', { reason: 'action_does_not_match_check' });
+  const p = configured(await prepare(ctx, event.repository, event.installationId));
+  if (!p) return ok('not_configured');
+  const prNumber = await prOfCheck(p, event);
+  if (prNumber === undefined) return ok('ignored', { reason: 'no_pull_request' });
+  const permission = await p.github.getPermission(event.repository, event.actor);
+  return requestFromGitHub(
+    ctx,
+    p,
+    { repository: event.repository, prNumber, actor: event.actor, permission, deliveryId: event.deliveryId, channel: 'check_run', headSha: event.headSha, via: 'button', externalId: event.externalId },
+    log,
+  );
+}
+
+/**
+ * LIFE-019: GitHub's own Re-run of Yomorai's check run, or of every check of a commit. The same request as the
+ * Run again button, by the event's sender; a check run of another App or another check is ignored.
+ */
+async function onRerunRequested(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'rerun_requested' }>, log: Logger): Promise<WebhookResponse> {
+  if (event.source === 'check_run' && !isOwnCheck(event.checkName, event.externalId)) return ok('ignored', { reason: 'not_our_check' });
+  const p = configured(await prepare(ctx, event.repository, event.installationId));
+  if (!p) return ok('not_configured');
+  const prNumber = await prOfCheck(p, event);
+  if (prNumber === undefined) return ok('ignored', { reason: 'no_pull_request' });
+  const permission = await p.github.getPermission(event.repository, event.actor);
+  return requestFromGitHub(
+    ctx,
+    p,
+    { repository: event.repository, prNumber, actor: event.actor, permission, deliveryId: event.deliveryId, channel: 'check_run', headSha: event.headSha, via: 'rerun', externalId: event.externalId },
+    log,
+  );
+}
+
+/**
+ * The pull request a check belongs to: the review its external id names, else the pull requests GitHub lists for
+ * it (none for a fork's head), else the open pull request whose head is the check's commit.
+ */
+async function prOfCheck(p: Prepared, event: { externalId: string; prNumbers: number[]; headSha: string }): Promise<number | undefined> {
+  const reviewId = reviewIdOfCheck(event.externalId);
+  const review = reviewId ? await p.agent.getReview(reviewId) : null;
+  if (review) return review.target.prNumber;
+  if (event.prNumbers[0] !== undefined) return event.prNumbers[0];
+  const reviews = await p.agent.listReviews();
+  for (const r of reviews.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+    if (r.target.headSha !== event.headSha) continue;
+    const pr = await p.agent.getPr(r.target.prNumber);
+    if (pr?.open && pr.headSha === event.headSha) return pr.number;
+  }
+  return undefined;
+}
+
+/**
+ * AUTHZ-010, LIFE-019: a person asks from GitHub for a review of the pull request's current head: the comment
+ * command, a check button or GitHub's Re-run. Only someone who may approve (the approver threshold, self-approval
+ * and fork rules) starts one; it is their approval of that exact commit and the review starts at once. A finished
+ * review of the head is run again as a new review. Anyone else is told who can, once, and nothing is created.
+ * A delivery is handled once (LIFE-004): the coordinator keys the request by its delivery id.
+ */
+async function requestFromGitHub(
+  ctx: WebhookContext,
+  p: Prepared,
+  input: {
+    repository: string;
+    prNumber: number;
+    actor: string;
+    permission: Permission;
+    deliveryId: string;
+    channel: 'comment' | 'check_run';
+    via: 'comment' | 'button' | 'rerun';
+    /** The commit of the check that was pressed; it must still be the head. */
+    headSha?: string;
+    externalId?: string;
+  },
+  log: Logger,
+): Promise<WebhookResponse> {
+  const { repository, prNumber, actor } = input;
+  const seenKey = 'delivery:request:' + input.deliveryId;
+  if ((await ctx.store.getState(seenKey)) !== null) return ok('duplicate', { reason: 'delivery_already_processed' });
+  const answer = await handleRequest(ctx, p, input, log);
+  // Recorded only once handled, so a delivery that failed retryably can be redelivered and is not explained twice.
+  await ctx.store.putState(seenKey, answer.body.outcome ?? 'handled');
+  log.info('review_requested', { repository, prNumber, actor, via: input.via, outcome: answer.body.outcome, reviewId: answer.body.reviewId ?? null });
+  return answer;
+}
+
+async function handleRequest(ctx: WebhookContext, p: Prepared, input: Parameters<typeof requestFromGitHub>[2], log: Logger): Promise<WebhookResponse> {
+  const { repository, prNumber, actor } = input;
+  const pr = await p.github.getPullRequest(repository, prNumber);
+  if (!pr.open) return ok('ignored', { reason: 'pr_closed' });
+  if (input.headSha !== undefined && pr.headSha !== input.headSha) {
+    // A button or Re-run on the check of an older commit: only the current head can be reviewed.
+    await reply(
+      p,
+      repository,
+      prNumber,
+      actor,
+      'Commit ' + input.headSha.slice(0, 7) + ' is no longer the head of this pull request, so it is not reviewed again. Run the check of the latest commit (' + pr.headSha.slice(0, 7) + ') instead.',
+      log,
+    );
+    return ok('ignored', { reason: 'sha_not_head' });
+  }
+  const requested = await p.agent.requestReview({
+    pr: snapshotOf(pr),
+    actor,
+    permission: input.permission,
+    trigger: 'command',
+    deliveryId: input.deliveryId,
+    approve: { channel: input.channel, required: true },
+  });
+  if (!requested.ok) {
+    if (requested.duplicate) return ok('duplicate', { reason: 'delivery_already_processed' });
+    const min = await p.agent.minApproverPermission();
+    const who =
+      requested.reason === 'insufficient_permission'
+        ? 'Starting a review from GitHub needs ' +
+          min +
+          ' permission or more (the permission that approving a review needs); ' +
+          actor +
+          ' has ' +
+          input.permission +
+          '. Ask a maintainer to start it, or request it from the dashboard, where it waits for their approval.'
+        : (requested.message ?? 'A review could not be started (' + requested.reason + ').');
+    await reply(p, repository, prNumber, actor, who, log);
+    // GH-010: a refused Run review is also explained on the check that was pressed.
+    if (input.externalId === NOT_REVIEWED_CHECK_ID) {
+      try {
+        await publishNotReviewedCheck(p.github, { repository, headSha: pr.headSha, refusal: { actor, message: who }, dashboardUrl: ctx.dashboardUrl });
+      } catch (error) {
+        log.warn('not_reviewed_check_not_published', { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return ok('denied', { reason: requested.reason });
+  }
+  if (requested.duplicate) {
+    // The first delivery approved this review but did not get to start it (a retryable failure): start it now.
+    const review = await p.agent.getReview(requested.reviewId);
+    if (review?.state === 'queued') return start(ctx, p, requested.reviewId, log);
+    return ok('duplicate', { reviewId: requested.reviewId, reason: 'delivery_already_processed' });
+  }
+  if (requested.approved) {
+    const started = await start(ctx, p, requested.reviewId, log);
+    return ok(started.body.outcome ?? 'approved', { reviewId: requested.reviewId, ...(requested.rerun ? { reason: 'rerun' } : {}) });
+  }
+  // A review of the head is already queued or running: nothing new; the check and comment already show it.
+  return ok('existing', { reviewId: requested.reviewId, reason: 'already_' + requested.state });
 }
 
 /**

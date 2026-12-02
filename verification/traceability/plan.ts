@@ -18,6 +18,8 @@ export const MODEL: Record<string, { model: string; module: string; checks: stri
     module: 'Approval',
     checks: ['PolicyApprovalOnlyTrustedSameRepo', 'PolicyApprovalAuthorAndSenderTrusted', 'PolicyApprovalWriterTrusted', 'NoForkExecWithoutMaintainer'],
   },
+  'AUTHZ-010': { model: 'approval', module: 'Approval', checks: ['ApproverHadPermission', 'ExecOnlyByPermittedApproval', 'ExecImpliesApprovedSha'] },
+  'LIFE-019': { model: 'approval', module: 'Approval', checks: ['ExecOnlyByPermittedApproval', 'ApprovalsOnlyForHead', 'NoExecOnStaleApproval'] },
   'LIFE-001': { model: 'execution', module: 'Execution', checks: ['AtMostOneLive'] },
   'LIFE-002': { model: 'execution', module: 'Execution', checks: ['TerminalIsFinal'] },
   'LIFE-004': { model: 'execution', module: 'Execution', checks: ['AtMostOneExecPerTarget', 'AtMostOneLive'] },

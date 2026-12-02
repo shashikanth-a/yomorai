@@ -187,10 +187,20 @@ branches.
 | Event | Used for |
 |---|---|
 | `pull_request` | Create reviews; a new head commit supersedes the old review and its approval |
-| `issue_comment` | `/yomorai approve <sha>`, `/yomorai review`, `/yomorai cancel`, `/yomorai revoke`; an edit of the App's own comment that ticks its approval checkbox (GH-006) |
-| `check_run` | The approval button on the check run |
+| `issue_comment` | `/yomorai approve <sha>`, `/yomorai review` (a maintainer's request, which approves and starts the review), `/yomorai cancel`, `/yomorai revoke`; an edit of the App's own comment that ticks its approval checkbox (GH-006) |
+| `check_run` | The buttons on the check run (**Approve**, **Run again**, **Run review**) and GitHub's **Re-run** of Yomorai's check (`rerequested`) |
+| `check_suite` | GitHub's **Re-run all checks** of a commit (`rerequested`): Yomorai reviews the head again |
 | `deployment_status` | Learn that a preview deployment became ready |
 <!-- END events -->
+
+**An App created from an earlier manifest** (Yomorai 0.0.3 or older) is not subscribed to `check_suite`. A
+manifest only applies when an App is created, so enable it by hand: open the
+App's settings on GitHub (**Settings → Developer settings → GitHub Apps →
+your App → Permissions & events**), tick **Check suite** under *Subscribe to
+events*, and save. Until then, **Re-run all checks** does nothing; GitHub's
+**Re-run** of the single Yomorai check, the **Run again** button and
+`/yomorai review` work without it, since they use `check_run` and
+`issue_comment`, which every App has.
 
 ## 2. Cloudflare resources and bindings
 

@@ -10,7 +10,18 @@ in the same file.
 A review compares two deployments of one pull request at one **head commit**:
 **production** (the baseline) and **preview** (the pull request's deployment).
 A review never changes target: a new push creates a new review and supersedes
-the old one, together with its approval. Its life is a state machine
+the old one, together with its approval. A finished review (succeeded, failed,
+cancelled, budget exhausted, or superseded when its commit is the head again)
+can be **re-run**: from the dashboard's **Re-run**, GitHub's **Re-run** of the
+check (or of all checks), the check's **Run again** button, or
+`/yomorai review`. A re-run is a new review of the same commit (trigger
+`rerun`); the finished one stays in the history, and the newest review of a
+commit is the one its check, comment and dashboard show. While a review of the
+head is waiting, queued or running, asking again returns that review. A
+maintainer's re-run is their approval of the commit and starts at once;
+anyone else's waits for approval (dashboard) or is refused (GitHub). A commit
+that no trigger reviewed gets a neutral "Not reviewed yet" check with a
+**Run review** button. Its life is a state machine
 (`packages/core/src/lifecycle.ts`):
 
 ```

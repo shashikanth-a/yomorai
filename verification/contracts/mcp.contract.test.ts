@@ -193,8 +193,9 @@ describe('MCP against the deployment API: approval, budget and secrets', () => {
 
   it("[BUDGET-008] get_review_status reports the review's estimated spend with the price table and the estimate notice, outside the untrusted data", async () => {
     const agent = await mcp(d, reviewToken);
-    // The review of pull request 21, approved and run above.
-    const reviewId = (await agent.call('start_review', { repository: REPO, prNumber: 21 })).structuredContent!.reviewId as string;
+    // The review of pull request 21, approved and run above. Asking start_review again would re-run it (LIFE-019).
+    const listed = (await (await d.as('maint-mia', 'GET', '/api/repos/' + REPO + '/reviews?pr=21')).json()) as { items: { id: string; state: string }[] };
+    const reviewId = listed.items.find((i) => i.state === 'succeeded')!.id;
     const r = await agent.call('get_review_status', { reviewId });
     expect(r.structuredContent).toMatchObject({ status: 'succeeded' });
     const spend = (r.structuredContent as { spend: { totalMicros: number; byCategory: Record<string, number>; priceTable: { version: string; date: string }; notice: string; verified: boolean } })

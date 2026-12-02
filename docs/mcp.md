@@ -27,7 +27,7 @@ has an `untrusted` field (see [below](#untrusted-data-in-results)).
 
 | Tool | Input | Result | Read-only |
 |---|---|---|---|
-| `start_review` | local: `productionUrl`, `previewUrl`; remote: `repository`, `prNumber`; optional `categories`, `routes`, `viewports` | `{ reviewId, status, started, backend, message, allowlistedOrigins }`. Remote: a pull request that needs approval returns `status: "pending_approval"`, `started: false`, and nothing runs. | no |
+| `start_review` | local: `productionUrl`, `previewUrl`; remote: `repository`, `prNumber`; optional `categories`, `routes`, `viewports` | `{ reviewId, status, started, backend, message, allowlistedOrigins }`. Remote: a pull request that needs approval returns `status: "pending_approval"`, `started: false`, and nothing runs. While a review of the commit is waiting or running it is returned; after it finished, a new review of the same commit is created (LIFE-019). | no |
 | `get_review_status` | `reviewId` | state, stages, partial flag, conclusion, failure, finding counts, categories | yes |
 | `list_findings` | `reviewId`, optional `severity[]`, `classification[]`, `category[]` | `{ total, findings[] }` | yes |
 | `get_finding_evidence` | `reviewId`, `findingId`, optional `includeImages`, `includeText` | metadata, hash and verification status of each evidence item; screenshots only with `includeImages` and at most 1 MB; text only with `includeText`, redacted and cut at 6,000 characters | yes |
