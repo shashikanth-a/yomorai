@@ -18,6 +18,7 @@ import { SqlMetadataStore } from '@yomorai/storage';
 import { createLogger, memorySink, noopLogger, type LogEvent } from '@yomorai/telemetry';
 import { nodeSqliteDriver, type NodeSqliteDriver } from '../../packages/adapters-node/src/storage/sqlite.ts';
 import { memoryKv } from '../../apps/worker/src/kv.ts';
+import { NOT_REVIEWED_KEY_PREFIX, pruneNotReviewedRecords } from '../../apps/worker/src/checks.ts';
 import { installationKey } from '../../apps/worker/src/repo-config.ts';
 import { RepoCore } from '../../apps/worker/src/repo-core.ts';
 import { handleWebhook, pruneDeliveryRecords, RejectionCounter, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
@@ -85,6 +86,7 @@ async function world(secret = SECRET, config = CONFIG): Promise<World> {
     githubFor: () => github,
     agent: () => core,
     rejections: new RejectionCounter(),
+    outsiderRefusals: new RejectionCounter(),
   };
   const w: World = {
     logs: logged.events,
@@ -199,6 +201,24 @@ describe('webhook intake under attack', () => {
     const log = JSON.stringify(w.logs);
     expect(log).not.toContain(SECRET);
     expect(log).not.toContain(hex);
+  });
+
+  it("[LIFE-009, AUDIT-004] the readiness check (a pending migration) runs only after the signature verified: a forged delivery is 401, a signed one gets the check's answer", async () => {
+    const body = prBody('opened', 1);
+    let checks = 0;
+    w.ctx.verified = async () => {
+      checks++;
+      throw new YomoraiError('schema_out_of_date', 'behind', { retryable: true });
+    };
+    const before = await snapshot(w);
+    const forged = await w.raw(body, { 'x-github-event': 'pull_request', 'x-github-delivery': 'forged-pending', 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) });
+    expect(forged.status).toBe(401);
+    expect(checks).toBe(0);
+    await expect(w.signed('pull_request', body, 'signed-pending')).rejects.toMatchObject({ code: 'schema_out_of_date' });
+    expect(checks).toBe(1);
+    // Nothing was read or stored for either.
+    expect(await snapshot(w)).toBe(before);
+    expect(w.github.calls).toEqual([]);
   });
 
   it('[AUDIT-004] a flood of forged deliveries writes nothing to storage and logs a bounded number of lines', async () => {
@@ -326,7 +346,7 @@ describe('webhook intake under attack', () => {
     expect(await verifyWebhookSignature(SECRET, body, 'sha256=' + digest.toString('hex'))).toEqual({ ok: true });
   });
 
-  it('[AUDIT-001, LIFE-009] a correctly signed approval from a non-maintainer, or for another commit, is denied and the denial is audited', async () => {
+  it("[AUDIT-001, AUDIT-007, LIFE-009] a correctly signed approval from a non-maintainer, or for another commit, is denied; a collaborator's denial is audited, an outsider's is not", async () => {
     w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), updatedAtMs: updated + 500 });
     expect((await w.signed('pull_request', prBody('opened', 1), 'open-1')).body).toMatchObject({ outcome: 'created' });
     const command = (actor: string, text: string, id: number) =>
@@ -340,6 +360,7 @@ describe('webhook intake under attack', () => {
       });
     await w.signed('issue_comment', command('triage-tom', '/yomorai approve ' + sha(1).slice(0, 7), 1), 'cmd-triage');
     await w.signed('issue_comment', command('mallory', '/yomorai approve ' + sha(1).slice(0, 7), 2), 'cmd-stranger');
+    await w.signed('issue_comment', command('dev-ada', '/yomorai approve ' + sha(1).slice(0, 7), 4), 'cmd-writer');
     await w.signed('issue_comment', command('maint-mia', '/yomorai approve ' + sha(9).slice(0, 7), 3), 'cmd-stale');
     await w.core.flush();
     const [review] = await w.core.listReviews();
@@ -347,13 +368,52 @@ describe('webhook intake under attack', () => {
     expect(review!.approval).toBeNull();
     expect(w.workflows).toEqual([]);
     const denials = (await w.audit()).filter((r) => r.action === 'approval_denied');
+    // AUDIT-007: below write (triage, a stranger) the denial is only logged; a collaborator's and a maintainer's are audited.
     expect(denials.map((r) => [r.actor.id, r.outcome, r.target.repository, r.target.prNumber])).toEqual([
-      ['triage-tom', 'denied', REPO, 7],
-      ['mallory', 'denied', REPO, 7],
+      ['dev-ada', 'denied', REPO, 7],
       ['maint-mia', 'denied', REPO, 7],
     ]);
+    expect(w.logs.filter((e) => e.event === 'approval_denied').map((e) => e['actor'])).toEqual(['triage-tom', 'mallory', 'dev-ada', 'maint-mia']);
     expect((await w.audit()).some((r) => r.action === 'approval_granted' || r.action === 'execution_started')).toBe(false);
     expect(await w.store.verifyAudit()).toMatchObject({ ok: true });
+  });
+
+  it('[AUDIT-007, AUTHZ-010] refused commands from 200 people outside the repository write no audit record and a bounded number of log lines; a collaborator is audited once per commit', async () => {
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), updatedAtMs: updated + 500 });
+    expect((await w.signed('pull_request', prBody('opened', 1), 'open-1')).body).toMatchObject({ outcome: 'created' });
+    const comment = (actor: string, text: string, id: number) =>
+      JSON.stringify({
+        action: 'created',
+        installation: { id: INSTALLATION },
+        repository: { full_name: REPO, id: 1 },
+        sender: { login: actor, type: 'User' },
+        issue: { number: 7, pull_request: {} },
+        comment: { id, body: text, user: { login: actor, type: 'User' } },
+      });
+    const before = (await w.audit()).length;
+    const outsiders = 200;
+    for (let i = 0; i < outsiders; i++) {
+      // Half ask for a review, half try to approve; none has any permission on the repository.
+      const text = i % 2 === 0 ? '/yomorai review' : '/yomorai approve ' + sha(1).slice(0, 7);
+      expect((await w.signed('issue_comment', comment('stranger-' + i, text, 100 + i), 'outsider-' + i)).body).toMatchObject({ outcome: 'denied' });
+    }
+    expect((await w.audit()).length).toBe(before);
+    expect(w.workflows).toEqual([]);
+    const lines = w.logs.filter((e) => (e.event === 'review_requested' || e.event === 'approval_denied') && String(e['actor']).startsWith('stranger-'));
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.length).toBeLessThanOrEqual(RejectionCounter.LOGGED_PER_MINUTE + Math.ceil(outsiders / 100));
+    (w.ctx.clock as ManualClock).advance(60_000);
+    await w.signed('issue_comment', comment('stranger-late', '/yomorai review', 999), 'outsider-late');
+    expect(w.logs.filter((e) => e.event === 'outsider_refusals_summary')).toEqual([expect.objectContaining({ refused: outsiders })]);
+    // A collaborator below the approver threshold, refused again and again on one commit: one record.
+    for (let i = 0; i < 5; i++) {
+      const text = i % 2 === 0 ? '/yomorai review' : '/yomorai approve ' + sha(1).slice(0, 7);
+      expect((await w.signed('issue_comment', comment('dev-ada', text, 2000 + i), 'writer-' + i)).body).toMatchObject({ outcome: 'denied' });
+    }
+    const denials = (await w.audit()).filter((r) => r.action === 'approval_denied');
+    expect(denials).toEqual([expect.objectContaining({ actor: { type: 'user', id: 'dev-ada' }, target: expect.objectContaining({ prNumber: 7, sha: sha(1) }) })]);
+    // Every one of the collaborator's refusals is logged.
+    expect(w.logs.filter((e) => e['actor'] === 'dev-ada' && (e.event === 'review_requested' || e.event === 'approval_denied'))).toHaveLength(5);
   });
 });
 
@@ -427,7 +487,7 @@ describe('approval by policy and the approval checkbox under attack (AUTHZ-009, 
   it('[LIFE-020, GH-006] copies of one checkbox delivery arriving together are handled once; a failed attempt lets the redelivery through', async () => {
     await w.signed('pull_request', prBody('opened', 1), 'open-1');
     const own = w.github.commentsOn(REPO, 7).find((c) => c.authorIsBot)!;
-    const tick = edit('triage-tom', own.id, own.body, own.body.replace('- [ ] Approve', '- [x] Approve'));
+    const tick = edit('dev-ada', own.id, own.body, own.body.replace('- [ ] Approve', '- [x] Approve'));
     // GitHub is unavailable for the first attempt: answered retryably, and the delivery is not marked handled.
     w.github.failWith = new YomoraiError('provider_unavailable', 'GitHub is down', { retryable: true });
     expect((await w.signed('issue_comment', tick, 'tick-1')).status).toBe(503);
@@ -456,6 +516,27 @@ describe('approval by policy and the approval checkbox under attack (AUTHZ-009, 
     expect(await w.store.getState('delivery:comment_edited:old-0')).toBeNull();
     expect(await w.store.getState('delivery:comment_edited:recent')).toBe('handled');
     expect(await w.store.getState(installationKey(REPO))).toBe('42');
+  });
+
+  it('[LIFE-020] the scheduled run removes records of not-reviewed checks after thirty days, in bounded batches, and nothing else', async () => {
+    const clock = w.ctx.clock as ManualClock;
+    for (let i = 0; i < 7; i++) await w.store.putState(NOT_REVIEWED_KEY_PREFIX + REPO + '#' + (10 + i) + '@' + sha(i), 'open');
+    await w.store.putState('delivery:comment_edited:old', 'handled');
+    await w.store.putState(installationKey(REPO), '42');
+    clock.advance(30 * 24 * 60 * 60_000);
+    await w.store.putState(NOT_REVIEWED_KEY_PREFIX + REPO + '#99@' + sha(9), 'open');
+    // Exactly thirty days old is kept; older is removed.
+    expect(await pruneNotReviewedRecords(w.store, clock.now())).toBe(0);
+    clock.advance(1);
+    expect(await pruneNotReviewedRecords(w.store, clock.now(), { batch: 3 })).toBe(7);
+    expect(await w.store.getState(NOT_REVIEWED_KEY_PREFIX + REPO + '#10@' + sha(0))).toBeNull();
+    expect(await w.store.getState(NOT_REVIEWED_KEY_PREFIX + REPO + '#99@' + sha(9))).toBe('open');
+    expect(await w.store.getState('delivery:comment_edited:old')).toBe('handled');
+    expect(await w.store.getState(installationKey(REPO))).toBe('42');
+    // Each call is bounded: one batch of three per pass, at most the passes asked for.
+    for (let i = 0; i < 9; i++) await w.store.putState(NOT_REVIEWED_KEY_PREFIX + 'x#' + i + '@' + sha(i), 'open');
+    clock.advance(31 * 24 * 60 * 60_000);
+    expect(await pruneNotReviewedRecords(w.store, clock.now(), { batch: 3, passes: 2 })).toBe(6);
   });
 });
 

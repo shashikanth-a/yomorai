@@ -68,6 +68,13 @@ export interface WebhookContext {
   suggestions?: SuggestionCache | null;
   /** AUDIT-004: the count of rejected deliveries; absent, the one this isolate keeps. */
   rejections?: RejectionCounter;
+  /**
+   * LIFE-009, DEPLOYOPS-005: awaited once the signature has verified, before anything is read or stored; what it
+   * throws is not caught here (the API answers it: a schema that is behind is 503).
+   */
+  verified?: () => Promise<void>;
+  /** AUDIT-007: the count of refused commands and buttons from people below `write`; absent, the one this isolate keeps. */
+  outsiderRefusals?: RejectionCounter;
 }
 
 /**
@@ -96,6 +103,22 @@ export class RejectionCounter {
 }
 
 const isolateRejections = new RejectionCounter();
+const isolateOutsiderRefusals = new RejectionCounter();
+
+/**
+ * AUDIT-007: log a refused approval or request. A refusal of someone below `write` (anyone can comment or press a
+ * button on a public repository) is not audited; it is logged like a rejected delivery, a bounded number of lines
+ * a minute and a summary of each minute's count. A collaborator's refusal is logged every time.
+ */
+function logRefusal(ctx: WebhookContext, log: Logger, permission: Permission, event: string, fields: Record<string, unknown>): void {
+  if (permissionAtLeast(permission, 'write')) {
+    log.info(event, fields);
+    return;
+  }
+  const seen = (ctx.outsiderRefusals ?? isolateOutsiderRefusals).note(ctx.clock.now());
+  if (seen.previous) log.info('outsider_refusals_summary', { minute: seen.previous.minute, refused: seen.previous.count });
+  if (seen.log) log.info(event, { ...fields, permission, refusedThisMinute: seen.count });
+}
 
 /** LIFE-020: how long the record of a handled comment edit is kept: longer than GitHub offers a redelivery. */
 const DELIVERY_RECORD_TTL_MS = 7 * 24 * 60 * 60_000;
@@ -183,8 +206,10 @@ export async function handleWebhook(ctx: WebhookContext, rawBody: Uint8Array, he
     return { status: received.status, body: { ok: false, code: 'invalid_input', message: 'The delivery could not be read.', retryable: false, reason: received.reason } };
   }
 
+  if (ctx.verified) await ctx.verified();
   const { event, deliveryId } = received;
-  const log = ctx.logger.child({ deliveryId, event: received.eventName });
+  // `githubEvent`: a child's `event` field would replace the name of every line it logs.
+  const log = ctx.logger.child({ deliveryId, githubEvent: received.eventName });
   try {
     switch (event.kind) {
       case 'ignored':
@@ -421,7 +446,7 @@ async function onCommand(ctx: WebhookContext, event: Extract<WebhookEvent, { kin
       if (!(await p.agent.getPr(prNumber)) && permissionAtLeast(permission, 'write')) await refresh();
       const result = await p.agent.approve({ prNumber, sha: event.sha ?? '', actor, permission, channel: 'comment' });
       if (!result.ok) {
-        log.info('approval_denied', { repository, prNumber, actor, reason: result.reason });
+        logRefusal(ctx, log, permission, 'approval_denied', { repository, prNumber, actor, reason: result.reason });
         if (result.reason !== 'already_approved') await reply(p, repository, prNumber, actor, result.message, log);
         return ok('denied', { reason: result.reason });
       }
@@ -474,7 +499,7 @@ async function onCheckRunAction(ctx: WebhookContext, event: Extract<WebhookEvent
   const permission = await p.github.getPermission(event.repository, event.actor);
   const result = await p.agent.approve({ prNumber, sha: event.headSha, actor: event.actor, permission, channel: 'check_run' });
   if (!result.ok) {
-    log.info('approval_denied', { repository: event.repository, prNumber, actor: event.actor, reason: result.reason });
+    logRefusal(ctx, log, permission, 'approval_denied', { repository: event.repository, prNumber, actor: event.actor, reason: result.reason });
     if (result.reason !== 'already_approved') await reply(p, event.repository, prNumber, event.actor, result.message, log);
     return ok('denied', { reason: result.reason });
   }
@@ -603,7 +628,9 @@ async function requestFromGitHub(
   log: Logger,
 ): Promise<WebhookResponse> {
   const answer = await handleRequest(ctx, p, input, log);
-  log.info('review_requested', { repository: input.repository, prNumber: input.prNumber, actor: input.actor, via: input.via, outcome: answer.body.outcome, reviewId: answer.body.reviewId ?? null });
+  const fields = { repository: input.repository, prNumber: input.prNumber, actor: input.actor, via: input.via, outcome: answer.body.outcome, reviewId: answer.body.reviewId ?? null };
+  if (answer.body.outcome === 'denied') logRefusal(ctx, log, input.permission, 'review_requested', fields);
+  else log.info('review_requested', fields);
   return answer;
 }
 
@@ -737,7 +764,7 @@ async function handleTick(ctx: WebhookContext, event: Extract<WebhookEvent, { ki
   const permission = await p.github.getPermission(repository, actor);
   const result = await p.agent.approve({ prNumber, sha, actor, permission, channel: 'comment' });
   if (!result.ok) {
-    log.info('approval_denied', { repository, prNumber, actor, reason: result.reason, via: 'checkbox' });
+    logRefusal(ctx, log, permission, 'approval_denied', { repository, prNumber, actor, reason: result.reason, via: 'checkbox' });
     // The box is unticked again and the refusal explained, as for the command.
     const current = await p.agent.currentReview(prNumber);
     if (current) await publish(ctx, p, current.id, log, undefined, { comment: true });

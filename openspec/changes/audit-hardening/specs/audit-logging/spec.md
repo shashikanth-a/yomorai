@@ -30,3 +30,14 @@ ID AUDIT-006 (critical). A change that is audited when it succeeds (an API token
 #### Scenario: Two decisions at once
 - **WHEN** two maintainers approve and reject the same proposed candidate at the same moment
 - **THEN** one decision is stored with one success record, and the other request is answered 409 and audited as denied
+
+### Requirement: Refusals audited within bounds
+ID AUDIT-007. A refused approval, or a refused request from GitHub for a review, by a person whose live repository permission is below `write` SHALL NOT be audited; it SHALL be logged with individual lines bounded per minute and a summary of each minute's count. A refusal of a person with `write` or more SHALL be audited at most once per person, pull request and head SHA.
+
+#### Scenario: Refusals of people outside the repository
+- **WHEN** 200 people without write permission comment `/yomorai review` or `/yomorai approve` on a pull request within one minute
+- **THEN** each is refused, no audit record is written, at most 22 refusals are logged individually, and the next minute logs a summary of 200
+
+#### Scenario: A collaborator refused repeatedly
+- **WHEN** a person with write permission, below the approver threshold, is refused five times for one head SHA
+- **THEN** one `approval_denied` record is written, and a refusal for the pull request's next head writes one more

@@ -55,7 +55,7 @@ describe('retention', () => {
     await store.putEvidence(sampleEvidence({ id: 'ev-forever', sha256: '3'.repeat(64), expiresAt: null }));
     clock.t = T0_MS + 2 * DAY_MS;
 
-    // The first run stops after deleting a blob, before the row is marked.
+    // The first run stops after deleting a blob, before the row is marked; its records went to another sink.
     let failing = true;
     const flaky = {
       listExpiredEvidence: store.listExpiredEvidence.bind(store),
@@ -66,8 +66,9 @@ describe('retention', () => {
         await store.markEvidenceExpiredMany(ids, at);
       },
     };
-    await expect(expireEvidence({ store: flaky, blobs, now: clock.now(), limit: 10 })).rejects.toThrow('interrupted');
-    expect(await store.listAudit({})).toEqual([]);
+    const first: AuditInput[] = [];
+    await expect(expireEvidence({ store: flaky, blobs, now: clock.now(), limit: 10, audit: async (r) => void first.push(r) })).rejects.toThrow('interrupted');
+    expect(first).toHaveLength(2);
 
     failing = false;
     const sink: AuditInput[] = [];
@@ -84,5 +85,73 @@ describe('retention', () => {
     // Marking is idempotent: the first expiry date is kept.
     await store.markEvidenceExpired('ev-a', iso(clock.t + DAY_MS));
     expect(evidenceExpiredAt((await store.getEvidence('ev-a'))!)).toBe(iso(clock.t));
+  });
+
+  it('[AUDIT-006, STORE-004] wherever a run fails, no evidence is removed or marked expired without its audit record', async () => {
+    const setup = async () => {
+      const clock = {
+        t: T0_MS,
+        now(): number {
+          return this.t;
+        },
+      };
+      const store = new SqlMetadataStore(nodeSqliteDriver(':memory:'), { clock });
+      await store.migrate();
+      const blobs = new MemoryBlobStore();
+      const a = await putVerified(blobs, bytesOf('a'), 'image/png');
+      const b = await putVerified(blobs, bytesOf('b'), 'image/png');
+      const expiresAt = iso(T0_MS + DAY_MS);
+      await store.putEvidence(sampleEvidence({ id: 'ev-a', sha256: a.sha256, bytes: 1, expiresAt }));
+      await store.putEvidence(sampleEvidence({ id: 'ev-b', sha256: b.sha256, bytes: 1, expiresAt, metadata: { repository: 'acme/docs' } }));
+      clock.t = T0_MS + 2 * DAY_MS;
+      return { clock, store, blobs, hashes: [a.sha256, b.sha256] };
+    };
+    type Step = 'audit' | 'delete' | 'mark';
+    const steps: Step[] = ['audit', 'delete', 'mark'];
+    for (const failAt of steps) {
+      const { clock, store, blobs, hashes } = await setup();
+      const order: Step[] = [];
+      const fail = (step: Step) => {
+        order.push(step);
+        if (step === failAt) throw new Error('interrupted at ' + step);
+      };
+      const flakyStore = {
+        listExpiredEvidence: store.listExpiredEvidence.bind(store),
+        referencedBlobs: store.referencedBlobs.bind(store),
+        appendAudit: async (r: AuditInput) => {
+          fail('audit');
+          return store.appendAudit(r);
+        },
+        markEvidenceExpiredMany: async (ids: readonly string[], at: string) => {
+          fail('mark');
+          await store.markEvidenceExpiredMany(ids, at);
+        },
+      };
+      const flakyBlobs = {
+        delete: async (h: string) => {
+          fail('delete');
+          await blobs.delete(h);
+        },
+        deleteMany: async (hs: readonly string[]) => {
+          fail('delete');
+          await blobs.deleteMany(hs);
+        },
+      };
+      await expect(expireEvidence({ store: flakyStore, blobs: flakyBlobs, now: clock.now(), limit: 10 })).rejects.toThrow('interrupted at ' + failAt);
+      // The records come first: whatever was removed or marked, its repository's record exists.
+      expect(order[0], failAt).toBe('audit');
+      const recorded = new Set((await store.listAudit({})).filter((r) => r.action === 'evidence_expired').map((r) => r.target.repository));
+      const gone = await Promise.all(hashes.map(async (h) => !(await blobs.has(h))));
+      const marked = await Promise.all(['ev-a', 'ev-b'].map(async (id) => evidenceExpiredAt((await store.getEvidence(id))!) !== null));
+      ['acme/shop', 'acme/docs'].forEach((repository, i) => {
+        if (gone[i] || marked[i]) expect(recorded.has(repository), failAt + ' ' + repository).toBe(true);
+      });
+      if (failAt === 'audit') expect(gone.concat(marked)).toEqual([false, false, false, false]);
+      // The next run completes, and every repository has its record.
+      expect(await expireEvidence({ store, blobs, now: clock.now(), limit: 10 })).toMatchObject({ expired: 2, blobsDeleted: 2 });
+      const after = (await store.listAudit({})).filter((r) => r.action === 'evidence_expired').map((r) => r.target.repository);
+      expect(new Set(after), failAt).toEqual(new Set(['acme/shop', 'acme/docs']));
+      expect(await store.verifyAudit()).toMatchObject({ ok: true });
+    }
   });
 });

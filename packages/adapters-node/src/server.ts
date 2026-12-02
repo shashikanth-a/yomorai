@@ -141,6 +141,7 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
     cancel: async (input) => engine.coordinator.cancel(input),
     requestReview: async (input) => engine.coordinator.requestReview(input),
     resumeFromHumanAuth: async (id, who) => engine.coordinator.resumeFromHumanAuth(id, who),
+    retitle: async (pr, title) => void engine.coordinator.backfillTitle(pr, title),
   };
   const only = (name: string): void => {
     if (name !== repository) throw new YomoraiError('not_found', 'This server serves ' + repository + ' only.');

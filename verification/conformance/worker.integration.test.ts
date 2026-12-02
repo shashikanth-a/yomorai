@@ -457,15 +457,18 @@ describe('worker: webhook intake', () => {
 });
 
 describe('worker: approval', () => {
-  it('[AUTHZ-004] /yomorai approve by a user with too little permission is denied and audited; nothing starts', async () => {
+  it('[AUTHZ-004, AUDIT-007] /yomorai approve by a user with too little permission is denied, audited only for a collaborator; nothing starts', async () => {
     const review = await opened(w);
     const res = await w.deliver('issue_comment', commentPayload('triage-tom', '/yomorai approve ' + sha(1)));
     expect(res.body).toMatchObject({ ok: true, outcome: 'denied', reason: 'insufficient_permission' });
     expect(w.github.calls).toContain('getPermission');
     expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'pending_approval', approval: null });
     expect(w.workflows).toEqual([]);
+    // AUDIT-007: triage is below write; the refusal is answered, not audited. A collaborator's is.
+    expect((await w.audit()).filter((r) => r.action === 'approval_denied')).toEqual([]);
+    expect((await w.deliver('issue_comment', commentPayload('dev-ada', '/yomorai approve ' + sha(1)))).body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
     expect((await w.audit()).find((r) => r.action === 'approval_denied')).toMatchObject({
-      actor: { type: 'user', id: 'triage-tom' },
+      actor: { type: 'user', id: 'dev-ada' },
       outcome: 'denied',
       reason: 'insufficient_permission',
       target: { repository: REPO, prNumber: 7, sha: sha(1) },
@@ -2013,17 +2016,20 @@ describe('worker: re-run and starting a review from GitHub (LIFE-019, AUTHZ-010,
     expect(await w.agent.listReviews(7)).toEqual([]);
   });
 
-  it('[GH-010] the not-reviewed check is retired when the commit gets a review: marked ready, or labelled', async () => {
+  it('[GH-010, LIFE-020] the not-reviewed check is retired when the commit gets a review: marked ready, or labelled; its record goes with it', async () => {
     const notReviewed = () => w.github.checkRuns.filter((c) => c.externalId === 'yomorai:not-reviewed:7' && c.headSha === sha(1));
+    const record = (n: number) => w.store.getState('not-reviewed:' + REPO + '#7@' + sha(n));
     head(1, { isDraft: true });
     const draft = prPayload('opened', 1);
     (draft.pull_request as { draft: boolean }).draft = true;
     await w.deliver('pull_request', draft);
     expect(notReviewed()[0]).toMatchObject({ title: 'Not reviewed yet: ' + sha(1).slice(0, 7), actions: [expect.objectContaining({ label: 'Run review' })] });
+    expect(await record(1)).toBe('open');
     head();
     const ready = await w.deliver('pull_request', prPayload('ready_for_review', 1));
     expect(ready.body).toMatchObject({ outcome: 'created' });
     expect(checkOf(ready.body.reviewId!)).toMatchObject({ conclusion: 'action_required' });
+    expect(await record(1)).toBeNull();
     expect(notReviewed()).toHaveLength(1);
     expect(notReviewed()[0]).toMatchObject({ title: 'Reviewed in the Yomorai check', actions: [] });
     expect(notReviewed()[0]!.summary).toContain('/acme/shop/reviews/' + ready.body.reviewId);

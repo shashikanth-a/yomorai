@@ -72,10 +72,12 @@ export interface ExpireEvidenceResult {
 }
 
 /**
- * One run of the retention job (STORE-004, STORE-009). The expired rows are read in one query; which of their
- * blobs unexpired evidence still shares is asked in one query per chunk of hashes; the other blobs are deleted
- * in as few calls as the blob store allows; then the rows are marked in one transaction. The blobs go first,
- * so an interrupted run is simply repeated. Emits one `evidence_expired` audit record per repository touched.
+ * One run of the retention job (STORE-004, STORE-009, AUDIT-006). The expired rows are read in one query; which
+ * of their blobs unexpired evidence still shares is asked in one query per chunk of hashes. Then, in this order:
+ * one `evidence_expired` audit record per repository touched; the other blobs deleted in as few calls as the blob
+ * store allows; the rows marked in one transaction. The records go first, so no evidence is ever removed without
+ * its record: a run that fails before them deletes nothing, and a run interrupted after them is simply repeated
+ * (the repeated run writes its records again, so an interrupted expiry may be recorded twice, never not at all).
  */
 export async function expireEvidence(opts: ExpireEvidenceOptions): Promise<ExpireEvidenceResult> {
   const nowIso = new Date(opts.now).toISOString();
@@ -92,11 +94,6 @@ export async function expireEvidence(opts: ExpireEvidenceOptions): Promise<Expir
   const hashes = [...new Set(items.map((i) => i.sha256))];
   const referenced = await opts.store.referencedBlobs(hashes);
   const unreferenced = hashes.filter((h) => !referenced.has(h));
-  await deleteBlobs(opts.blobs, unreferenced);
-  await opts.store.markEvidenceExpiredMany(
-    items.map((i) => i.id),
-    nowIso,
-  );
 
   const audit = opts.audit ?? ((record: AuditInput) => opts.store.appendAudit(record));
   for (const [repository, count] of perRepository) {
@@ -109,6 +106,12 @@ export async function expireEvidence(opts: ExpireEvidenceOptions): Promise<Expir
       reason: 'retention_period_passed',
     });
   }
+
+  await deleteBlobs(opts.blobs, unreferenced);
+  await opts.store.markEvidenceExpiredMany(
+    items.map((i) => i.id),
+    nowIso,
+  );
 
   const more = (listed.length >= opts.limit && listed.length > 0) || items.length < listed.length;
   return { expired: items.length, blobsDeleted: unreferenced.length, blobsRetained: hashes.length - unreferenced.length, more };

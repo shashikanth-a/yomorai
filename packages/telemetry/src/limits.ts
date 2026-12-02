@@ -136,8 +136,20 @@ export const METADATA_FIELDS: ReadonlySet<string> = new Set([
   'advisory',
 ]);
 
-/** A label: no whitespace, so it cannot carry a sentence of prompt, page or pull-request text. */
+/** A label: no whitespace, so it cannot carry a sentence of prompt, page or pull-request text. Trace attributes and model ids. */
 const LABEL = /^[A-Za-z0-9_.:/#@+-]{1,80}$/;
+/**
+ * LIFE-017: a string value of an allowlisted field is one of our identifiers (a stage, an outcome, a rule, a
+ * classification, a viewport, an error code), never a URL, a path or a word of page text: lower case, digits and
+ * `_ . : -`, no `/`. A field that names something else has its own shape below.
+ */
+const IDENT = /^[a-z0-9][a-z0-9_.:-]{0,79}$/;
+const FIELD_SHAPES: Readonly<Record<string, RegExp>> = {
+  repository: /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/,
+  headSha: /^[0-9a-f]{7,64}$/,
+  baseSha: /^[0-9a-f]{7,64}$/,
+  reviewId: /^[a-z]{1,12}_[0-9a-z]{1,40}$/,
+};
 /** Every span and trace name under `metadata`: a fixed vocabulary, never text from a page, a pull request or a model. */
 export const METADATA_SPAN_NAME = /^(?:review|[a-z]+(?::[a-z_]+)?)$/;
 /**
@@ -150,22 +162,23 @@ const MAX_ARRAY = 64;
 
 type Scalar = number | boolean | string | null;
 
-function scalar(v: unknown): Scalar | undefined {
+function scalar(v: unknown, shape: RegExp): Scalar | undefined {
   if (v === null || typeof v === 'boolean') return v;
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
-  if (typeof v === 'string') return LABEL.test(v) ? v : undefined;
+  if (typeof v === 'string') return shape.test(v) ? v : undefined;
   return undefined;
 }
 
-function value(v: unknown): Scalar | Scalar[] | undefined {
+function value(v: unknown, key: string): Scalar | Scalar[] | undefined {
+  const shape = FIELD_SHAPES[key] ?? IDENT;
   if (Array.isArray(v)) {
     const out = v
       .slice(0, MAX_ARRAY)
-      .map(scalar)
+      .map((x) => scalar(x, shape))
       .filter((x): x is Scalar => x !== undefined);
     return out;
   }
-  return scalar(v);
+  return scalar(v, shape);
 }
 
 const opaque = (salt: string, v: unknown): string | undefined =>
@@ -182,7 +195,7 @@ export function allowlisted(record: unknown, salt = ''): Record<string, Scalar |
   const out: Record<string, Scalar | Scalar[]> = {};
   for (const [k, v] of Object.entries(record)) {
     if (!METADATA_FIELDS.has(k)) continue;
-    const kept = OPAQUE_FIELDS.has(k) ? opaque(salt, v) : value(v);
+    const kept = OPAQUE_FIELDS.has(k) ? opaque(salt, v) : value(v, k);
     if (kept !== undefined) out[k] = kept;
   }
   return Object.keys(out).length ? out : null;

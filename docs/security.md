@@ -42,8 +42,8 @@ your money. Everything below exists to keep that contained.
   passes the same validation as `/yomorai approve`: live permission at the
   approver minimum, self-approval only with `trust.allowSelfApproval`, forks
   only with `trust.forks.allow`. The approval records the channel and is
-  audited. A request from GitHub by anyone else is refused, audited and
-  answered once, and creates nothing, so a collaborator cannot make a
+  audited. A request from GitHub by anyone else is refused, answered once
+  per person and commit, and creates nothing, so a collaborator cannot make a
   re-run start, or leave reviews waiting, by pressing a button. In the
   dashboard their request creates a review that waits for a maintainer. A
   button is bound to the commit and the pull request of its check; on an older
@@ -60,12 +60,19 @@ your money. Everything below exists to keep that contained.
   comment already shows the newer commit. Only an edit of the App's own
   comment counts; a look-alike comment written by someone else, or an edit
   made by the App itself, is ignored. A refused tick is unticked again and
-  the refusal is explained and audited.
+  the refusal is explained, and audited like any refused approval.
 - The approver's repository permission is fetched live from GitHub at that
   moment. Default minimum: `maintain` on organization repositories, `admin` on
   user-owned ones (`trust.minApproverPermission` can set `write`, `maintain`
   or `admin`). Authors cannot approve their own pull requests unless
-  `trust.allowSelfApproval` is set. Denials are audited.
+  `trust.allowSelfApproval` is set.
+- Refused approvals and refused requests from GitHub are audited within
+  bounds (AUDIT-007). On a public repository anyone can comment or press a
+  button, so a refusal of someone below `write` is not audited: it is
+  logged, at most 20 lines a minute and then one per hundred, with a summary
+  of each minute's count (`outsider_refusals_summary`). A refusal of someone
+  with `write` or more is audited once per person, pull request and commit;
+  repeating it on the same commit adds no record.
 - A new push supersedes the review and invalidates its approval atomically.
 - Authorization is checked again when execution starts and at every stage
   boundary, and the publication step checks that the reviewed commit is still

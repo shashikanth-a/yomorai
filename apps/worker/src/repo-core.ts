@@ -272,6 +272,11 @@ export class RepoCore implements CoordinatorFacade, EngineCoordinator {
     return this.coordinator ? this.done(this.coordinator.requestReview(input)) : { ok: false, reason: NOT_CONFIGURED };
   }
 
+  /** DASH-011: see Coordinator.backfillTitle. */
+  async retitle(prNumber: number, title: string): Promise<void> {
+    if (this.coordinator && this.coordinator.backfillTitle(prNumber, title) > 0) await this.flush();
+  }
+
   async resumeFromHumanAuth(reviewId: string, actor: string): Promise<OpResult> {
     return this.coordinator ? this.done(this.coordinator.resumeFromHumanAuth(reviewId, actor)) : { ok: false, reason: NOT_CONFIGURED };
   }

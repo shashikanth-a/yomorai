@@ -81,6 +81,11 @@ export interface CoordinatorState {
   byTarget: Record<string, string>;
   /** Delivery ids already processed, with the outcome returned for them (and the review, for a request). */
   deliveries: Record<string, { at: number; outcome: string; reviewId?: string }>;
+  /**
+   * AUDIT-007: `${actor}:${prNumber}:${headSha}` -> when a refusal of that person for that commit was audited, so
+   * it is audited once. Bounded like `deliveries`; absent in state persisted before it existed.
+   */
+  deniedAudits?: Record<string, number>;
   /** History of publication permits: the SHA published and the PR head at that moment. */
   /** `conclusion`: the verdict a final publication carried; `enrichment`: the comment edit after it (LIFE-015). */
   publications: { reviewId: string; sha: string; headAtPublication: string; at: string; interim?: boolean; enrichment?: boolean; conclusion?: 'success' | 'failure' | 'neutral' }[];
@@ -406,14 +411,9 @@ export class Coordinator {
     if (known && !known.open) return { ok: false, reason: 'pr_closed' };
     const denial = input.approve ? this.approvalDenial(input.pr, input.actor, input.permission) : null;
     if (input.approve?.required && denial) {
-      // Nothing is created for a requester who may not approve through this channel; the refusal is audited.
-      this.audit({
-        actor: { type: 'user', id: input.actor },
-        action: 'approval_denied',
-        target: { repository: this.state.repository, prNumber: input.pr.number, sha: input.pr.headSha },
-        outcome: 'denied',
-        reason: denial.reason + ';request:' + input.approve.channel,
-      });
+      // Nothing is created for a requester who may not approve through this channel; the refusal is audited once
+      // per person and commit, and only for a collaborator (AUDIT-007).
+      this.auditDenial(input.actor, input.permission, input.pr.number, input.pr.headSha, denial.reason + ';request:' + input.approve.channel);
       return { ok: false, reason: denial.reason, message: denial.message };
     }
     if (!permissionAtLeast(input.permission, 'write')) return { ok: false, reason: 'insufficient_permission', message: 'Requesting a review needs write permission on this repository.' };
@@ -462,6 +462,33 @@ export class Coordinator {
     return null;
   }
 
+  /**
+   * AUDIT-007: audit a refused approval or request. Anyone can comment or press a button on a public repository,
+   * so a refusal of someone below `write` is not audited (the host logs it, bounded); a collaborator's refusal is
+   * audited once per person and commit, remembered in a memory bounded like the delivery memory. True when it
+   * wrote a record (the memory changed).
+   */
+  private auditDenial(actor: string, permission: Permission, prNumber: number, sha: string, reason: string): boolean {
+    if (!permissionAtLeast(permission, 'write')) return false;
+    const memory = (this.state.deniedAudits ??= {});
+    const key = actor.toLowerCase() + ':' + prNumber + ':' + sha;
+    if (memory[key] !== undefined) return false;
+    this.audit({
+      actor: { type: 'user', id: actor },
+      action: 'approval_denied',
+      target: { repository: this.state.repository, prNumber, sha },
+      outcome: 'denied',
+      reason,
+    });
+    memory[key] = this.clock.now();
+    const keys = Object.keys(memory);
+    if (keys.length > this.deliveryMemory) {
+      keys.sort((a, b) => memory[a]! - memory[b]!);
+      for (const k of keys.slice(0, keys.length - this.deliveryMemory)) delete memory[k];
+    }
+    return true;
+  }
+
   /** Record a person's approval of the review's own head and queue it; audited like every approval. */
   private grantApproval(review: Review, actor: string, permission: Permission, channel: ApprovalChannel, how: 'approve' | 'request' | 'rerun'): Approval {
     const approval: Approval = {
@@ -483,6 +510,24 @@ export class Coordinator {
       reason: 'channel:' + channel + (how === 'approve' ? '' : ';' + how),
     });
     return approval;
+  }
+
+  /**
+   * DASH-011: a title read from GitHub for a pull request whose reviews were stored without one (before titles
+   * were kept). Fills in only the reviews that have no title; an event's title stays authoritative. Returns how
+   * many reviews it changed.
+   */
+  backfillTitle(prNumber: number, title: string): number {
+    if (!title) return 0;
+    let changed = 0;
+    for (const review of Object.values(this.state.reviews)) {
+      if (review.target.prNumber === prNumber && !review.prTitle) {
+        review.prTitle = title;
+        changed++;
+      }
+    }
+    if (changed > 0) this.changed();
+    return changed;
   }
 
   /** DASH-011: a newer event's title replaces the one kept on the pull request's reviews (a renamed pull request). */
@@ -527,13 +572,9 @@ export class Coordinator {
    */
   approve(input: { prNumber: number; sha: string; actor: string; permission: Permission; channel: ApprovalChannel }): ApproveResult {
     const deny = (reason: ApprovalDenial, message: string, sha?: string): ApproveResult => {
-      this.audit({
-        actor: { type: 'user', id: input.actor },
-        action: 'approval_denied',
-        target: { repository: this.state.repository, prNumber: input.prNumber, sha: sha ?? input.sha },
-        outcome: 'denied',
-        reason,
-      });
+      // AUDIT-007: once per person and commit, and only for a collaborator; the head when the pull request is known.
+      const known = this.state.prs[String(input.prNumber)];
+      if (this.auditDenial(input.actor, input.permission, input.prNumber, sha ?? known?.headSha ?? input.sha, reason)) this.changed();
       return { ok: false, reason, message };
     };
 

@@ -19,7 +19,7 @@ ID AUTHZ-010 (critical). A request for a review of a pull request's head by a pe
 
 #### Scenario: `/yomorai review` by a collaborator
 - **WHEN** someone below the approver threshold comments `/yomorai review`, or presses Run again, Run review or GitHub's Re-run
-- **THEN** nothing is created, the refusal is audited, and one reply says who can start a review
+- **THEN** nothing is created, one reply says who can start a review, and the refusal is audited once per person and commit when the person has write permission or more (AUDIT-007)
 
 #### Scenario: The author re-runs their own pull request
 - **WHEN** the author, holding the approver threshold, requests a review of their own pull request and `trust.allowSelfApproval` is false

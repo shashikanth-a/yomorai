@@ -17,6 +17,7 @@ import { COMMENT_IMAGE_PATH, commentImageKey, serveCommentImage } from './commen
 import { appInSecrets, configurationFailure } from './app-credentials.ts';
 import { RepoAgent } from './repo-agent.ts';
 import { createSessions } from './session.ts';
+import { pruneNotReviewedRecords } from './checks.ts';
 import { pruneDeliveryRecords, type RepoAgentPort } from './webhook.ts';
 import { ReviewWorkflow } from './workflow.ts';
 
@@ -48,6 +49,7 @@ function agentPort(env: Env, repository: string): RepoAgentPort {
     cancel: (input) => call((a) => a.cancelReview(input)),
     requestReview: (input) => call((a) => a.requestReview(input)),
     resumeFromHumanAuth: (id, actor) => call((a) => a.resumeFromHumanAuth(id, actor)),
+    retitle: (pr, title) => call((a) => a.retitle(pr, title)),
     startExecution: (id, options) => call((a) => a.startExecution(id, options)),
   };
 }
@@ -216,7 +218,8 @@ export default {
 
   /**
    * STORE-004: the retention run. Evidence past its retention period is removed and the removal is audited.
-   * LIFE-020: records of handled webhook deliveries older than seven days are removed too.
+   * LIFE-020: records of handled webhook deliveries older than seven days, and of not-reviewed checks older than
+   * thirty days, are removed too.
    */
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const run = async () => {
@@ -231,7 +234,9 @@ export default {
       const retention = await runRetention({ store, blobs: evidenceOf(env), now: clock.now() });
       // LIFE-020: delivery records older than a week are no longer needed to recognise a redelivery.
       const deliveryRecords = await pruneDeliveryRecords(store, clock.now());
-      logger.info('retention_run', { ...retention, deliveryRecords });
+      // LIFE-020: records of not-reviewed checks of commits nobody reviewed within thirty days.
+      const notReviewedRecords = await pruneNotReviewedRecords(store, clock.now());
+      logger.info('retention_run', { ...retention, deliveryRecords, notReviewedRecords });
     };
     ctx.waitUntil(run());
   },

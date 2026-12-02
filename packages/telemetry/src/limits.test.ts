@@ -5,6 +5,7 @@ import {
   limitScoreExporter,
   limitSpanExporter,
   memoryExporter,
+  METADATA_FIELDS,
   METADATA_SPAN_NAME,
   metadataOnly,
   newTraceId,
@@ -174,11 +175,67 @@ describe('trace content', () => {
     });
     // A non-generation keeps allowlisted label fields of its input and output; a sentence in an allowlisted field is dropped.
     const gate = metadataOnly(
-      fullSpan({ type: 'guardrail', input: { proposed: 'intended_change', kind: 'dom', prompt: PROMPT }, output: { decided: 'inconclusive', severity: PROMPT, rules: ['R1', PROMPT] } }),
+      fullSpan({
+        type: 'guardrail',
+        input: { proposed: 'intended_change', kind: 'dom', prompt: PROMPT },
+        output: { decided: 'inconclusive', severity: PROMPT, rules: ['incomplete_evidence', PROMPT] },
+      }),
     );
     expect(gate.input).toEqual({ proposed: 'intended_change', kind: 'dom' });
-    expect(gate.output).toEqual({ decided: 'inconclusive', rules: ['R1'] });
+    expect(gate.output).toEqual({ decided: 'inconclusive', rules: ['incomplete_evidence'] });
     expect(JSON.stringify(gate)).not.toContain('Ada');
+  });
+
+  it('[LIFE-017] under metadata a URL, a path or a word of page text in any allowlisted field is dropped or replaced, never exported', () => {
+    const hostile = [
+      'https://evil.example/ada',
+      'http://x',
+      '/ada-lovelace/settings',
+      'ada-lovelace/settings',
+      'Free_while_in_beta',
+      'Welcome',
+      'javascript:alert(1)//',
+      'C:\\Users\\ada',
+      'a'.repeat(81),
+    ];
+    const spanOf = (record: Record<string, unknown>): SpanRecord =>
+      fullSpan({ type: 'span', input: record, output: record, metadata: record, modelParameters: record, trace: { name: 'x', metadata: record } });
+    for (const key of METADATA_FIELDS) {
+      for (const bad of hostile) {
+        // A relative path of exactly two segments has the shape of `owner/name`, which only `repository` accepts.
+        if (key === 'repository' && bad === 'ada-lovelace/settings') continue;
+        const m = metadataOnly(spanOf({ [key]: bad }));
+        const arrays = metadataOnly(spanOf({ [key]: [bad, bad] }));
+        for (const span of [m, arrays]) {
+          const sent = JSON.stringify([span.input, span.output, span.metadata, span.modelParameters, span.trace.metadata ?? null]);
+          // Dropped, or (a scenario) replaced by an opaque hash.
+          expect(sent, key + ' = ' + bad).not.toContain(bad.slice(0, 12));
+        }
+      }
+    }
+    // Our own identifiers still pass.
+    const ok = metadataOnly(
+      spanOf({
+        stage: 'classify',
+        viewport: 'desktop-1440',
+        verdicts: ['lcp:regressed'],
+        rules: ['environmental_cause:masked_dynamic'],
+        reviewId: 'rev_01hx3k',
+        repository: 'acme/shop',
+        headSha: 'a'.repeat(40),
+        errorCode: 'stale_review',
+      }),
+    );
+    expect(ok.metadata).toEqual({
+      stage: 'classify',
+      viewport: 'desktop-1440',
+      verdicts: ['lcp:regressed'],
+      rules: ['environmental_cause:masked_dynamic'],
+      reviewId: 'rev_01hx3k',
+      repository: 'acme/shop',
+      headSha: 'a'.repeat(40),
+      errorCode: 'stale_review',
+    });
   });
 
   it('[LIFE-017] under metadata span names come from a fixed vocabulary, never from the name, and scenario ids are opaque', () => {

@@ -238,4 +238,28 @@ describe('SqlMetadataStore', () => {
     expect((await store.getReportSummaries(['rev-old'])).get('rev-old')).toEqual(summarizeReport(regenerated));
     expect(docs).toEqual([null]);
   });
+
+  it('[STORE-007] the write-back of a summary never replaces one a concurrent save stored for a report with the same generatedAt', async () => {
+    const report = sampleReport({ reviewId: 'rev-race', findings: [sampleFinding({ classification: 'intended_change' })], evidenceGaps: [] });
+    await store.saveReport(report);
+    await driver.run('UPDATE reports SET summary = NULL WHERE review_id = ?', ['rev-race']);
+    // Between the read and the write-back, the report is saved again with the same generatedAt and other findings.
+    const newer = sampleReport({ ...report, findings: [sampleFinding({ classification: 'confirmed_regression' })], conclusion: 'failure' });
+    const batch = driver.batch.bind(driver);
+    let raced = false;
+    driver.batch = async (statements) => {
+      if (!raced && statements.some((st) => st.sql.startsWith('UPDATE reports SET summary'))) {
+        raced = true;
+        await store.saveReport(newer);
+      }
+      return batch(statements);
+    };
+    // The reader returns what it read.
+    expect((await store.getReportSummaries(['rev-race'])).get('rev-race')).toEqual(summarizeReport(report));
+    expect(raced).toBe(true);
+    driver.batch = batch;
+    const [row] = await driver.all<{ summary: string | null }>('SELECT summary FROM reports WHERE review_id = ?', ['rev-race']);
+    expect(JSON.parse(row!.summary!)).toEqual({ generatedAt: newer.generatedAt, summary: summarizeReport(newer) });
+    expect((await store.getReportSummaries(['rev-race'])).get('rev-race')).toEqual(summarizeReport(newer));
+  });
 });

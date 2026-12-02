@@ -143,6 +143,9 @@ export class RepoAgent extends Agent<Env> {
   resumeFromHumanAuth(reviewId: string, actor: string) {
     return this.core.resumeFromHumanAuth(reviewId, actor);
   }
+  retitle(prNumber: number, title: string) {
+    return this.core.retitle(prNumber, title);
+  }
   startExecution(reviewId: string, options?: StartOptions) {
     return this.core.startExecution(reviewId, options);
   }

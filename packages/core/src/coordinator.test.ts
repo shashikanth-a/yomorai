@@ -34,6 +34,19 @@ describe('review target and state machine', () => {
     expect('prTitle' in h.c.getReview(untitled.reviewId!)!).toBe(false);
   });
 
+  it("[DASH-011] a title read from GitHub fills in the reviews of its pull request stored without one, and never replaces an event's title", () => {
+    const h = harness();
+    const a = h.deliver('d1', 'opened', h.pr(7, 1));
+    const b = h.deliver('d2', 'synchronize', h.pr(7, 2));
+    const titled = h.deliver('d3', 'opened', h.pr(8, 1, { title: 'From the event' }));
+    expect(h.c.backfillTitle(7, 'From GitHub')).toBe(2);
+    expect(h.persisted()!.reviews[a.reviewId!]!.prTitle).toBe('From GitHub');
+    expect(h.c.getReview(b.reviewId!)!.prTitle).toBe('From GitHub');
+    expect(h.c.backfillTitle(8, 'Older read')).toBe(0);
+    expect(h.c.getReview(titled.reviewId!)!.prTitle).toBe('From the event');
+    expect(h.c.backfillTitle(7, '')).toBe(0);
+  });
+
   it('[LIFE-001] binds a review to repository, PR, base and head, and a new head creates a new review', () => {
     const h = harness();
     const a = h.deliver('d1', 'opened', h.pr(7, 1));
@@ -281,7 +294,7 @@ describe('re-run and approval by request (LIFE-019, AUTHZ-010)', () => {
     expect(c.listReviews(7)).toHaveLength(1);
   });
 
-  it('[AUTHZ-010] from GitHub a requester who may not approve is refused, audited, and nothing is created', () => {
+  it('[AUTHZ-010, AUDIT-007] from GitHub a requester who may not approve is refused, audited when a collaborator, and nothing is created', () => {
     const { h, first } = finished('succeeded');
     const fromGitHub = { channel: 'comment', required: true } as const;
     const before = h.c.snapshot();
@@ -290,8 +303,11 @@ describe('re-run and approval by request (LIFE-019, AUTHZ-010)', () => {
       ['tri-tom', 'triage', 'insufficient_permission'],
       ['dev-ada', 'admin', 'self_approval_not_allowed'],
     ] as const) {
+      const audited = h.audit.length;
       expect(h.c.requestReview({ pr: h.pr(7, 1), actor, permission, trigger: 'command', approve: fromGitHub })).toMatchObject({ ok: false, reason });
-      expect(h.audit.at(-1)).toMatchObject({ action: 'approval_denied', actor: { id: actor }, reason: reason + ';request:comment' });
+      // AUDIT-007: below write, the refusal is not audited.
+      if (permission === 'triage') expect(h.audit).toHaveLength(audited);
+      else expect(h.audit.at(-1)).toMatchObject({ action: 'approval_denied', actor: { id: actor }, reason: reason + ';request:comment' });
     }
     expect(h.c.listReviews(7).map((r) => r.id)).toEqual([first]);
     expect(h.c.snapshot().reviews).toEqual(before.reviews);
@@ -406,15 +422,54 @@ describe('approval', () => {
     expect(h.c.startExecution(a.reviewId!).ok).toBe(false);
   });
 
-  it('[AUTHZ-004] rejects an approver below the minimum permission and audits the denial', () => {
+  it("[AUTHZ-004, AUDIT-002] rejects an approver below the minimum permission and audits a collaborator's denial", () => {
     const h = harness();
     h.deliver('d1', 'opened', h.pr(7, 1));
     expect(h.approve(7, 1, 'tri-tom', 'triage')).toMatchObject({ ok: false, reason: 'insufficient_permission' });
     expect(h.approve(7, 1, 'wri-wes', 'write')).toMatchObject({ ok: false, reason: 'insufficient_permission' });
     expect(h.audit.filter((a) => a.action === 'approval_denied')).toEqual([
-      expect.objectContaining({ actor: { type: 'user', id: 'tri-tom' }, outcome: 'denied', reason: 'insufficient_permission', target: expect.objectContaining({ prNumber: 7, sha: sha(1) }) }),
-      expect.objectContaining({ actor: { type: 'user', id: 'wri-wes' } }),
+      expect.objectContaining({ actor: { type: 'user', id: 'wri-wes' }, outcome: 'denied', reason: 'insufficient_permission', target: expect.objectContaining({ prNumber: 7, sha: sha(1) }) }),
     ]);
+  });
+
+  it("[AUDIT-007] refusals of people below write are never audited; a collaborator's are audited once per person and commit, in a bounded memory", () => {
+    const h = harness({ policy: basePolicy() });
+    h.deliver('d1', 'opened', h.pr(7, 1));
+    const fromGitHub = { channel: 'comment', required: true } as const;
+    for (let i = 0; i < 200; i++) {
+      const permission = (['none', 'read', 'triage'] as const)[i % 3]!;
+      expect(h.c.requestReview({ pr: h.pr(7, 1), actor: 'stranger-' + i, permission, trigger: 'command', approve: fromGitHub, deliveryId: 'out-' + i })).toMatchObject({ ok: false });
+      expect(h.approve(7, 1, 'stranger-' + i, permission)).toMatchObject({ ok: false });
+      expect(h.c.approve({ prNumber: 99, sha: 'nothex', actor: 'stranger-' + i, permission, channel: 'comment' })).toMatchObject({ ok: false, reason: 'pr_not_found' });
+    }
+    expect(h.audit.filter((a) => a.action === 'approval_denied')).toEqual([]);
+    expect(h.c.snapshot().deniedAudits ?? {}).toEqual({});
+    // A refused approval alone persists the memory, so a restarted coordinator does not audit it again.
+    h.approve(7, 1, 'wri-wes', 'write');
+    expect(h.persisted()?.deniedAudits).toEqual({ ['wri-wes:7:' + sha(1)]: expect.any(Number) });
+    // A collaborator refused again and again on one commit, through every path: one record.
+    for (let i = 0; i < 5; i++) {
+      h.c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'command', approve: fromGitHub, deliveryId: 'w-' + i });
+      h.approve(7, 1, 'WRI-WES', 'write');
+      h.c.approve({ prNumber: 7, sha: sha(9).slice(0, 7), actor: 'wri-wes', permission: 'write', channel: 'comment' });
+    }
+    expect(h.audit.filter((a) => a.action === 'approval_denied')).toEqual([
+      expect.objectContaining({ actor: { type: 'user', id: 'wri-wes' }, target: expect.objectContaining({ prNumber: 7, sha: sha(1) }) }),
+    ]);
+    // A new head is a new commit: audited once more.
+    h.deliver('d2', 'synchronize', h.pr(7, 2));
+    h.approve(7, 2, 'wri-wes', 'write');
+    h.approve(7, 2, 'wri-wes', 'write');
+    expect(h.audit.filter((a) => a.action === 'approval_denied').map((a) => a.target.sha)).toEqual([sha(1), sha(2)]);
+  });
+
+  it('[AUDIT-007] the memory of audited refusals is bounded by the delivery memory', () => {
+    const h = harness();
+    const c = new Coordinator(h.c.snapshot(), basePolicy(), { clock: h.clock, ids: new SequentialIds(), audit: (r) => void h.audit.push(r), deliveryMemory: 3 });
+    c.handlePullRequestEvent({ deliveryId: 'd1', action: 'opened', pr: h.pr(7, 1) });
+    for (let i = 0; i < 10; i++) c.approve({ prNumber: 7, sha: sha(1), actor: 'writer-' + i, permission: 'write', channel: 'comment' });
+    expect(h.audit.filter((a) => a.action === 'approval_denied')).toHaveLength(10);
+    expect(Object.keys(c.snapshot().deniedAudits ?? {})).toHaveLength(3);
   });
 
   it('[AUTHZ-004] defaults to maintain on organization repositories and admin on user-owned ones; configurable down to write', () => {

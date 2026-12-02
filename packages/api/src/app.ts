@@ -151,6 +151,8 @@ const REPOSITORY_CONCURRENCY = 6;
 /** AUDIT-005: where the last walk of the audit chain is kept, and for how long it is reused. */
 const AUDIT_VERIFY_KEY = 'audit:verify';
 const AUDIT_VERIFY_TTL_MS = 10 * 60_000;
+/** AUDIT-005: the most repositories one verification request checks the caller's permission on. */
+const AUDIT_VERIFY_REPOSITORIES = 50;
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
@@ -301,8 +303,8 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
    * again by this instance (DASH-012); a schema found behind is read again on the next request.
    */
   let schemaCurrent = false;
-  const schemaGuard = async (c: Ctx, next: () => Promise<void>) => {
-    if (schemaCurrent) return next();
+  const ensureSchema = async (c: Ctx): Promise<void> => {
+    if (schemaCurrent) return;
     const status = await c.var.io.store.schemaStatus();
     if (status.upToDate) schemaCurrent = true;
     else {
@@ -311,10 +313,13 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
         expected: status.expected,
       });
     }
-    await next();
   };
-  app.use('/api/*', schemaGuard);
-  app.use('/webhooks/*', schemaGuard);
+  app.use('/api/*', async (c, next) => {
+    await ensureSchema(c);
+    await next();
+  });
+  // Webhooks: the signature is verified first (it needs no database), so an unsigned delivery is answered 401 and
+  // never learns that a migration is pending (LIFE-009, AUDIT-004); see the route below.
 
   /* ----------------------------------------------------- authentication */
 
@@ -456,6 +461,8 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
   /* -------------------------------------------------------------- views */
 
   const titles = new Map<string, { at: number; pr: PullRequestInfo | null }>();
+  /** DASH-011: pull requests whose title one request may ask GitHub for; the rest wait for a later request. */
+  const TITLE_LOOKUPS = 10;
   /** Pull-request data from the host, remembered for a few seconds so a list does not ask once per row. */
   async function pullRequest({ host }: Io, repository: string, prNumber: number): Promise<PullRequestInfo | null> {
     if (!host.pullRequest) return null;
@@ -475,14 +482,29 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
 
   /**
    * DASH-011: the list rows of these reviews with a constant number of store reads: one for the summaries of their
-   * reports (STORE-007), whatever the number of reviews. GitHub is asked only for a review that has no stored title,
-   * once per pull request. `report` is the report of a single review when the caller has read it already.
+   * reports (STORE-007), whatever the number of reviews. GitHub is asked only for a review that has no stored title
+   * (stored before titles were kept), once per pull request and for at most TITLE_LOOKUPS pull requests a request;
+   * a title found is kept on that pull request's reviews, so it is asked for once. Rows beyond the cap show no title
+   * until a later request. `report` is the report of a single review when the caller has read it already.
    */
   async function summarize(io: Io, reviews: readonly Review[], a: Access, config: StoredConfig | null, report?: ReviewReport | null): Promise<ReviewSummary[]> {
     if (reviews.length === 0) return [];
     const reports = report !== undefined ? new Map(report ? [[reviews[0]!.id, summarizeReport(report)]] : []) : await io.store.getReportSummaries(reviews.map((r) => r.id));
-    const untitled = [...new Set(reviews.filter((r) => !r.prTitle).map((r) => r.target.prNumber))];
+    const untitled = [...new Set(reviews.filter((r) => !r.prTitle && r.target.repository === a.repository).map((r) => r.target.prNumber))].slice(0, TITLE_LOOKUPS);
     const prs = new Map(await mapLimit(untitled, 6, async (n) => [n, await pullRequest(io, a.repository, n)] as const));
+    const found = [...prs].filter(([, pr]) => Boolean(pr?.title));
+    if (found.length > 0) {
+      const c = io.host.coordinator(a.repository);
+      if (c.retitle) {
+        await mapLimit(found, 6, async ([n, pr]) => {
+          try {
+            await c.retitle!(n, pr!.title);
+          } catch (error) {
+            baseHost.logger.warn('title_not_kept', { repository: a.repository, prNumber: n, error: error instanceof Error ? error.message : String(error) });
+          }
+        });
+      }
+    }
     // CLI-010: a local review has no pull request; its branch and commit subject name it instead.
     const sources = io.host.reviewSources ? await io.host.reviewSources(reviews) : reviews.map(() => null);
     const selfApproval = config?.config.trust.allowSelfApproval ?? false;
@@ -1088,18 +1110,20 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
   app.get('/api/audit/verify', async (c) => {
     const { store, host } = c.var.io;
     const identity = c.get('identity');
-    const names = identity.via === 'token' ? [identity.tokenRepository!] : await host.repositories(identity);
+    // Bounded: the first AUDIT_VERIFY_REPOSITORIES repositories the caller can see, six at a time, stopping at the
+    // first where they are a maintainer.
+    const names = (identity.via === 'token' ? [identity.tokenRepository!] : await host.repositories(identity)).slice(0, AUDIT_VERIFY_REPOSITORIES);
     let maintainer = false;
-    for (const repository of names) {
-      if (
-        await access(c, repository, MAINTAIN).then(
-          () => true,
-          () => false,
-        )
-      ) {
-        maintainer = true;
-        break;
-      }
+    for (let i = 0; i < names.length && !maintainer; i += REPOSITORY_CONCURRENCY) {
+      const checked = await Promise.all(
+        names.slice(i, i + REPOSITORY_CONCURRENCY).map((repository) =>
+          access(c, repository, MAINTAIN).then(
+            () => true,
+            () => false,
+          ),
+        ),
+      );
+      maintainer = checked.includes(true);
     }
     if (!maintainer) throw forbidden('Verifying the audit log needs maintainer permission (or an API token with the "approve" scope) on a repository this deployment serves.');
     const cached = await store.getState(AUDIT_VERIFY_KEY);
@@ -1362,7 +1386,8 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     if (!host.handleWebhook) throw notFound('This deployment does not receive webhooks.');
     // The exact bytes: the signature covers them, and it is checked before anything is parsed (LIFE-009).
     const raw = new Uint8Array(await c.req.arrayBuffer());
-    const result = await host.handleWebhook(raw, c.req.raw.headers);
+    // DEPLOYOPS-005: the schema is checked once the signature has verified, before the delivery is handled.
+    const result = await host.handleWebhook(raw, c.req.raw.headers, { verified: () => ensureSchema(c) });
     return c.json(result.body as Record<string, unknown>, result.status as 200);
   });
 

@@ -666,6 +666,27 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     expect(await store.verifyAudit()).toEqual({ ok: true, records: 6 });
   });
 
+  it('[AUDIT-006] a configuration version saved by several calls at once, also from separate store instances, is audited once; other content is refused unaudited', async () => {
+    const one = await migrated();
+    const two = new SqlMetadataStore(raw, { clock });
+    const config = RepoConfig.parse(sampleConfig());
+    const other = RepoConfig.parse(sampleConfig({ trust: { minApproverPermission: 'write' } }));
+    const save = (store: SqlMetadataStore, c: RepoConfig) => store.saveConfig('acme/shop', 'cfg-race', c, 'maint-mia', auditInput({ action: 'config_changed' }));
+    // Every save passed the up-front content check before any of them inserted.
+    const results = await Promise.allSettled([save(one, config), save(two, config), save(one, config), save(two, config)]);
+    expect(results.map((r) => (r.status === 'rejected' ? String(r.reason) : r.status))).toEqual(['fulfilled', 'fulfilled', 'fulfilled', 'fulfilled']);
+    expect((await one.listAudit({})).filter((r) => r.action === 'config_changed')).toHaveLength(1);
+    // Saved again later with the same content: accepted, changes nothing, writes no record.
+    await save(two, config);
+    expect((await one.listAudit({})).filter((r) => r.action === 'config_changed')).toHaveLength(1);
+    // Other content for the version loses, whether it is caught up front or by the insert.
+    const differs = await Promise.allSettled([save(one, other), save(two, other)]);
+    expect(differs.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+    expect((await one.listAudit({})).filter((r) => r.action === 'config_changed')).toHaveLength(1);
+    expect(await one.verifyAudit()).toEqual({ ok: true, records: 1 });
+    expect((await one.getConfig('acme/shop', 'cfg-race'))!.config).toEqual(config);
+  });
+
   it('[AUDIT-006, TESTGEN-004] a decision applies only from the state it was made in; of concurrent decisions exactly one lands, with one record', async () => {
     const one = await migrated();
     const two = new SqlMetadataStore(raw, { clock });

@@ -503,8 +503,12 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         const report = readDoc(ReviewReport, row.doc, 'review report');
         const stored: StoredReportSummary = { generatedAt: report.generatedAt, summary: summarizeReport(report) };
         out.set(row.review_id, stored.summary);
-        // Only over the report it was made from: a report saved since carries its own summary.
-        backfill.push({ sql: 'UPDATE reports SET summary = ? WHERE review_id = ? AND generated_at = ?', params: [JSON.stringify(stored), row.review_id, report.generatedAt] });
+        // Only over what was read: a report saved since (even with the same generatedAt) carries its own summary,
+        // which this write must not replace, so it applies only while the summary is still the one read.
+        backfill.push({
+          sql: 'UPDATE reports SET summary = ? WHERE review_id = ? AND generated_at = ? AND summary IS ?',
+          params: [JSON.stringify(stored), row.review_id, report.generatedAt, row.summary],
+        });
       }
     }
     if (backfill.length > 0) {
@@ -700,8 +704,11 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         }
       } catch (error) {
         if (error instanceof YomoraiError) throw error;
-        // A refused change (a unique key taken) is not a race with another writer: trying again cannot help.
-        if (error instanceof Error && /constraint/i.test(error.message)) throw error;
+        // A refused change (a unique key taken) is not a race with another writer: trying again cannot help. The
+        // exception is the record's own sequence number: another writer appended an identical record (same input,
+        // same moment, same previous hash) first, so this one's condition on the head matched theirs; the
+        // transaction was rolled back and is tried again on the new head.
+        if (error instanceof Error && /constraint/i.test(error.message) && !/audit_log\.seq/.test(error.message)) throw error;
         lastError = error;
       }
     }
@@ -820,7 +827,11 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       },
     ];
     if (audit) {
-      await this.appendAuditWith(audit, insert);
+      // AUDIT-006: audited only by the save that inserted the version. A save that lost a race to the same version
+      // writes no record: the same content was saved by the other one (and audited there), other content is refused.
+      const guard = { sql: 'NOT EXISTS (SELECT 1 FROM repo_config_versions WHERE repository = ? AND version = ?)', params: [repository, version] };
+      if ((await this.appendAuditWith(audit, insert, guard)) !== null) return;
+      if (await differs()) throw conflict();
       return;
     }
     const [result] = await this.db.batch(insert(UNAUDITED.sql, UNAUDITED.params));

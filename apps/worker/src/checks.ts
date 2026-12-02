@@ -108,7 +108,30 @@ export function prOfNotReviewedCheck(externalId: string): number | null {
   const m = /^yomorai:not-reviewed:([1-9][0-9]{0,8})$/.exec(externalId);
   return m ? Number(m[1]) : null;
 }
-const notReviewedKey = (repository: string, prNumber: number, headSha: string) => 'not-reviewed:' + repository + '#' + prNumber + '@' + headSha;
+/** LIFE-020: the key prefix of the records of open not-reviewed checks in host state. */
+export const NOT_REVIEWED_KEY_PREFIX = 'not-reviewed:';
+const notReviewedKey = (repository: string, prNumber: number, headSha: string) => NOT_REVIEWED_KEY_PREFIX + repository + '#' + prNumber + '@' + headSha;
+/**
+ * LIFE-020: how long the record of an open not-reviewed check is kept. A commit first reviewed later than this
+ * keeps its old not-reviewed check as it was (its Run review button then starts the review that already exists).
+ */
+const NOT_REVIEWED_RECORD_TTL_MS = 30 * 24 * 60 * 60_000;
+
+/**
+ * LIFE-020: the scheduled run removes not-reviewed check records older than thirty days, in bounded batches, so
+ * commits that are never reviewed do not accumulate host state. Returns how many it removed.
+ */
+export async function pruneNotReviewedRecords(store: Pick<MetadataStore, 'pruneState'>, nowMs: number, opts: { batch?: number; passes?: number } = {}): Promise<number> {
+  const batch = opts.batch ?? 500;
+  const before = new Date(nowMs - NOT_REVIEWED_RECORD_TTL_MS).toISOString();
+  let removed = 0;
+  for (let pass = 0; pass < (opts.passes ?? 10); pass++) {
+    const n = await store.pruneState(NOT_REVIEWED_KEY_PREFIX, before, batch);
+    removed += n;
+    if (n < batch) break;
+  }
+  return removed;
+}
 
 /**
  * What a check run of this App is, by its name and external id: a review's check (Run again, GitHub's Re-run), the
@@ -175,7 +198,8 @@ async function retireNotReviewedCheck(github: GitHubPort, store: MetadataStore, 
     summary: check.summary,
     actions: [],
   });
-  await store.putState(key, 'retired');
+  // Retired: nothing more to do for this commit, so the record goes (LIFE-020).
+  await store.deleteState(key);
 }
 
 /** The title of a finished review's check once its commit was reviewed again (LIFE-019). */

@@ -14,7 +14,7 @@ ID STORE-001. Structured metadata SHALL be stored in the customer's database (D1
 - **THEN** metadata is written to a local SQLite file and evidence to a local directory
 
 ### Requirement: Content-addressed integrity
-ID STORE-002 (critical). Each evidence object SHALL be stored under its SHA-256 content hash, and every finding SHALL reference evidence by hash; when evidence is read for display or reporting, its hash SHALL be verified, and mismatches SHALL mark dependent findings `evidence_integrity_failed`.
+ID STORE-002 (critical). Each evidence object SHALL be stored under its SHA-256 content hash, and every finding SHALL reference evidence by hash; when evidence content is read for display, reporting or export, its hash SHALL be verified, and mismatches SHALL mark dependent findings `evidence_integrity_failed`. Statuses in evidence listings MAY come from the hash the object store attests (STORE-008).
 
 #### Scenario: Tampered screenshot
 - **WHEN** a stored screenshot's bytes no longer match its hash

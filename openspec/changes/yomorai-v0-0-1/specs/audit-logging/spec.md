@@ -7,7 +7,7 @@ Records security-relevant actions in an append-only, tamper-evident log that cus
 ## ADDED Requirements
 
 ### Requirement: Audited events
-ID AUDIT-001 (critical). Yomorai SHALL write an audit record for approval granted, denied and revoked; execution started, completed and failed; cancellation; publication; credential access (profile load, decrypt); configuration change; blocked navigation and blocked production requests; and test-candidate approval and export.
+ID AUDIT-001 (critical). Yomorai SHALL write an audit record for approval granted, denied (within the bounds of AUDIT-007) and revoked; execution started, completed and failed; cancellation; publication; credential access (profile load, decrypt); configuration change; blocked navigation and blocked production requests; and test-candidate approval and export.
 
 #### Scenario: Credential load audited
 - **WHEN** an execution loads an authenticated profile

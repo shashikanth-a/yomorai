@@ -58,6 +58,11 @@ export interface CoordinatorFacade {
   cancel(input: { reviewId: string; reason: string; actor: { type: 'user' | 'system' | 'github_app'; id: string } }): Promise<OpResult>;
   requestReview(input: RequestReviewInput): Promise<RequestReviewResult>;
   resumeFromHumanAuth(reviewId: string, actor: string): Promise<OpResult>;
+  /**
+   * DASH-011: keep a title read from GitHub on the pull request's reviews that have none (reviews stored before
+   * titles were kept), so it is asked for once. Absent where reviews cannot be changed (a read-only repository).
+   */
+  retitle?(prNumber: number, title: string): Promise<void>;
 }
 
 export interface StoredConfig {
@@ -133,8 +138,12 @@ export interface ApiHost {
   reviewSources?(reviews: readonly Review[]): Promise<(LocalSource | null)[]>;
   /** Details of a pending human login (AUTH-002). */
   humanAuth?(repository: string, reviewId: string): Promise<ReviewDetail['humanAuth']>;
-  /** GitHub webhook intake. The body is passed exactly as received; the host verifies the signature first (LIFE-009). */
-  handleWebhook?(rawBody: Uint8Array, headers: Headers): Promise<{ status: number; body: unknown }>;
+  /**
+   * GitHub webhook intake. The body is passed exactly as received; the host verifies the signature first (LIFE-009).
+   * `verified` is awaited once the signature has verified and before anything is read or stored; what it throws
+   * is the answer (a schema that is behind, DEPLOYOPS-005), so a forged delivery is refused before it.
+   */
+  handleWebhook?(rawBody: Uint8Array, headers: Headers, opts?: { verified?: () => Promise<void> }): Promise<{ status: number; body: unknown }>;
   /** Dashboard sign-in routes under `/auth/`. Return null for a path the host does not serve. */
   handleAuth?(request: Request): Promise<Response | null>;
   /** WebSocket upgrade of the events route, on hosts that support it. */

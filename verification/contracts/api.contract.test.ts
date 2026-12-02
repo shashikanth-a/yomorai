@@ -163,6 +163,7 @@ async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: numbe
       cancel: (input) => after(c.cancel(input)),
       requestReview: (input) => after(c.requestReview(input)),
       resumeFromHumanAuth: (id, actor) => after(c.resumeFromHumanAuth(id, actor)),
+      retitle: (pr, title) => after(void c.backfillTitle(pr, title)),
     };
   };
   const ledger = new BudgetLedger();
@@ -541,7 +542,7 @@ describe('API contract: who may do what', () => {
     expect(w.coordinator.getReview(w.reviewId)!.approval!.channel).toBe('cli');
   });
 
-  it("[AUTHZ-004] approval with a wrong SHA, too little permission, or by the author returns the coordinator's reason and audits a denial", async () => {
+  it("[AUTHZ-004, AUDIT-007] approval with a wrong SHA, too little permission, or by the author returns the coordinator's reason and audits a collaborator's denial", async () => {
     const cases: [string, string, number, string, string][] = [
       ['maint-mia', sha(2), 409, 'sha_mismatch', 'stale_review'],
       ['triage-tom', sha(1), 403, 'insufficient_permission', 'not_authorized'],
@@ -561,10 +562,10 @@ describe('API contract: who may do what', () => {
     }
     expect(w.coordinator.getReview(w.reviewId)).toMatchObject({ state: 'pending_approval', approval: null });
     const denied = (await auditOf(w)).filter((r) => r.action === 'approval_denied');
+    // AUDIT-007: triage is below write; that refusal is answered but not audited.
     expect(denied.map((r) => [r.actor.id, r.reason, r.outcome]).sort()).toEqual([
       ['dev-ada', 'self_approval_not_allowed', 'denied'],
       ['maint-mia', 'sha_mismatch', 'denied'],
-      ['triage-tom', 'insufficient_permission', 'denied'],
       ['writer-wes', 'insufficient_permission', 'denied'],
     ]);
     expect((await w.call('maint-mia', 'POST', '/api/reviews/' + w.reviewId + '/approve', { sha: 'xyz' })).status).toBe(422);
@@ -638,6 +639,34 @@ describe('API contract: who may do what', () => {
     await w.settled();
     const second = await json<{ ok: boolean; records: number; checkedAt: string }>(await w.call(null, 'GET', '/api/audit/verify', undefined, { authorization: 'Bearer ' + release.secret }));
     expect(second).toEqual({ ok: true, records: first.records + 2, checkedAt: iso(w.clock.now()) });
+  });
+
+  it('[AUDIT-005] the maintainer check of a verification is bounded: fifty repositories at most, six at a time, stopping at the first that grants it', async () => {
+    const names = Array.from({ length: 200 }, (_, i) => 'acme/r' + String(i).padStart(3, '0'));
+    let inFlight = 0;
+    let most = 0;
+    const asked: string[] = [];
+    let maintainOf = new Set<string>();
+    w.host.repositories = async () => names;
+    w.host.permissionFor = async (_identity, repository) => {
+      asked.push(repository);
+      most = Math.max(most, ++inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight--;
+      return maintainOf.has(repository) ? 'maintain' : 'read';
+    };
+    // A reader of 200 repositories: refused after checking fifty, never more than six at once.
+    const refused = await w.call('reader-rae', 'GET', '/api/audit/verify');
+    expect(refused.status).toBe(403);
+    expect(new Set(asked).size).toBe(50);
+    expect(asked.every((r) => names.indexOf(r) < 50)).toBe(true);
+    expect(most).toBeLessThanOrEqual(6);
+    // A maintainer of the eighth: the checks stop with the batch that found it.
+    asked.length = 0;
+    maintainOf = new Set([names[7]!]);
+    const allowed = await w.call('reader-rae', 'GET', '/api/audit/verify');
+    expect(allowed.status).toBe(200);
+    expect(asked.filter((r) => r !== 'acme/shop').length).toBeLessThanOrEqual(12);
   });
 });
 
@@ -978,17 +1007,30 @@ describe('API contract: spend, settings and memory', () => {
 });
 
 describe('API contract: operations', () => {
-  it('[DEPLOYOPS-005] with the schema one migration behind, API routes and webhooks answer 503 while /healthz answers', async () => {
+  it('[DEPLOYOPS-005, LIFE-009] with the schema one migration behind, API routes and signed webhooks answer 503 while /healthz answers; an unsigned webhook is still 401', async () => {
     await closeWorld(w);
     w = await world({ migrations: [...MIGRATIONS, { version: MIGRATIONS.length + 1, name: 'next', statements: [] }] });
     let webhooks = 0;
-    w.host.handleWebhook = async () => ({ status: 200, body: { ok: true, n: ++webhooks } });
+    let verifiedCalls = 0;
+    // As the Worker's intake does: the signature first, then what the API asks to run once it verified.
+    w.host.handleWebhook = async (_raw, headers, opts) => {
+      if (headers.get('x-hub-signature-256') !== 'sha256=good') return { status: 401, body: { ok: false, reason: 'signature_mismatch' } };
+      verifiedCalls++;
+      await opts?.verified?.();
+      return { status: 200, body: { ok: true, n: ++webhooks } };
+    };
+    // LIFE-009, AUDIT-004: a forged delivery is refused for its signature, without learning that a migration is pending.
+    const forged = await w.app.request('http://yomorai.test/webhooks/github', { method: 'POST', headers: { 'x-hub-signature-256': 'sha256=00' }, body: '{}' });
+    expect(forged.status).toBe(401);
+    expect(verifiedCalls).toBe(0);
+    const signed = await w.app.request('http://yomorai.test/webhooks/github', { method: 'POST', headers: { 'x-hub-signature-256': 'sha256=good' }, body: '{}' });
+    expect(signed.status).toBe(503);
+    expect(await errorOf(signed)).toMatchObject({ code: 'schema_out_of_date', retryable: true });
     for (const [user, method, path] of [
       ['maint-mia', 'GET', '/api/me'],
       [null, 'GET', '/api/repos'],
       ['maint-mia', 'GET', '/api/reviews/' + w.reviewId],
       ['maint-mia', 'POST', '/api/reviews/' + w.reviewId + '/approve'],
-      [null, 'POST', '/webhooks/github'],
     ] as const) {
       const res = await w.call(user, method, path, method === 'POST' ? { sha: sha(1) } : undefined);
       expect(res.status, path).toBe(503);
@@ -1098,7 +1140,7 @@ async function titledReviews(w: World, n: number, firstPr = 100): Promise<{ ids:
 }
 
 describe('API contract: bounded reads (DASH-011, STORE-007)', () => {
-  it('[DASH-011, STORE-007] 25 reviews are listed with three store reads and no GitHub call, showing what their reports say', async () => {
+  it('[DASH-011, STORE-007] 25 reviews are listed with two store reads and no GitHub call, showing what their reports say', async () => {
     const { ids, reports } = await titledReviews(w, 25);
     const lookups: number[] = [];
     const pullRequest = w.host.pullRequest!;
@@ -1118,8 +1160,8 @@ describe('API contract: bounded reads (DASH-011, STORE-007)', () => {
       expect(item).toMatchObject({ prTitle: 'Change number ' + item.prNumber, conclusion: s.conclusion, findings: s.findings, evidenceCompleteness: s.evidenceCompleteness, costUsd: s.costUsd });
     }
     const timing = timingOf(res);
-    // The schema check, the page of reviews and the summaries of their reports.
-    expect(timing.store).toBeLessThanOrEqual(3);
+    // The schema check is cached: the page of reviews and the summaries of their reports.
+    expect(timing.store).toBe(2);
     expect(timing.github).toBe(0);
     expect(lookups).toEqual([]);
     expect(statements.filter((sql) => /\bFROM reports\b/.test(sql) && !/summary/.test(sql))).toEqual([]);
@@ -1149,6 +1191,44 @@ describe('API contract: bounded reads (DASH-011, STORE-007)', () => {
     expect(page.items.every((r) => r.prTitle === 'Round the primary button')).toBe(true);
     expect(lookups.sort()).toEqual([7, 8]);
     expect(timingOf(res).github).toBe(2);
+  });
+
+  it('[DASH-011] a title read from GitHub is kept on the reviews of its pull request, so the next request asks GitHub nothing; one request asks for at most ten', async () => {
+    // Twelve pull requests whose reviews were stored without a title (before this release), plus pull request 7's.
+    for (let pr = 20; pr < 32; pr++) {
+      w.clock.advance(1000);
+      w.coordinator.handlePullRequestEvent({ deliveryId: 'old-' + pr, action: 'opened', pr: snapshot(pr, 1, 100 + pr) });
+    }
+    await w.settled();
+    const lookups: number[] = [];
+    const pullRequest = w.host.pullRequest!;
+    w.host.pullRequest = async (repository, prNumber) => (lookups.push(prNumber), pullRequest(repository, prNumber));
+    const list = async () => {
+      // A fresh API each time: no title is remembered between requests except in the store.
+      const res = await createApi(w.host).request('http://yomorai.test/api/repos/acme/shop/reviews?limit=50', { headers: { 'x-test-user': 'maint-mia' } });
+      await w.settled();
+      return { res, page: await json<Page<ReviewSummary>>(res) };
+    };
+    const first = await list();
+    expect(first.page.items).toHaveLength(13);
+    expect(new Set(lookups).size).toBe(lookups.length);
+    expect(lookups).toHaveLength(10);
+    expect(timingOf(first.res).github).toBe(10);
+    // Rows beyond the cap show no title yet.
+    expect(first.page.items.filter((r) => r.prTitle === null)).toHaveLength(3);
+    const stored = (await w.store.listReviews({ repository: 'acme/shop', limit: 50 })).items;
+    expect(stored.filter((r) => lookups.includes(r.target.prNumber)).every((r) => r.prTitle === 'Round the primary button')).toBe(true);
+
+    lookups.length = 0;
+    const second = await list();
+    expect(lookups).toHaveLength(3);
+    expect(second.page.items.every((r) => r.prTitle === 'Round the primary button')).toBe(true);
+
+    lookups.length = 0;
+    const third = await list();
+    expect(lookups).toEqual([]);
+    expect(timingOf(third.res).github).toBe(0);
+    expect(third.page.items.every((r) => r.prTitle === 'Round the primary button')).toBe(true);
   });
 
   it('[STORE-007, DASH-011] a report stored before summaries were kept is listed with the same values, and its summary is stored by that read', async () => {

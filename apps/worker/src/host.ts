@@ -137,6 +137,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       minApproverPermission: () => agent.minApproverPermission(),
       requestReview: async (input) => (await ensure(repository)).agent.requestReview(input),
       resumeFromHumanAuth: (id, actor) => agent.resumeFromHumanAuth(id, actor),
+      ...(agent.retitle ? { retitle: (pr: number, title: string) => agent.retitle!(pr, title) } : {}),
       async approve(input) {
         const e = await ensure(repository);
         const result = await e.agent.approve(input);
@@ -408,10 +409,11 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       });
     },
 
-    async handleWebhook(rawBody, headers) {
+    async handleWebhook(rawBody, headers, opts) {
       const secret = p.settings.GITHUB_WEBHOOK_SECRET ?? '';
       return handleWebhook(
         {
+          ...(opts?.verified ? { verified: opts.verified } : {}),
           secret,
           store,
           clock,
