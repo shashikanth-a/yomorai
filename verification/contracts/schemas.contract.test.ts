@@ -21,6 +21,9 @@ import {
   VisualModelOutput,
   parseRepoConfig,
   BUILTIN_VIEWPORTS,
+  concreteOrigins,
+  hostedConfigIssues,
+  originMatches,
 } from '@yomorai/schemas';
 import { HASH_1, SHA_A, SHA_B, sampleConfig, sampleMetadata, sampleObservation, sampleTarget } from '../../packages/schemas/src/testing.ts';
 
@@ -284,6 +287,77 @@ describe('configuration validation', () => {
     const cfg = sampleConfig();
     cfg.environments.production.discovery = [{ type: 'static', url: 'https://other.example.org' }];
     expect(issues(cfg)[0]).toContain('outside the production origin allowlist');
+  });
+
+  it('[DEPLOY-007] accepts a preview origin pattern of one wildcard label over a host of at least two labels', () => {
+    const cfg = sampleConfig();
+    cfg.environments.preview.origins = ['https://*.shop.pages.dev', 'https://preview.example.com'];
+    expect(issues(cfg)).toEqual([]);
+    for (const bad of [
+      'https://*.dev',
+      'https://*',
+      'https://*.*.pages.dev',
+      'https://a*.shop.pages.dev',
+      'http://*.shop.pages.dev',
+      'https://*.shop.pages.dev:8443',
+      'https://*.shop.pages.dev/',
+      'https://*.Shop.pages.dev',
+      'https://**.shop.pages.dev',
+    ]) {
+      cfg.environments.preview.origins = [bad];
+      expect(
+        issues(cfg).some((i) => i.startsWith('environments.preview.origins.0')),
+        bad,
+      ).toBe(true);
+    }
+  });
+
+  it('[DEPLOY-007] rejects a pattern among the production origins, naming the field', () => {
+    const cfg = sampleConfig();
+    cfg.environments.production.origins = ['https://app.example.com', 'https://*.example.com'];
+    expect(issues(cfg)).toEqual([expect.stringMatching(/^environments\.production\.origins\.1: production origins must be exact/)]);
+    // An auth profile is exact too, and a preview profile is accepted on a host its pattern matches.
+    const preview = sampleConfig();
+    preview.environments.preview.origins = ['https://*.shop.pages.dev'];
+    const profile = { mode: 'human_assisted' as const, environment: 'preview' as const, origins: ['https://main.shop.pages.dev'] };
+    expect(issues({ ...preview, authProfiles: { sso: profile } })).toEqual([]);
+    expect(issues({ ...preview, authProfiles: { sso: { ...profile, origins: ['https://*.shop.pages.dev'] } } }).length).toBeGreaterThan(0);
+    expect(issues({ ...preview, authProfiles: { sso: { ...profile, origins: ['https://a.b.shop.pages.dev'] } } })[0]).toContain('is not in the preview allowlist');
+  });
+
+  it('[DEPLOY-007] matches one DNS label exactly, and gives the browser exact origins only', () => {
+    const p = 'https://*.shop.pages.dev';
+    expect(originMatches('https://3f2a1b9c.shop.pages.dev', p)).toBe(true);
+    expect(originMatches('https://feature-x.shop.pages.dev', p)).toBe(true);
+    for (const o of [
+      'https://shop.pages.dev',
+      'https://a.b.shop.pages.dev',
+      'https://evilshop.pages.dev',
+      'https://shop.pages.dev.evil.example',
+      'https://x.shop.pages.dev.evil.example',
+      'http://x.shop.pages.dev',
+      'https://x.shop.pages.dev:8443',
+      'https://X.shop.pages.dev',
+      'https://*.shop.pages.dev',
+      'https://x.shop.pages.dev/',
+      'https://-x.shop.pages.dev',
+    ])
+      expect(originMatches(o, p), o).toBe(false);
+    expect(originMatches('https://app.example.com', 'https://app.example.com')).toBe(true);
+    expect(originMatches('https://x.app.example.com', 'https://app.example.com')).toBe(false);
+    expect(concreteOrigins([p, 'https://preview.example.com'], 'https://3f2a1b9c.shop.pages.dev/pr-7')).toEqual(['https://preview.example.com', 'https://3f2a1b9c.shop.pages.dev']);
+    expect(concreteOrigins([p], 'https://evilshop.pages.dev')).toEqual([]);
+    expect(concreteOrigins([p])).toEqual([]);
+  });
+
+  it('[DEPLOY-008] a hosted deployment refuses a static preview without a build identifier path, naming the fix', () => {
+    const cfg = sampleConfig();
+    cfg.environments.preview.discovery = [{ type: 'github-deployments' }, { type: 'static', url: 'https://preview.example.com' }];
+    const parsed = RepoConfig.parse(cfg);
+    expect(hostedConfigIssues(parsed)).toEqual([{ path: 'environments.preview.discovery.1', message: expect.stringContaining('environments.preview.readiness.buildIdPath') }]);
+    expect(hostedConfigIssues(RepoConfig.parse({ ...cfg, environments: { ...cfg.environments, preview: { ...cfg.environments.preview, readiness: { buildIdPath: '/build-id' } } } }))).toEqual([]);
+    // Production may be static without one: its commit is only compared with the base, never required.
+    expect(hostedConfigIssues(RepoConfig.parse(sampleConfig()))).toEqual([]);
   });
 
   it('[AUTHZ-001, AUTHZ-005] has no setting that authorizes a review without approval', () => {

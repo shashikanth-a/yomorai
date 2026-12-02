@@ -36,22 +36,82 @@ Errors with the codes `invalid_config`, `invalid_input`, `not_authorized`,
 yomorai init [--dir <dir>] [--force] [--repo owner/name]
 ```
 
-Writes a commented starter `yomorai.config.yaml` (with placeholder origins to
-edit) and `.yomorai/project.json`. Refuses to overwrite an existing
+Writes a commented starter `yomorai.config.yaml` and `.yomorai/project.json`,
+and says what it detected and where from. Refuses to overwrite an existing
 configuration without `--force` (exit 2).
 
+- **A Cloudflare Pages project** is detected from a
+  `wrangler pages deploy ... --project-name <name>` in the `package.json`
+  scripts, or from `pages_build_output_dir` in `wrangler.toml` (or
+  `wrangler.json[c]`). The configuration then has `cloudflare-pages` discovery
+  for that project and the preview origin `https://*.<project>.pages.dev`.
+  `wrangler pages project list --json`, when Wrangler is installed and signed
+  in, gives the project's real `pages.dev` host and its custom domains, which
+  become the production origins (the `pages.dev` host when there is none).
+  The account id comes from the Wrangler configuration or
+  `CLOUDFLARE_ACCOUNT_ID`. The Worker needs the secret `CLOUDFLARE_API_TOKEN`
+  for Pages discovery.
+- **Anything not detected** stays a placeholder marked `# EDIT`
+  (`https://app.example.com`, `EDIT-your-cloudflare-account-id`); `doctor`
+  warns while one is left.
+- **Trust:** the configuration sets `trust.autoApproveAuthors: write`, so pull
+  requests from the repository's own branches by authors with write access
+  start without a separate approval.
+
 ```sh
-yomorai init --cloudflare [--dry-run] [--name <name>] [--worker-url <url>] [--yes]
+yomorai init --cloudflare [--dry-run | --run] [--name <name>] [--worker-url <url>] [--yes]
 ```
 
-Walks through a self-hosted installation, step by step: GitHub App manifest,
-D1 database, R2 bucket, six secrets, model keys, migrations, deploy,
-`doctor`. `--dry-run` prints the manifest and every command and runs nothing.
-Without it, `--worker-url` is required, the manifest is written to
-`.yomorai/github-app-manifest.json`, and each step that creates a cloud
-resource asks before it runs (`--yes` answers yes). A failed step stops the
-walk-through with exit 3. `--name` (default `yomorai`) names the Worker,
-database and GitHub App. The steps are listed in [Self-hosting](self-hosting.md#guided-installation).
+Walks through a self-hosted installation, step by step: D1 database, R2
+bucket, the three secrets the Worker needs before its setup page, model keys,
+migrations, deploy, the setup page, `doctor`. `--dry-run` prints the GitHub App
+manifest and every command and runs nothing. Otherwise (`--run` says so
+explicitly) `--worker-url` is required, the manifest is written to
+`.yomorai/github-app-manifest.json` (the setup page posts the same one), and
+each step that creates a cloud resource asks before it runs (`--yes` answers
+yes). A failed step stops the walk-through with exit 3. `--name` (default
+`yomorai`) names the Worker, database and GitHub App.
+
+`SETUP_TOKEN`, `SESSION_SECRET` and `YOMORAI_CREDENTIALS_KEY` are generated
+(32 bytes from the operating system's random source, as hex) and passed to
+`wrangler secret put` on stdin; no value is printed or put in an argument.
+Copies of the setup token and the credentials key are kept in
+`~/.config/yomorai/<name>/setup-token` and `credentials-key` (or under
+`$XDG_CONFIG_HOME`), mode 0600 in a 0700 directory; running the step again
+reuses them, so the key that sealed stored credentials is never replaced. At
+the end it prints the setup URL and the command that copies the token
+(`pbcopy`, `xclip` or `Set-Clipboard`). The steps are listed in
+[Self-hosting](self-hosting.md#guided-installation).
+
+### `yomorai deploy-config`
+
+```sh
+yomorai deploy-config [--template apps/worker/wrangler.jsonc] [--values apps/worker/wrangler.values.jsonc] [--out apps/worker/wrangler.deploy.jsonc] [--check]
+```
+
+Writes a deployment's Wrangler configuration from the committed
+`wrangler.jsonc` and a local, uncommitted file of its own values (both
+`wrangler.values.jsonc` and `wrangler.deploy.jsonc` are in `.gitignore`):
+
+```jsonc
+{
+  "databaseId": "<what wrangler d1 create printed>",
+  "accountId": "<optional>",
+  "name": "<optional Worker name>",
+  "container": true,                       // false: no Lighthouse container and no PERF_RUNNER binding
+  "vars": { "YOMORAI_PLAN": "paid" },      // plain variables over the template's; secret-like names are refused
+  "durableObjectMigrations": [ ... ]       // the migrations this deployment applied, when they differ from the template's
+}
+```
+
+A deployment created before a Durable Object class existed has its own
+migration history. It is kept as it is, and a class the template binds that
+the history never creates is appended as a new migration (the output says
+which; record it in the values file once deployed). Without a values file, the
+values of an existing `wrangler.deploy.jsonc` (ids, variables that differ from
+the template, migrations) are written to one first. `--check` writes nothing
+and exits 1 when the file is stale or drifts from the template. Deploy with
+`wrangler deploy --config wrangler.deploy.jsonc` in `apps/worker`.
 
 ### `yomorai connect`
 
@@ -76,12 +136,14 @@ Checks, each `PASS`, `WARN` or `FAIL` with a reason:
 | Check | Fails when |
 |---|---|
 | `node` | Node is older than 22.5 (the built-in SQLite module is needed) |
-| `config` | the configuration is invalid (missing file or placeholder `example.com` origins are warnings) |
+| `config` | the configuration is invalid (a missing file, placeholder `example.com` origins and the placeholder Cloudflare account id are warnings) |
 | `chromium` | Playwright's Chromium does not launch |
 | `lighthouse` | never; a warning when performance measurement is unavailable |
 | `model:visual`, `model:reasoning` | a configured model's key is not set, the provider is unreachable, the model is not offered, or it cannot return JSON (and, for `visual`, accept an image). Nothing is substituted. |
 | `tracing` | a configured trace destination is unreachable |
 | `deployment` | the linked deployment is unhealthy or its database schema is behind |
+| `worker-config` | `apps/worker/wrangler.jsonc` (or `YOMORAI_WRANGLER_CONFIG`) lacks the CPU limit (only in a checkout) |
+| `deploy-config` | `apps/worker/wrangler.deploy.jsonc` (or `YOMORAI_DEPLOY_CONFIG`) lacks a `run_worker_first` path, a binding or a Durable Object class the template requires, or still has the placeholder database id; each difference is named (only when the file exists) |
 | `java`, `tla-tools` | never (optional, for contributors running `pnpm tlc`) |
 
 Exit 0 when no check failed; warnings do not fail.
@@ -114,7 +176,10 @@ statement that the amounts are estimates and the provider's billing is
 authoritative. `yomorai spend <review-id>` shows it again.
 
 The production guard is the same as in a deployment. Authentication profiles
-are not used by `yomorai review`.
+are not used by `yomorai review`. When nothing confirms the preview's commit
+(no `environments.preview.readiness.buildIdPath`, or it returned no SHA), the
+output notes that the preview's commit is unverified; a deployment refuses a
+`static` preview without `buildIdPath`.
 
 ### `yomorai review --remote`
 

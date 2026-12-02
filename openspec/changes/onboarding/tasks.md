@@ -10,9 +10,9 @@
 
 ## 2. Preview origin patterns (DEPLOY-007)
 
-- [ ] 2.1 `Origin` pattern type for preview origins only; production patterns rejected (DEPLOY-007).
-- [ ] 2.2 Matching in discovery and redirects; one label, no suffix tricks (DEPLOY-007).
-- [ ] 2.3 Tests, including a real Pages response fixture (DEPLOY-007).
+- [x] 2.1 `Origin` pattern type for preview origins only; production patterns rejected (DEPLOY-007).
+- [x] 2.2 Matching in discovery and redirects; one label, no suffix tricks (DEPLOY-007).
+- [x] 2.3 Tests, including a real Pages response fixture (DEPLOY-007).
 
 ## 3. Unconfigured repository (DEPLOYOPS-011)
 
@@ -21,15 +21,15 @@
 
 ## 4. init (CLI-008, CLI-009)
 
-- [ ] 4.1 Pages detection and the `trust` block (CLI-008).
-- [ ] 4.2 Secret generation in `init --cloudflare --run`, files mode 0600, nothing printed (CLI-009).
-- [ ] 4.3 Tests (CLI-008, CLI-009).
+- [x] 4.1 Pages detection and the `trust` block (CLI-008).
+- [x] 4.2 Secret generation in `init --cloudflare --run`, files mode 0600, nothing printed (CLI-009).
+- [x] 4.3 Tests (CLI-008, CLI-009).
 
 ## 5. Deploy configuration (DEPLOYOPS-012)
 
-- [ ] 5.1 `yomorai deploy-config` and the local values file (DEPLOYOPS-012).
-- [ ] 5.2 `doctor` drift report (DEPLOYOPS-012).
-- [ ] 5.3 Tests (DEPLOYOPS-012).
+- [x] 5.1 `yomorai deploy-config` and the local values file (DEPLOYOPS-012).
+- [x] 5.2 `doctor` drift report (DEPLOYOPS-012).
+- [x] 5.3 Tests (DEPLOYOPS-012).
 
 ## 6. Approval visible on the pull request (GH-006)
 
@@ -48,7 +48,7 @@
 
 ## 8. Discovery and reporting (DEPLOY-008, GH-007, GH-008)
 
-- [ ] 8.1 Static preview without `buildIdPath` rejected for hosted reviews, warned locally (DEPLOY-008).
+- [x] 8.1 Static preview without `buildIdPath` rejected for hosted reviews, warned locally (DEPLOY-008).
 - [ ] 8.2 Dashboard URL defaults to the deployment's origin (GH-007).
 - [ ] 8.3 Capability-URL image crops in the comment; `report.commentImages` (GH-008).
 - [ ] 8.4 Tests (DEPLOY-008, GH-007, GH-008).

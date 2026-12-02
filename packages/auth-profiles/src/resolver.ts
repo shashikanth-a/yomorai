@@ -8,7 +8,7 @@
 import { restrictStorageState } from '@yomorai/browser';
 import type { BrowserProvider, Clock, MetadataStore, OpResult, SecretStore } from '@yomorai/core';
 import type { AuthResolver } from '@yomorai/engine';
-import { BUILTIN_VIEWPORTS, YomoraiError, type AuditInput, type AuthProfile, type Environment, type RepoConfig, type Scenario, type ScenarioStep } from '@yomorai/schemas';
+import { BUILTIN_VIEWPORTS, concreteOrigins, YomoraiError, type AuditInput, type AuthProfile, type Environment, type RepoConfig, type Scenario, type ScenarioStep } from '@yomorai/schemas';
 import { loadProfileSecret, PROFILE_KEY_SECRET, secretValuesOf, type ProfileSecretPayload } from './secrets.ts';
 
 export interface HumanAuthRequest {
@@ -180,7 +180,7 @@ export function createAuthResolver(deps: AuthResolverDeps): AuthResolver {
       scenario,
       viewport: BUILTIN_VIEWPORTS[LOGIN_VIEWPORT]!,
       viewportName: LOGIN_VIEWPORT,
-      allowedOrigins: env.origins,
+      allowedOrigins: concreteOrigins(env.origins, input.baseUrl),
       // AUTH-005: the production request guard stays active while signing in.
       safeRequests: env.safeRequests,
       ignoredRequests: env.ignoredRequests,

@@ -10,3 +10,4 @@ export * from './api.ts';
 export * from './spend.ts';
 export * from './models.ts';
 export * from './setup.ts';
+export * from './deploy.ts';

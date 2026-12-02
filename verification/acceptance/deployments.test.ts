@@ -52,13 +52,18 @@ afterEach(async () => {
   await Promise.all(open.splice(0).map((e) => e.close()));
 });
 
-async function world(previewDiscovery: DiscoverySource[], sites: Record<string, (url: URL) => Response> = {}, readiness: { paths?: string[]; buildIdPath?: string } = {}): Promise<World> {
+async function world(
+  previewDiscovery: DiscoverySource[],
+  sites: Record<string, (url: URL) => Response> = {},
+  readiness: { paths?: string[]; buildIdPath?: string } = {},
+  previewOrigins: string[] = [PREVIEW],
+): Promise<World> {
   const clock = new ManualClock();
   const config = RepoConfig.parse({
     version: 1,
     environments: {
       production: { origins: [PRODUCTION], discovery: [{ type: 'static', url: PRODUCTION }] },
-      preview: { origins: [PREVIEW], discovery: previewDiscovery, readiness: { paths: ['/'], timeoutSeconds: 120, ...readiness } },
+      preview: { origins: previewOrigins, discovery: previewDiscovery, readiness: { paths: ['/'], timeoutSeconds: 120, ...readiness } },
     },
     scenarios: [{ id: 'home', route: '/', steps: [{ action: 'navigate', path: '/' }] }],
     defaultViewports: ['desktop-1440'],
@@ -210,6 +215,32 @@ describe('deployment discovery in a review', () => {
     for (const c of previews) expect(c.baseUrl).toBe(`${PREVIEW}/pr-7`);
     const rejected = (await w.audit()).filter((a) => a.action === 'deployment_url_rejected');
     expect(rejected.map((r) => [r.reason, r.subject])).toContainEqual(['origin_not_allowed', 'https://preview.example.com.evil.example.net/']);
+  });
+
+  it('[DEPLOY-007] a preview found through a pattern is opened with its own exact origin as the allowlist, never the pattern', async () => {
+    const pages = 'https://3f2a1b9c.shop.pages.dev';
+    const w = await world([{ type: 'github-deployments' }], { [pages]: page, [PRODUCTION]: page }, {}, ['https://*.shop.pages.dev']);
+    const d = w.github.addDeployment(REPO, { sha: HEAD, environment: 'Preview' });
+    w.github.addDeploymentStatus(REPO, d.id, 'success', pages);
+    await w.run();
+    const previews = w.browser.calls.filter((c) => c.environment === 'preview');
+    expect(previews.length).toBeGreaterThan(0);
+    for (const c of previews) expect(c.allowedOrigins).toEqual([pages]);
+    // Production keeps its exact list.
+    for (const c of w.browser.calls.filter((x) => x.environment === 'production')) expect(c.allowedOrigins).toEqual([PRODUCTION]);
+    expect(w.browser.calls.flatMap((c) => c.allowedOrigins).some((o) => o.includes('*'))).toBe(false);
+  });
+
+  it('[DEPLOY-008] a static preview without a build identifier path fails the review at once as a configuration error naming the fix', async () => {
+    const w = await world([{ type: 'static', url: PREVIEW }], { [PREVIEW]: page, [PRODUCTION]: page });
+    const outcome = await w.run();
+    expect(outcome.status).toBe('failed');
+    expect(outcome.reason).toContain('invalid_config');
+    expect(outcome.reason).toContain('readiness.buildIdPath');
+    // No waiting for the readiness deadline, nothing fetched, no browser.
+    expect(w.slept()).toBe(0);
+    expect(w.fetched).toEqual([]);
+    expect(w.browser.calls).toEqual([]);
   });
 
   it('[DEPLOY-005] a preview whose served build identifier is not the head SHA fails with deployment_identity_mismatch before any browser runs', async () => {

@@ -300,13 +300,25 @@ describe('preview discovery', () => {
     expect(w.sleeps).toEqual([5000, 5000, 5000]);
   });
 
-  it('[DEPLOY-002] accepts a static preview URL only after the build identifier confirms the head SHA', async () => {
+  it('[DEPLOY-002, DEPLOY-008] accepts a static preview URL only after the build identifier confirms the head SHA', async () => {
     const source: DiscoverySource[] = [{ type: 'static', url: PREVIEW }];
-    // No build identifier path: the commit cannot be confirmed, so the URL is never used.
+    // No build identifier path: the commit can never be confirmed. That is a configuration error at once (DEPLOY-008),
+    // not a wait until the readiness deadline, and the URL is never used.
     const blind = world({ discovery: source, sites: { [PREVIEW]: up } });
-    expect(await rejection(blind.run())).toMatchObject({ code: 'preview_not_found_for_sha' });
-    expect(blind.rejected).toEqual([{ candidate: expect.objectContaining({ url: PREVIEW, sha: null }), reason: 'unverified_sha' }]);
+    const configError = await rejection(blind.run());
+    expect(configError).toMatchObject({ code: 'invalid_config', retryable: false });
+    expect(configError.message).toContain('readiness.buildIdPath');
+    expect(configError.message).toContain('environments.preview.discovery.0');
+    expect(blind.sleeps).toEqual([]);
     expect(blind.requests).toEqual([]);
+    expect(blind.rejected).toEqual([]);
+
+    // A source that may report no commit (a comment without one) is still refused per candidate as unverified.
+    const unnamed = world({ discovery: [{ type: 'comment', pattern: 'Preview: (\\S+)' }], sites: { [PREVIEW]: up } });
+    unnamed.github.addComment(REPO, 7, { author: 'deploy-bot[bot]', authorIsBot: true, body: `Preview: ${PREVIEW}` });
+    expect(await rejection(unnamed.run())).toMatchObject({ code: 'preview_not_found_for_sha' });
+    expect(unnamed.rejected).toEqual([{ candidate: expect.objectContaining({ url: PREVIEW, sha: null }), reason: 'unverified_sha' }]);
+    expect(unnamed.requests).toEqual([]);
 
     // The site still serves the previous build, then the new one.
     const rolling = world({
@@ -478,6 +490,73 @@ describe('preview discovery', () => {
       { url: `${PREVIEW}/`, redirect: 'manual', authorization: undefined },
       { url: `${PREVIEW}/en/`, redirect: 'manual', authorization: undefined },
     ]);
+  });
+});
+
+describe('preview origin patterns', () => {
+  const PATTERN = 'https://*.shop-preview.pages.dev';
+  const PAGES_PREVIEW = 'https://f64788e9.shop-preview.pages.dev';
+  const pages = { type: 'cloudflare-pages', accountId: 'acc123', project: 'shop' } as const;
+
+  it('[DEPLOY-007] accepts the Cloudflare Pages deployment of the head SHA through a preview pattern', async () => {
+    const w = world({ origins: [PATTERN], discovery: [pages], secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN }, sites: { [CF]: () => json(pagesPreview), [PAGES_PREVIEW]: up } });
+    const { deployment } = await w.run();
+    expect(deployment).toMatchObject({ url: PAGES_PREVIEW, provider: 'cloudflare-pages', sha: SHA_B, source: 'cloudflare-pages-api' });
+    expect(w.rejected).toEqual([]);
+    // The pattern does not loosen the commit binding: the older deployment in the same response is never fetched.
+    expect(w.requestsTo('https://0a2b9c11.shop-preview.pages.dev')).toEqual([]);
+  });
+
+  it('[DEPLOY-007, DEPLOY-002] still refuses a pattern-matched preview built from another commit', async () => {
+    const stale = structuredClone(pagesPreview);
+    stale.result = stale.result.filter((d) => d.deployment_trigger.metadata.commit_hash !== SHA_B);
+    const w = world({ origins: [PATTERN], discovery: [pages], secrets: { CLOUDFLARE_API_TOKEN: CF_TOKEN }, sites: { [CF]: () => json(stale), 'https://0a2b9c11.shop-preview.pages.dev': up } });
+    expect(await rejection(w.run())).toMatchObject({ code: 'preview_not_found_for_sha' });
+    expect(w.requestsTo('https://0a2b9c11.shop-preview.pages.dev')).toEqual([]);
+  });
+
+  it('[DEPLOY-007] refuses deeper, foreign and look-alike hosts as origin_not_allowed', async () => {
+    const refused = [
+      'https://a.b.shop.pages.dev',
+      'https://shop.pages.dev.evil.example',
+      'https://evilshop.pages.dev',
+      'https://shop.pages.dev',
+      'https://x.shop.pages.dev.',
+      'http://x.shop.pages.dev',
+      'https://x.shop.pages.dev:8443',
+      'https://x.shop.pages.dev@evil.example/',
+      'https://*.shop.pages.dev',
+      'https://-x.shop.pages.dev',
+      'https://x_y.shop.pages.dev',
+    ];
+    const good = 'https://3f2a1b9c.shop.pages.dev';
+    const w = world({ origins: ['https://*.shop.pages.dev'], discovery: [{ type: 'comment', pattern: 'Preview: (\\S.*)$' }], sites: { [good]: up } });
+    for (const url of refused) w.github.addComment(REPO, 7, { author: 'deploy-bot[bot]', authorIsBot: true, body: `Built ${SHA_B}\nPreview: ${url}` });
+    w.github.addComment(REPO, 7, { author: 'deploy-bot[bot]', authorIsBot: true, body: `Built ${SHA_B}\nPreview: ${good}` });
+    const { deployment } = await w.run();
+    expect(deployment.url).toBe(good);
+    expect(w.rejected.map((r) => [r.candidate.url, r.reason]).sort()).toEqual(refused.map((u) => [u, 'origin_not_allowed']).sort());
+    expect(w.requests.every((r) => new URL(r.url).origin === good)).toBe(true);
+  });
+
+  it('[DEPLOY-007] follows a redirect to another label of the pattern, and not to a look-alike', async () => {
+    const alias = 'https://round-buttons.shop.pages.dev';
+    const inside = world({
+      origins: ['https://*.shop.pages.dev'],
+      discovery: [{ type: 'static', url: 'https://3f2a1b9c.shop.pages.dev' }],
+      readiness: { buildIdPath: '/build-id' },
+      sites: { 'https://3f2a1b9c.shop.pages.dev': (url) => redirect(alias + url.pathname), [alias]: (url, hit) => (url.pathname === '/build-id' ? text(SHA_B) : up(url, hit)) },
+    });
+    expect((await inside.run()).deployment).toMatchObject({ url: 'https://3f2a1b9c.shop.pages.dev', sha: SHA_B });
+
+    const outside = world({
+      origins: ['https://*.shop.pages.dev'],
+      discovery: [{ type: 'static', url: 'https://3f2a1b9c.shop.pages.dev' }],
+      readiness: { buildIdPath: '/build-id' },
+      sites: { 'https://3f2a1b9c.shop.pages.dev': () => redirect('https://evilshop.pages.dev/'), 'https://evilshop.pages.dev': up },
+    });
+    expect(await rejection(outside.run())).toMatchObject({ code: 'origin_not_allowed', details: { to: 'https://evilshop.pages.dev' } });
+    expect(outside.requestsTo('https://evilshop.pages.dev')).toEqual([]);
   });
 });
 

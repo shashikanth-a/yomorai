@@ -133,8 +133,9 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `trust` | object |  | Who may approve a review. There is no setting that runs a review without an approval. |
+| `trust` | object |  | Who may approve a review. Every review runs under an approval: a maintainer's, or one recorded by policy (`autoApproveAuthors`). |
 | `trust.minApproverPermission` | `"write"` \| `"maintain"` \| `"admin"` |  | Lowest repository permission that may approve. When omitted: `maintain` on organization repositories, `admin` on user-owned ones. |
+| `trust.autoApproveAuthors` | `"write"` \| `"maintain"` \| `"admin"` |  | A pull request from a branch of the repository itself, whose author holds at least this permission (read live from GitHub), starts without a separate approval; the run is recorded as an approval by policy. Never for forks. Unset: every review waits for an approval. `yomorai init` writes `write`. |
 | `trust.allowSelfApproval` | boolean | `false` | Let the author of a pull request approve its review. |
 | `trust.forks` | object |  | Policy for pull requests from forks. |
 | `trust.forks.allow` | boolean | `true` | Allow reviews of fork pull requests (they still need approval). `false` refuses the approval. |
@@ -146,7 +147,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 |---|---|---|---|
 | `environments` | object | required | The two environments a review compares. Both are required. |
 | `environments.<env>` | object | required | One environment: `production` (the baseline, read-only) or `preview` (the pull request's deployment). |
-| `environments.<env>.origins` | string[], at least 1 | required | Origin allowlist: `https://host[:port]` with no path (`http` only for `localhost` and `127.0.0.1`). A deployment URL or top-level navigation outside it is refused. |
+| `environments.<env>.origins` | string[], at least 1 | required | Origin allowlist: `https://host[:port]` with no path (`http` only for `localhost` and `127.0.0.1`). A deployment URL or top-level navigation outside it is refused. Under `preview` an entry may also be a pattern `https://*.<host>` (`<host>` of at least two labels), for hosts that change with every deployment such as Cloudflare Pages: `*` matches exactly one DNS label, and the review then allows only the discovered deployment's own origin. Production origins must be exact. |
 | `environments.<env>.discovery` | object[], at least 1 | required | How the deployment is found. Sources are tried in order. |
 | `environments.<env>.discovery[].type` | `"github-deployments"` \| `"comment"` \| `"cloudflare-pages"` \| `"cloudflare-workers"` \| `"static"` | required | The discovery source. |
 | `environments.<env>.discovery[].environment` | string |  | Glob over the GitHub deployment environment name. Omitted: any environment. Only with `type: github-deployments`. |
@@ -160,7 +161,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `environments.<env>.readiness` | object |  | How a discovered deployment is checked before it is used. |
 | `environments.<env>.readiness.paths` | path[] | `["/"]` | Paths that must respond before the review starts. |
 | `environments.<env>.readiness.timeoutSeconds` | integer 5–1800 | `300` | How long to wait for the deployment to become ready. |
-| `environments.<env>.readiness.buildIdPath` | path |  | Path returning the deployed commit SHA as text or as JSON `{"sha": "..."}`. Lets a review confirm that the preview is the pull request's head commit. |
+| `environments.<env>.readiness.buildIdPath` | path |  | Path returning the deployed commit SHA as text or as JSON `{"sha": "..."}`. Lets a review confirm that the preview is the pull request's head commit. Required with `static` preview discovery on a deployment, which refuses the configuration without it; a local review warns. |
 | `environments.<env>.safeRequests` | object[] | `[]` | State-changing requests that are known to change nothing and may be sent in production. Every other non-GET/HEAD/OPTIONS request to production is blocked. Has no effect in preview. |
 | `environments.<env>.safeRequests[].method` | `"POST"` \| `"PUT"` \| `"PATCH"` \| `"DELETE"` | required | HTTP method of the allowed request. |
 | `environments.<env>.safeRequests[].url` | string | required | Glob over the full URL, for example `https://app.example.com/api/search*`. |

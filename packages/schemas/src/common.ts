@@ -11,16 +11,92 @@ export const Id = z
   .max(64)
   .regex(/^[A-Za-z0-9_.:-]+$/);
 
-/** An HTTPS origin (http only for localhost), with no path, query or fragment. */
-export const Origin = z.string().refine((v) => {
+/** True for an HTTPS origin (http only for localhost), with no path, query or fragment. */
+export function isExactOrigin(v: string): boolean {
   try {
     const u = new URL(v);
     const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
-    return (u.protocol === 'https:' || (u.protocol === 'http:' && local)) && u.origin === v;
+    // A `*` is a valid host code point to the URL parser; it is never part of an exact origin.
+    return (u.protocol === 'https:' || (u.protocol === 'http:' && local)) && u.origin === v && !u.hostname.includes('*');
   } catch {
     return false;
   }
-}, 'expected an https origin such as https://app.example.com (http is allowed for localhost only)');
+}
+
+/** An HTTPS origin (http only for localhost), with no path, query or fragment. */
+export const Origin = z.string().refine(isExactOrigin, 'expected an https origin such as https://app.example.com (http is allowed for localhost only)');
+
+/** One DNS label: letters, digits and inner hyphens, at most 63 characters, lower case as URLs normalise it. */
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const PATTERN_PREFIX = 'https://*.';
+
+/**
+ * DEPLOY-007: the host a preview origin pattern `https://*.<host>` stands for, or null when `v` is not such a
+ * pattern. `<host>` has at least two labels, no port, and is written as the URL parser normalises it.
+ */
+export function originPatternHost(v: string): string | null {
+  if (!v.startsWith(PATTERN_PREFIX)) return null;
+  const host = v.slice(PATTERN_PREFIX.length);
+  const labels = host.split('.');
+  if (labels.length < 2 || !labels.every((l) => DNS_LABEL.test(l))) return null;
+  try {
+    // The host must already be in the form the URL parser gives it, so matching compares like with like.
+    if (new URL('https://x.' + host).origin !== 'https://x.' + host) return null;
+  } catch {
+    return null;
+  }
+  return host;
+}
+
+export const isOriginPattern = (v: string): boolean => originPatternHost(v) !== null;
+
+/**
+ * DEPLOY-007: whether the origin `origin` is allowed by the allowlist entry `entry`. An exact entry allows that
+ * origin only. A pattern `https://*.<host>` allows `https://<label>.<host>` for exactly one DNS label: not
+ * `<host>` itself, not a deeper name, not another port or scheme, and not a host that merely ends in `<host>`.
+ */
+export function originMatches(origin: string, entry: string): boolean {
+  if (!isExactOrigin(origin)) return false;
+  const host = originPatternHost(entry);
+  if (host === null) return origin === entry;
+  const u = new URL(origin);
+  if (u.protocol !== 'https:' || u.port !== '') return false;
+  const suffix = '.' + host;
+  if (!u.hostname.endsWith(suffix)) return false;
+  return DNS_LABEL.test(u.hostname.slice(0, -suffix.length));
+}
+
+/** DEPLOY-006, DEPLOY-007: whether any entry of the allowlist allows `origin`. */
+export const originAllowed = (origin: string, entries: readonly string[]): boolean => entries.some((e) => originMatches(origin, e));
+
+/**
+ * The exact origins a browser may use for one deployment: every exact entry, plus the deployment's own origin
+ * when a pattern allows it. Patterns never reach the browser's navigation allowlist or the production guard,
+ * which compare origins exactly.
+ */
+export function concreteOrigins(entries: readonly string[], deploymentUrl?: string): string[] {
+  const out = entries.filter((e) => !isOriginPattern(e));
+  if (deploymentUrl === undefined) return out;
+  let origin: string;
+  try {
+    origin = new URL(deploymentUrl).origin;
+  } catch {
+    return out;
+  }
+  if (!out.includes(origin) && originAllowed(origin, entries)) out.push(origin);
+  return out;
+}
+
+/**
+ * An entry of an environment's origin allowlist: an exact origin, or (DEPLOY-007) a preview pattern
+ * `https://*.<host>`. That a pattern appears only under `preview` is checked with the whole configuration.
+ */
+export const OriginEntry = z
+  .string()
+  .refine(
+    (v) => isExactOrigin(v) || isOriginPattern(v),
+    'expected an https origin such as https://app.example.com (http is allowed for localhost only), or for preview a pattern such as https://*.shop.pages.dev',
+  );
 
 export const Environment = z.enum(['production', 'preview']);
 export type Environment = z.infer<typeof Environment>;

@@ -10,7 +10,9 @@ import { loadLighthouse } from '../optional.ts';
 import { abs, findConfigFile, readConfigFile, readProject } from '../project.ts';
 import { RemoteClient } from '../remote.ts';
 import { capturingRunner } from '../system.ts';
+import { DEFAULT_OUT, deployConfigDrift } from '../deploy-config.ts';
 import { checkWorkerConfig } from '../worker-config.ts';
+import { ACCOUNT_ID_PLACEHOLDER } from './init.ts';
 import type { Ctx } from './context.ts';
 
 export interface Check {
@@ -42,7 +44,10 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
       const loaded = await readConfigFile(path);
       config = loaded.config;
       const placeholder = [...config.environments.production.origins, ...config.environments.preview.origins].some((o) => o.endsWith('.example.com'));
-      add('config', placeholder ? 'warn' : 'pass', path + ' is valid (version ' + loaded.version + ')' + (placeholder ? ' but still has placeholder origins (example.com); edit them' : ''));
+      // CLI-008: a value `init` could not detect is left as a marked placeholder.
+      const account = [...config.environments.production.discovery, ...config.environments.preview.discovery].some((d) => 'accountId' in d && d.accountId === ACCOUNT_ID_PLACEHOLDER);
+      const left = [placeholder ? 'placeholder origins (example.com)' : null, account ? 'the placeholder accountId ' + ACCOUNT_ID_PLACEHOLDER : null].filter(Boolean);
+      add('config', left.length ? 'warn' : 'pass', path + ' is valid (version ' + loaded.version + ')' + (left.length ? ' but still has ' + left.join(' and ') + '; edit them' : ''));
     }
   } catch (error) {
     add('config', 'fail', errorMessage(error));
@@ -175,6 +180,21 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
     const plan = io.env.CLOUDFLARE_PLAN === 'free' ? 'free' : 'paid';
     const c = checkWorkerConfig(readFileSync(workerConfig, 'utf8'), plan);
     add('worker-config', c.status, workerConfig + ' (' + plan + ' plan): ' + c.reason, true);
+    // DEPLOYOPS-012: the deployment's own configuration against what the template requires.
+    const deployConfig = io.env.YOMORAI_DEPLOY_CONFIG ?? abs(io, DEFAULT_OUT);
+    if (existsSync(deployConfig)) {
+      const drift = deployConfigDrift(readFileSync(workerConfig, 'utf8'), readFileSync(deployConfig, 'utf8'));
+      const status = drift.some((d) => d.status === 'fail') ? 'fail' : drift.length ? 'warn' : 'pass';
+      add(
+        'deploy-config',
+        status,
+        deployConfig +
+          (drift.length
+            ? ' differs from ' + workerConfig + ': ' + drift.map((d) => d.message).join('; ') + (status === 'fail' ? '. Run `yomorai deploy-config` to regenerate it.' : '')
+            : ' has the routing, bindings and Durable Object migrations ' + workerConfig + ' requires'),
+        true,
+      );
+    }
   }
 
   // Contributors only: the formal models need Java and the TLA+ tools.

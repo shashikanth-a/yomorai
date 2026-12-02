@@ -34,8 +34,9 @@ apps/*/.astro/
 apps/*/test-results/
 apps/*/playwright-report/
 
-# Local deploy configuration with account-specific ids
+# Local deploy configuration with account-specific ids (yomorai deploy-config writes the first from the second)
 apps/worker/wrangler.deploy.jsonc
+apps/worker/wrangler.values.jsonc
 
 # Generated at Worker build time
 apps/worker/src/generated/

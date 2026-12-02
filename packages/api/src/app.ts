@@ -7,6 +7,7 @@ import {
   ApproveRequest,
   CancelRequest,
   CreateTokenRequest,
+  hostedConfigIssues,
   PutAuthProfileRequest,
   PutConfigRequest,
   StartReviewRequest,
@@ -590,7 +591,10 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
       };
     }
     try {
-      return { ok: true, loaded: await validateConfig(raw) };
+      const loaded = await validateConfig(raw);
+      // DEPLOY-008: this deployment discovers previews itself, so a preview it could never verify is refused here.
+      const hosted = hostedConfigIssues(loaded.config);
+      return hosted.length > 0 ? { ok: false, issues: hosted } : { ok: true, loaded };
     } catch (error) {
       if (error instanceof YomoraiError && error.code === 'invalid_config') {
         const issues = (error.details?.issues ?? []) as { path: string; message: string }[];

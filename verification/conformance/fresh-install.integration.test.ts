@@ -5,13 +5,14 @@
  * `yomorai init --cloudflare` runs every provisioning step against a stand-in
  * for wrangler that does locally what wrangler does remotely: it creates an
  * empty database, applies the migrations directory named in wrangler.jsonc
- * (and nothing else), and records each secret. The Worker's own code then
- * runs on that database: a pull request arrives through the webhook signed
- * with the secret set during installation, waits for approval, is approved by
- * a maintainer, runs and receives its check.
+ * (and nothing else), and records each secret it reads on stdin. The Worker's
+ * own code then runs on that database: a pull request arrives through the
+ * webhook signed with the App's webhook secret, waits for approval, is approved
+ * by a maintainer, runs and receives its check.
  *
- * Not covered: the real wrangler, the GitHub App created from the manifest,
- * workerd, Browser Run and `yomorai doctor` against the deployed Worker.
+ * Not covered: the real wrangler, the GitHub App created on the setup page
+ * (one-click-setup.integration.test.ts), workerd, Browser Run and
+ * `yomorai doctor` against the deployed Worker.
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -129,13 +130,14 @@ function localWrangler() {
   const state = { databases: new Map<string, DatabaseSync>(), buckets: new Set<string>(), secrets: new Map<string, string>(), deployed: false, applied: [] as string[], commands: [] as string[] };
   const wranglerConfig = readFileSync(join(root, 'apps', 'worker', 'wrangler.jsonc'), 'utf8');
   const migrationsDir = /"migrations_dir":\s*"([^"]+)"/.exec(wranglerConfig)![1]!;
-  const runner = async (command: string, args: string[]) => {
+  const runner = async (command: string, args: string[], input?: string) => {
     state.commands.push([command, ...args].join(' '));
     if (command !== 'wrangler') return { code: 0, stdout: '', stderr: '' };
     const [a, b, c] = args;
     if (a === 'd1' && b === 'create') state.databases.set(c!, new DatabaseSync(':memory:'));
     else if (a === 'r2' && b === 'bucket' && c === 'create') state.buckets.add(args[3]!);
-    else if (a === 'secret' && b === 'put') state.secrets.set(c!, 'value-of-' + c!.toLowerCase() + '-' + 'x'.repeat(24));
+    // CLI-009: the value arrives on stdin, as wrangler reads it when no terminal is attached.
+    else if (a === 'secret' && b === 'put') state.secrets.set(c!, (input ?? '').trimEnd());
     else if (a === 'd1' && b === 'migrations' && c === 'apply') {
       const db = state.databases.get(args[3]!);
       if (!db) return { code: 1, stdout: '', stderr: 'no such database' };
@@ -167,14 +169,21 @@ describe('fresh installation', () => {
       env: { HOME: dir },
       cwd: dir,
       fetch,
-      run: (command, args) => wrangler.runner(command, args),
+      run: (command, args, opts) => wrangler.runner(command, args, opts.input),
     });
     expect(code, out.join('')).toBe(0);
     const { state } = wrangler;
     // Every resource the quick start names was created, the schema applied and the Worker deployed; doctor runs last.
     expect([...state.databases.keys()]).toEqual(['yomorai']);
     expect([...state.buckets]).toEqual(['yomorai-evidence']);
-    expect([...state.secrets.keys()]).toEqual(expect.arrayContaining(['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET', 'YOMORAI_PROFILE_KEY', 'SESSION_SECRET']));
+    // CLI-009: the secrets the Worker needs before its setup page, generated, set through stdin and never printed.
+    expect([...state.secrets.keys()]).toEqual(['SETUP_TOKEN', 'SESSION_SECRET', 'YOMORAI_CREDENTIALS_KEY']);
+    for (const value of state.secrets.values()) {
+      expect(value).toMatch(/^[0-9a-f]{64}$/);
+      expect(out.join('')).not.toContain(value);
+    }
+    expect(readFileSync(join(dir, '.config', 'yomorai', 'yomorai', 'setup-token'), 'utf8').trim()).toBe(state.secrets.get('SETUP_TOKEN'));
+    expect(out.join('')).toContain(WORKER_URL + '/setup');
     expect(state.applied.length).toBeGreaterThan(0);
     expect(state.deployed).toBe(true);
     expect(state.commands.at(-1)).toBe('yomorai doctor --url ' + WORKER_URL);
@@ -198,7 +207,8 @@ describe('fresh installation', () => {
     const ids = new SequentialIds();
     const workflows: string[] = [];
     const agent = new RepoCore({ kv: memoryKv(new Map()), store, clock, ids, logger: noopLogger, startWorkflow: async (r) => void workflows.push(r.id), broadcast: () => {} });
-    const secret = state.secrets.get('GITHUB_WEBHOOK_SECRET')!;
+    // The GitHub App, and with it the webhook secret, is created on the setup page (one-click-setup.integration.test.ts).
+    const secret = 'webhook-secret-of-the-app-created-at-setup';
     const ctx: WebhookContext = { secret, store, clock, logger: noopLogger, dashboardUrl: WORKER_URL, githubFor: () => github, agent: () => agent };
     let n = 0;
     const deliver = async (event: string, payload: unknown, key = secret) => {

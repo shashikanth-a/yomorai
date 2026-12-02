@@ -2,14 +2,23 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { CommandRunner, Io } from './io.ts';
 
-/** Runs a program attached to the terminal, so it can ask for values (for example a secret) itself. */
+/**
+ * Runs a program attached to the terminal, so it can ask for values itself. With `opts.input` the program reads
+ * that text on stdin instead (CLI-009: a generated secret goes to `wrangler secret put` this way, never through
+ * the arguments, the environment or the output).
+ */
 export const defaultRunner =
   (io: Pick<Io, 'env'>): CommandRunner =>
   (command, args, opts) =>
     new Promise((resolve) => {
-      const child = spawn(command, args, { cwd: opts.cwd, env: io.env as NodeJS.ProcessEnv, stdio: 'inherit' });
+      const piped = opts.input !== undefined;
+      const child = spawn(command, args, { cwd: opts.cwd, env: io.env as NodeJS.ProcessEnv, stdio: piped ? ['pipe', 'inherit', 'inherit'] : 'inherit' });
       child.on('error', (error) => resolve({ code: 127, stdout: '', stderr: error.message }));
       child.on('close', (code) => resolve({ code: code ?? 1, stdout: '', stderr: '' }));
+      if (piped) {
+        child.stdin?.on('error', () => {});
+        child.stdin?.end(opts.input);
+      }
     });
 
 /** Runs a program and captures its output; used by checks. */
