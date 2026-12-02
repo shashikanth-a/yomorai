@@ -178,6 +178,12 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
     return true;
   };
 
+  /** DEPLOYOPS-011: the latest status of one deployment (one request), or null when it has none. */
+  async function latestDeploymentStatus(repository: string, deploymentId: number): Promise<GitHubDeploymentInfo['statuses'][number] | null> {
+    const s = arr((await request('GET', `${repoPath(repository)}/deployments/${seg(deploymentId)}/statuses?per_page=1`)).body).map(obj)[0];
+    return s ? { state: str(s.state), environmentUrl: str(s.environment_url) || null, createdAt: str(s.created_at) } : null;
+  }
+
   return {
     async getPullRequest(repository, prNumber) {
       const pr = obj((await request('GET', `${repoPath(repository)}/pulls/${seg(prNumber)}`)).body);
@@ -265,7 +271,7 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
       return out;
     },
 
-    async listRecentDeployments(repository, limit) {
+    async listRecentDeployments(repository, limit, options = {}) {
       const count = Math.max(1, Math.min(100, Math.floor(limit)));
       // One page, no pagination: only the newest deployments matter, and each costs one more request.
       const deployments = arr((await request('GET', `${repoPath(repository)}/deployments?per_page=${count}`)).body)
@@ -273,19 +279,13 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
         .slice(0, count);
       const out: GitHubDeploymentInfo[] = [];
       for (const d of deployments) {
-        const latest = arr((await request('GET', `${repoPath(repository)}/deployments/${seg(num(d.id))}/statuses?per_page=1`)).body)
-          .map(obj)
-          .slice(0, 1);
-        out.push({
-          id: num(d.id),
-          sha: str(d.sha),
-          environment: str(d.environment),
-          createdAt: str(d.created_at),
-          statuses: latest.map((s) => ({ state: str(s.state), environmentUrl: str(s.environment_url) || null, createdAt: str(s.created_at) })),
-        });
+        const latest = options.statuses === false ? null : await latestDeploymentStatus(repository, num(d.id));
+        out.push({ id: num(d.id), sha: str(d.sha), environment: str(d.environment), createdAt: str(d.created_at), statuses: latest ? [latest] : [] });
       }
       return out;
     },
+
+    latestDeploymentStatus,
 
     async listComments(repository, prNumber) {
       return (await rawComments(repository, prNumber)).map((c): PrComment => {

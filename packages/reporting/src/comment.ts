@@ -17,7 +17,7 @@
  * `<details>` and `<summary>` wrappers written here. Image URLs are the
  * deployment's own capability URLs, validated by `safeUrl`.
  */
-import type { EvidenceGap, Finding, ReviewReport, Scenario, SpendView } from '@yomorai/schemas';
+import { originAllowed, type EvidenceGap, type Finding, type ReviewReport, type Scenario, type SpendView } from '@yomorai/schemas';
 import { code, findingLink, link, md, modelName, reviewLink, safeUrl, type LinkOptions } from './markdown.ts';
 import { classificationLabel, formatCost, formatDelta, formatNumber, perfVerdictLabel, plural, scenarioStatusLabel, severityLabel, shortSha, viewOf, type ReportView } from './model.ts';
 
@@ -176,19 +176,6 @@ export function fragmentText(text: string): string {
   return encodeURIComponent(text).replace(/[-!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
 }
 
-/** Whether an origin is one the configuration allows: exact, or `https://*.<host>` matching exactly one label. */
-export function originAllowed(origin: string, allowed: readonly string[]): boolean {
-  for (const a of allowed) {
-    if (a === origin) return true;
-    const m = /^https:\/\/\*\.([a-z0-9.-]+)$/.exec(a);
-    if (m && origin.startsWith('https://') && origin.endsWith('.' + m[1])) {
-      const label = origin.slice('https://'.length, -(m[1]!.length + 1));
-      if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) return true;
-    }
-  }
-  return false;
-}
-
 /** Which sides the element exists on: an added element only in preview, a removed one only in production. */
 function sidesOf(f: Finding): { production: boolean; preview: boolean } {
   const k = f.observation.kind;
@@ -210,6 +197,7 @@ export function elementUrl(report: ReviewReport, f: Finding, environment: 'produ
   let page: URL;
   try {
     const base = new URL(deployment.url);
+    // DEPLOY-007: the configuration's own matching, so a link is never allowed where a review would not be.
     if (!originAllowed(base.origin, allowed)) return null;
     page = new URL(f.route.startsWith('/') ? f.route : '/', base.origin);
     if (page.origin !== base.origin) return null;

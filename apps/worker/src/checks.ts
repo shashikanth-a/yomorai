@@ -1,4 +1,4 @@
-import type { GitHubPort } from '@yomorai/core';
+import type { GitHubDeploymentInfo, GitHubPort } from '@yomorai/core';
 import {
   CHECK_NAME,
   checkExternalId,
@@ -8,7 +8,9 @@ import {
   renderStatusComment,
   renderUnconfiguredCheck,
   reviewLink,
+  safeEnvironmentName,
   SUGGESTION_DEPLOYMENTS,
+  suggestionEnvironments,
   UNCONFIGURED_EXTERNAL_ID,
 } from '@yomorai/reporting';
 import type { ConfigIssue, Review } from '@yomorai/schemas';
@@ -114,16 +116,57 @@ export async function publishConfigCheck(github: GitHubPort, input: { repository
   });
 }
 
+/** DEPLOYOPS-011: how long the suggestion of one repository is reused: every pull request event would read it again. */
+export const SUGGESTION_TTL_MS = 10 * 60_000;
+/** Deployments of one environment whose status is read, newest first, until one succeeded. */
+const STATUSES_PER_ENVIRONMENT = 3;
+
+type SuggestionInputs = { homepage: string | null; deployments: GitHubDeploymentInfo[] };
+/** DEPLOYOPS-011: suggestions by repository, each reused for `SUGGESTION_TTL_MS`. */
+export interface SuggestionCache {
+  now(): number;
+  entries: Map<string, { at: number; value: SuggestionInputs }>;
+}
+export const createSuggestionCache = (now: () => number): SuggestionCache => ({ now, entries: new Map() });
+
+/**
+ * DEPLOYOPS-011: the homepage and the deployments the suggestion uses. The newest deployments are listed once,
+ * without statuses; statuses are read only for the production and preview environments the suggestion picks,
+ * newest first until one succeeded. Reused from `cache` for ten minutes.
+ */
+async function suggestionInputs(github: GitHubPort, repository: string, cache: SuggestionCache | null): Promise<SuggestionInputs> {
+  const hit = cache?.entries.get(repository);
+  if (cache && hit && cache.now() - hit.at < SUGGESTION_TTL_MS) return hit.value;
+  const repo = await github.getRepository(repository);
+  const listed = await github.listRecentDeployments(repository, SUGGESTION_DEPLOYMENTS, { statuses: false });
+  const chosen = suggestionEnvironments(listed);
+  const deployments: GitHubDeploymentInfo[] = [];
+  for (const name of [chosen.production, chosen.preview]) {
+    if (name === null) continue;
+    for (const d of listed.filter((x) => safeEnvironmentName(x.environment) === name).slice(0, STATUSES_PER_ENVIRONMENT)) {
+      const latest = await github.latestDeploymentStatus(repository, d.id);
+      deployments.push({ ...d, statuses: latest ? [latest] : [] });
+      if (latest?.state === 'success') break;
+    }
+  }
+  const value = { homepage: repo.homepage ?? null, deployments };
+  if (cache) {
+    // A Worker serves a bounded number of repositories at once; the bound only guards memory.
+    if (cache.entries.size >= 500) cache.entries.clear();
+    cache.entries.set(repository, { at: cache.now(), value });
+  }
+  return value;
+}
+
 /**
  * DEPLOYOPS-011: the neutral check of a repository that has no configuration, with a suggested configuration
  * built from what the installation can read. It reads the repository and its newest deployments (metadata and
  * deployments: read) and writes one check run (checks: write): no permission beyond what the App has (GH-004),
  * no review, no commit. The external id is fixed, so the same commit always gets the same check run.
  */
-export async function publishUnconfiguredCheck(github: GitHubPort, input: { repository: string; headSha: string; dashboardUrl: string | null }): Promise<number> {
-  const repo = await github.getRepository(input.repository);
-  const deployments = await github.listRecentDeployments(input.repository, SUGGESTION_DEPLOYMENTS);
-  const check = renderUnconfiguredCheck({ repository: input.repository, homepage: repo.homepage ?? null, deployments, dashboardUrl: input.dashboardUrl });
+export async function publishUnconfiguredCheck(github: GitHubPort, input: { repository: string; headSha: string; dashboardUrl: string | null }, cache: SuggestionCache | null = null): Promise<number> {
+  const { homepage, deployments } = await suggestionInputs(github, input.repository, cache);
+  const check = renderUnconfiguredCheck({ repository: input.repository, homepage, deployments, dashboardUrl: input.dashboardUrl });
   return github.upsertCheckRun({
     repository: input.repository,
     headSha: input.headSha,

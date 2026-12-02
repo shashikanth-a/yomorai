@@ -376,6 +376,13 @@ describe('GitHub REST client', () => {
     expect(list.searchParams.get('per_page')).toBe('5');
     expect(new URL(gh.calls[1]!.url).searchParams.get('per_page')).toBe('1');
     expect((await c.getRepository(REPO)).homepage).toBe('https://shop.example.com');
+    // Without statuses: one request; a status is then read for one deployment at a time.
+    const before = gh.calls.length;
+    expect((await c.listRecentDeployments(REPO, 5, { statuses: false })).map((d) => [d.id, d.statuses])).toEqual([[880002, []]]);
+    expect(gh.calls.length).toBe(before + 1);
+    expect(await c.latestDeploymentStatus(REPO, 880002)).toEqual({ state: 'success', environmentUrl: 'https://preview.example.com', createdAt: '2026-11-30T09:33:00Z' });
+    expect(gh.calls.length).toBe(before + 2);
+    expect(new URL(gh.calls.at(-1)!.url).searchParams.get('per_page')).toBe('1');
   });
 
   it('[GH-001] creates the check run, then updates the same one for the same external id', async () => {

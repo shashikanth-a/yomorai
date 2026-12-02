@@ -210,6 +210,17 @@ describe('profile selection', () => {
     await expect(s.resolver.stateFor(ask({ baseUrl: 'https://other.example.com' }))).rejects.toMatchObject({ code: 'origin_not_allowed' });
     expect(s.browser.requests).toEqual([]);
   });
+
+  it('[AUTH-006, DEPLOY-007] a preview host matched by a pattern is said to be why the profile was not applied', async () => {
+    const s = setup();
+    s.deps.config.environments.preview.origins.push('https://*.shop.pages.dev');
+    await s.save({ credentials: { email: EMAIL, password: PASSWORD } });
+    await expect(s.resolver.stateFor(ask({ baseUrl: 'https://3f2a1b9c.shop.pages.dev/' }))).rejects.toMatchObject({
+      code: 'origin_not_allowed',
+      message: expect.stringContaining('not applied: the preview host https://3f2a1b9c.shop.pages.dev was matched by a pattern'),
+    });
+    expect(s.browser.requests).toEqual([]);
+  });
 });
 
 describe('authenticated mode', () => {

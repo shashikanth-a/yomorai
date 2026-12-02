@@ -401,7 +401,9 @@ gets one neutral check, **Yomorai is installed but not configured for this
 repository**. No review starts. The check carries a suggested configuration
 built only from the repository's homepage and its newest GitHub deployments
 (the environment names they carry and the URLs of the successful ones); the
-environments API is not read. Values it cannot know are placeholders marked `EDIT`,
+environments API is not read. Statuses are read only for the production and
+preview deployments the suggestion uses, and one repository's suggestion is
+reused for ten minutes, so a busy repository does not read them on every event. Values it cannot know are placeholders marked `EDIT`,
 and the suggestion sets `trust.autoApproveAuthors: write`. The check links to
 the repository's configuration page in the dashboard, at `DASHBOARD_URL` or,
 when that is empty, at the origin the webhook reached the deployment at

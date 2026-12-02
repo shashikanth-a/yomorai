@@ -1563,6 +1563,26 @@ describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, G
     expect(w.workflows).toEqual([]);
   });
 
+  it('[GH-006, LIFE-004] a redelivered tick is processed once: the refusal is not explained twice, an approval not repeated', async () => {
+    const review = await opened(w);
+    const comment = { ...botComments()[0]! };
+    const refused = edited('triage-tom', comment.id, comment.body, tick(comment.body));
+    expect((await w.deliver('issue_comment', refused, { delivery: 'tick-1' })).body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
+    const replies = () => w.github.commentsOn(REPO, 7).filter((c) => c.body.includes('did not act on the last command from triage'));
+    const after = replies().length;
+    expect(after).toBeGreaterThan(0);
+    const calls = w.github.calls.length;
+    expect((await w.deliver('issue_comment', refused, { delivery: 'tick-1' })).body).toMatchObject({ outcome: 'duplicate' });
+    expect(replies()).toHaveLength(after);
+    expect(w.github.calls.length).toBe(calls);
+    // The maintainer's tick, delivered twice: one approval, one start.
+    const approved = edited('maint-mia', comment.id, comment.body, tick(comment.body));
+    expect((await w.deliver('issue_comment', approved, { delivery: 'tick-2' })).body).toMatchObject({ outcome: 'approved_and_started', reviewId: review.id });
+    expect((await w.deliver('issue_comment', approved, { delivery: 'tick-2' })).body).toMatchObject({ outcome: 'duplicate' });
+    expect(w.workflows).toEqual([review.id]);
+    expect((await w.audit()).filter((r) => r.action === 'approval_granted')).toHaveLength(1);
+  });
+
   it('[GH-006] a tick for a superseded SHA, an edit by the App, and a look-alike comment are ignored', async () => {
     await opened(w);
     const old = botComments()[0]!.body;
@@ -1629,6 +1649,8 @@ describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, G
         body,
       });
       const entry = hostOf(env, new URL(request.url).origin);
+      // DEPLOY-008: the Worker's host is a hosted deployment.
+      expect(entry.host.hosted).toBe(true);
       const res = await createApi(withRequest(entry.host, entry.parts, request)).fetch(request);
       expect(res.status).toBe(200);
       return (await w.agent.getReview(((await res.json()) as { reviewId: string }).reviewId))!;

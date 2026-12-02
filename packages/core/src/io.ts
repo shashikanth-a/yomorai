@@ -239,9 +239,12 @@ export interface GitHubPort {
   listDeployments(repository: string, sha: string): Promise<GitHubDeploymentInfo[]>;
   /**
    * DEPLOYOPS-011: the repository's most recent deployments of any commit, newest first, at most `limit`,
-   * each with only its latest status. Needs `deployments: read`, which the App already has (GH-004).
+   * each with only its latest status, or with none when `statuses: false` (one request in all). Needs
+   * `deployments: read`, which the App already has (GH-004).
    */
-  listRecentDeployments(repository: string, limit: number): Promise<GitHubDeploymentInfo[]>;
+  listRecentDeployments(repository: string, limit: number, options?: { statuses?: boolean }): Promise<GitHubDeploymentInfo[]>;
+  /** DEPLOYOPS-011: the latest status of one deployment, or null when it has none. */
+  latestDeploymentStatus(repository: string, deploymentId: number): Promise<GitHubDeploymentInfo['statuses'][number] | null>;
   listComments(repository: string, prNumber: number): Promise<PrComment[]>;
   /** Create the check run, or update the existing one with the same externalId on that SHA. Returns its id. */
   upsertCheckRun(input: CheckRunInput): Promise<number>;

@@ -18,6 +18,7 @@ import { sampleConfig } from '../../packages/schemas/src/testing.ts';
 import { sampleFinding, sampleReport } from '../../packages/reporting/src/testing.ts';
 import { sampleEvidence } from '../../packages/storage/src/testing.ts';
 import { commentImageKey, commentImageUrl, serveCommentImage } from '../../apps/worker/src/comment-images.ts';
+import { createSuggestionCache, publishUnconfiguredCheck } from '../../apps/worker/src/checks.ts';
 import { handleWebhook, type RepoAgentPort, type WebhookContext } from '../../apps/worker/src/webhook.ts';
 import { sha } from '../../packages/core/src/testing.ts';
 
@@ -103,7 +104,7 @@ describe('an installed repository without configuration (DEPLOYOPS-011)', () => 
     expect(text).toContain('        environment: "Preview"');
     expect(text).toContain('trust:\n  # Pull requests by authors with write permission run without a separate approval.\n  autoApproveAuthors: write');
     // Reads and one check: nothing is written to the repository, no pull request opened.
-    expect(new Set(github.calls)).toEqual(new Set(['getRepository', 'getFile', 'listRecentDeployments', 'upsertCheckRun']));
+    expect(new Set(github.calls)).toEqual(new Set(['getRepository', 'getFile', 'listRecentDeployments', 'latestDeploymentStatus', 'upsertCheckRun']));
     expect(github.openedPullRequests).toEqual([]);
   });
 
@@ -116,6 +117,47 @@ describe('an installed repository without configuration (DEPLOYOPS-011)', () => 
     const { config } = await loadConfig(empty);
     expect(config.environments.preview.discovery).toEqual([{ type: 'github-deployments' }]);
     expect(config.trust.autoApproveAuthors).toBe('write');
+  });
+
+  it('[DEPLOYOPS-011] reads statuses only for the deployments the suggestion uses, and reuses the suggestion for ten minutes per repository', async () => {
+    const github = unconfigured();
+    // Deployments the suggestion does not use: other environments, and older ones of the two it uses.
+    for (let i = 0; i < 6; i++) github.addDeploymentStatus(REPO, github.addDeployment(REPO, { sha: sha(20 + i), environment: 'qa-' + i }).id, 'success', `https://qa${i}.example.com/`);
+    const clock = new ManualClock();
+    const cache = createSuggestionCache(() => clock.now());
+    const count = (m: string) => github.calls.filter((c) => c === m).length;
+    // The list is asked for without statuses (one request to GitHub, see the client contract).
+    const listOptions: unknown[] = [];
+    const list = github.listRecentDeployments.bind(github);
+    github.listRecentDeployments = (repository, limit, options) => (listOptions.push(options), list(repository, limit, options));
+    await publishUnconfiguredCheck(github, { repository: REPO, headSha: sha(1), dashboardUrl: DASHBOARD }, cache);
+    // One list without statuses; one status each for Production and Preview, whose newest deployments succeeded.
+    expect(count('listRecentDeployments')).toBe(1);
+    expect(listOptions).toEqual([{ statuses: false }]);
+    expect(count('latestDeploymentStatus')).toBe(2);
+    expect(count('getRepository')).toBe(1);
+    const first = github.checkRuns.at(-1)!.text;
+    expect(first).toContain('https://abc123.shop.pages.dev');
+    // Further events within ten minutes, also on other commits: nothing is read again, the check is the same.
+    clock.advance(9 * 60_000);
+    await publishUnconfiguredCheck(github, { repository: REPO, headSha: sha(2), dashboardUrl: DASHBOARD }, cache);
+    expect([count('getRepository'), count('listRecentDeployments'), count('latestDeploymentStatus')]).toEqual([1, 1, 2]);
+    expect(github.checkRuns.at(-1)!.text).toBe(first);
+    // After ten minutes it is read again.
+    clock.advance(2 * 60_000);
+    await publishUnconfiguredCheck(github, { repository: REPO, headSha: sha(3), dashboardUrl: DASHBOARD }, cache);
+    expect([count('getRepository'), count('listRecentDeployments'), count('latestDeploymentStatus')]).toEqual([2, 2, 4]);
+    // A failed newest preview: the next older one of that environment is read, and no other environment.
+    const other = unconfigured();
+    const failed = other.addDeployment(REPO, { sha: sha(30), environment: 'Preview' });
+    other.addDeploymentStatus(REPO, failed.id, 'failure', 'https://broken.shop.pages.dev/');
+    await publishUnconfiguredCheck(
+      other,
+      { repository: REPO, headSha: sha(1), dashboardUrl: DASHBOARD },
+      createSuggestionCache(() => 0),
+    );
+    expect(other.calls.filter((c) => c === 'latestDeploymentStatus')).toHaveLength(3);
+    expect(other.checkRuns.at(-1)!.text).toContain('https://abc123.shop.pages.dev');
   });
 
   it('[DEPLOYOPS-011] is idempotent per commit: a redelivery and a later event on the same commit update the same check', async () => {

@@ -67,6 +67,12 @@ export interface StoredConfig {
 }
 
 export interface ApiHost {
+  /**
+   * DEPLOY-008: this deployment discovers previews itself (the Worker), so a configuration that could never
+   * verify a preview's commit is refused when saved. A local server (`yomorai serve`) leaves it unset: a local
+   * review only warns.
+   */
+  hosted?: boolean;
   store: MetadataStore;
   blobs: BlobStore;
   clock: Clock;

@@ -595,8 +595,9 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     }
     try {
       const loaded = await validateConfig(raw);
-      // DEPLOY-008: this deployment discovers previews itself, so a preview it could never verify is refused here.
-      const hosted = hostedConfigIssues(loaded.config);
+      // DEPLOY-008: a deployment that discovers previews itself refuses a preview it could never verify; a local
+      // server does not (a local review warns instead).
+      const hosted = host.hosted === true ? hostedConfigIssues(loaded.config) : [];
       return hosted.length > 0 ? { ok: false, issues: hosted } : { ok: true, loaded };
     } catch (error) {
       if (error instanceof YomoraiError && error.code === 'invalid_config') {

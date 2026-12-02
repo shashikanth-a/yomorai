@@ -5,7 +5,7 @@ import { COMMENT_MARKER, tickedApproval } from '@yomorai/reporting';
 import { hostedConfigIssues, YomoraiError, permissionAtLeast, type AuditInput, type ConfigIssue, type Permission, type Review } from '@yomorai/schemas';
 import { escapeMarkdown } from '@yomorai/security';
 import type { Logger } from '@yomorai/telemetry';
-import { publishConfigCheck, publishReviewCheck, publishStatusComment, publishUnconfiguredCheck, reviewIdOfCheck } from './checks.ts';
+import { publishConfigCheck, publishReviewCheck, publishStatusComment, publishUnconfiguredCheck, reviewIdOfCheck, type SuggestionCache } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { RepoSetup } from './repo-core.ts';
 
@@ -49,6 +49,8 @@ export interface WebhookContext {
   dashboardUrl: string | null;
   /** AUTHZ-008: start the production-baseline pre-capture of a default-branch deployment. */
   startPrecapture?(input: PrecaptureRequest): Promise<void>;
+  /** DEPLOYOPS-011: suggestions of unconfigured repositories, reused for ten minutes; absent, none are reused. */
+  suggestions?: SuggestionCache | null;
 }
 
 export interface PrecaptureRequest {
@@ -244,7 +246,7 @@ async function onPullRequest(ctx: WebhookContext, event: Extract<WebhookEvent, {
     // DEPLOYOPS-011: no review starts; one neutral check on the head commit says what to do.
     if (!NEW_HEAD_ACTIONS.has(event.event.action)) return ok('not_configured');
     try {
-      await publishUnconfiguredCheck(prepared.github, { repository: event.repository, headSha: event.event.pr.headSha, dashboardUrl: ctx.dashboardUrl });
+      await publishUnconfiguredCheck(prepared.github, { repository: event.repository, headSha: event.event.pr.headSha, dashboardUrl: ctx.dashboardUrl }, ctx.suggestions ?? null);
     } catch (error) {
       log.warn('unconfigured_check_not_published', { error: error instanceof Error ? error.message : String(error) });
       return ok('not_configured', { reason: 'unconfigured_check_failed' });
@@ -409,6 +411,17 @@ async function onCheckRunAction(ctx: WebhookContext, event: Extract<WebhookEvent
 async function onCommentEdited(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'comment_edited' }>, log: Logger): Promise<WebhookResponse> {
   const sha = tickedApproval(event.previousBody, event.body);
   if (!sha) return ok('ignored', { reason: 'no_approval_ticked' });
+  // LIFE-004: a redelivered edit is answered as processed once. Pull request events are deduplicated by the
+  // coordinator; a tick is deduplicated here, so a refusal is not explained twice. Recorded only once handled,
+  // so a delivery that failed retryably can still be redelivered.
+  const seenKey = 'delivery:comment_edited:' + event.deliveryId;
+  if ((await ctx.store.getState(seenKey)) !== null) return ok('duplicate', { reason: 'delivery_already_processed' });
+  const result = await handleTick(ctx, event, sha, log);
+  await ctx.store.putState(seenKey, result.body.outcome ?? 'handled');
+  return result;
+}
+
+async function handleTick(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'comment_edited' }>, sha: string, log: Logger): Promise<WebhookResponse> {
   const p = configured(await prepare(ctx, event.repository, event.installationId));
   if (!p) return ok('not_configured');
   const { repository, prNumber, actor } = event;

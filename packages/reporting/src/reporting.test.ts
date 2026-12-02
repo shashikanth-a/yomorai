@@ -554,6 +554,10 @@ describe('status comment and links (GH-006, GH-007)', () => {
     expect(body).toContain(`[Approve in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1)`);
     expect(body).toContain('`/yomorai approve ' + HEAD_SHA.slice(0, 7) + '`');
     expect(body).toContain(approvalCheckboxLine(HEAD_SHA));
+    // Who may approve depends on trust.minApproverPermission (write, maintain or admin), not on being a maintainer.
+    expect(body).toContain('Someone with permission to approve must approve this exact commit');
+    expect(body).not.toMatch(/maintainer must approve/i);
+    expect(renderPendingCheck({ state: 'pending_approval', headSha: HEAD_SHA }).summary).toContain('Someone with permission to approve must approve commit');
     expect(body).toContain('<!-- yomorai:approve:' + HEAD_SHA + ' -->');
   });
 

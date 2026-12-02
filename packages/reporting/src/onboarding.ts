@@ -82,11 +82,24 @@ function environmentsOf(deployments: readonly GitHubDeploymentInfo[]): Seen[] {
   return [...byName.values()];
 }
 
-/** The suggested `yomorai.config.yaml`. Every line that needs a person's decision says `EDIT`. */
-export function suggestConfig(input: Pick<UnconfiguredCheckInput, 'homepage' | 'deployments'>): string {
-  const envs = environmentsOf(input.deployments);
+/**
+ * DEPLOYOPS-011: the environments the suggestion uses, chosen by name alone (newest first): production, and the
+ * preview environment. Their statuses are the only ones the suggestion needs to read.
+ */
+export function suggestionEnvironments(deployments: readonly GitHubDeploymentInfo[]): { production: string | null; preview: string | null } {
+  const { production, preview } = pickEnvironments(environmentsOf(deployments));
+  return { production: production?.name ?? null, preview: preview?.name ?? null };
+}
+
+function pickEnvironments(envs: Seen[]): { production: Seen | null; preview: Seen | null } {
   const production = envs.find((e) => isProduction(e.name)) ?? null;
   const preview = envs.find((e) => e !== production && /preview/i.test(e.name)) ?? envs.find((e) => e !== production) ?? null;
+  return { production, preview };
+}
+
+/** The suggested `yomorai.config.yaml`. Every line that needs a person's decision says `EDIT`. */
+export function suggestConfig(input: Pick<UnconfiguredCheckInput, 'homepage' | 'deployments'>): string {
+  const { production, preview } = pickEnvironments(environmentsOf(input.deployments));
   const homepage = safeOrigin(input.homepage);
 
   const prodOrigin = homepage ?? production?.origin ?? null;

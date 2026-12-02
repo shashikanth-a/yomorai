@@ -14,8 +14,12 @@ ID DEPLOY-007 (critical). A preview origin in the allowlist MAY be `https://*.<h
 - **THEN** it is refused as `origin_not_allowed`
 
 #### Scenario: A pattern on a shared hosting domain
-- **WHEN** preview origins list `https://*.pages.dev`, or a pattern whose `<host>` is another shared hosting domain on which anyone can publish (such as `vercel.app` or `github.io`) or a two-label registry suffix under a country code (such as `co.uk`)
-- **THEN** the configuration is rejected with the field named and the advice to use `https://*.<project>.pages.dev`, and the pattern matches nothing
+- **WHEN** preview origins list `https://*.pages.dev`, or a pattern whose `<host>` is, or is any name under, another shared hosting domain on which anyone can publish (such as `vercel.app`, `github.io` or `s3.amazonaws.com`), or a two-label registry suffix under a country code (such as `co.uk`)
+- **THEN** the configuration is rejected with the field named and advice (`https://*.<project>.pages.dev` for Pages; exact origins or an own domain otherwise), and the pattern matches nothing
+
+#### Scenario: A project's own Pages subdomain
+- **WHEN** preview origins list `https://*.shop.pages.dev` (one label under `pages.dev` or `workers.dev` belongs to one customer)
+- **THEN** the pattern is accepted
 
 #### Scenario: A pattern in production
 - **WHEN** a production origin is a pattern

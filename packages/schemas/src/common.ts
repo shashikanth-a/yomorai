@@ -51,15 +51,19 @@ export function originPatternHost(v: string): string | null {
 export const isOriginPattern = (v: string): boolean => originPatternHost(v) !== null;
 
 /**
- * DEPLOY-007: hosting domains on which anyone can publish a site under a label of their own. A pattern directly
- * on one of them (`https://*.pages.dev`) would admit every customer's site, so it is refused; a project's own
- * subdomain (`https://*.shop.pages.dev`) is accepted. Not the Public Suffix List: this is the providers a preview
- * is commonly hosted on. Add a provider here when its previews are configured as patterns.
+ * DEPLOY-007: hosting domains on which anyone can publish a site under a name of their own. A pattern on one of
+ * them, or on any name under it (`https://*.pages.dev`, `https://*.us-east-1.amazonaws.com`), could admit
+ * another customer's site, so it is refused, except one level below the domains in
+ * `PROJECT_SCOPED_SUFFIXES`, where that label is the customer's own (`https://*.shop.pages.dev`). Not the
+ * Public Suffix List: this is the providers a preview is commonly hosted on. Add a provider here when its
+ * previews are configured as patterns. Vercel's previews are single labels under `vercel.app`, so no Vercel
+ * pattern is accepted: list the preview origins exactly, or use a custom preview domain.
  */
 export const SHARED_HOSTING_SUFFIXES: readonly string[] = [
   'pages.dev',
   'workers.dev',
   'vercel.app',
+  'vercel.dev',
   'now.sh',
   'netlify.app',
   'netlify.com',
@@ -86,7 +90,20 @@ export const SHARED_HOSTING_SUFFIXES: readonly string[] = [
   'appspot.com',
   'cloudfront.net',
   'amazonaws.com',
+  's3.amazonaws.com',
+  'elasticbeanstalk.com',
+  'run.app',
+  'cloudfunctions.net',
+  'web.core.windows.net',
+  'blob.core.windows.net',
+  'pythonanywhere.com',
 ];
+
+/**
+ * DEPLOY-007: shared domains where the one label below the domain belongs to a single customer (a Pages project,
+ * a Workers account), so a pattern on that name (`https://*.shop.pages.dev`) admits only that customer's sites.
+ */
+export const PROJECT_SCOPED_SUFFIXES: readonly string[] = ['pages.dev', 'workers.dev'];
 
 /** Second-level labels that registries use under a country code (`co.uk`, `com.au`, `ac.jp`). */
 const COUNTRY_SECOND_LEVEL = new Set(['ac', 'co', 'com', 'edu', 'go', 'gob', 'gov', 'ltd', 'ne', 'net', 'nic', 'or', 'org', 'plc', 'sch']);
@@ -97,7 +114,13 @@ const COUNTRY_SECOND_LEVEL = new Set(['ac', 'co', 'com', 'edu', 'go', 'gob', 'go
  * other public suffixes are not recognised; a pattern still matches only one label below its host.
  */
 export function sharedPatternHost(host: string): string | null {
-  if (SHARED_HOSTING_SUFFIXES.includes(host)) return host + ' is a shared hosting domain: anyone can publish a site under it';
+  for (const suffix of SHARED_HOSTING_SUFFIXES) {
+    if (host === suffix) return host + ' is a shared hosting domain: anyone can publish a site under it';
+    if (!host.endsWith('.' + suffix)) continue;
+    // One label below a project-scoped domain is the customer's own name; deeper is more specific still.
+    if (PROJECT_SCOPED_SUFFIXES.includes(suffix)) continue;
+    return host + ' is under the shared hosting domain ' + suffix + ': other customers can publish sites there';
+  }
   const labels = host.split('.');
   if (labels.length === 2 && COUNTRY_SECOND_LEVEL.has(labels[0]!) && /^[a-z]{2}$/.test(labels[1]!)) return host + ' is a public registry suffix';
   return null;

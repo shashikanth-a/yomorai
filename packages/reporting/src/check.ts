@@ -51,7 +51,7 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
         title: `Approval required for ${sha7}`,
         summary:
           [
-            `This review has not started. A maintainer must approve commit ${commit} before any page is opened.`,
+            `This review has not started. Someone with permission to approve must approve commit ${commit} before any page is opened.`,
             '',
             'To approve, do one of the following:',
             '',

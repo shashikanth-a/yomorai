@@ -8,7 +8,19 @@
 import { restrictStorageState } from '@yomorai/browser';
 import type { BrowserProvider, Clock, MetadataStore, OpResult, SecretStore } from '@yomorai/core';
 import type { AuthResolver } from '@yomorai/engine';
-import { BUILTIN_VIEWPORTS, concreteOrigins, YomoraiError, type AuditInput, type AuthProfile, type Environment, type RepoConfig, type Scenario, type ScenarioStep } from '@yomorai/schemas';
+import {
+  BUILTIN_VIEWPORTS,
+  concreteOrigins,
+  isOriginPattern,
+  originMatches,
+  YomoraiError,
+  type AuditInput,
+  type AuthProfile,
+  type Environment,
+  type RepoConfig,
+  type Scenario,
+  type ScenarioStep,
+} from '@yomorai/schemas';
 import { loadProfileSecret, PROFILE_KEY_SECRET, secretValuesOf, type ProfileSecretPayload } from './secrets.ts';
 
 export interface HumanAuthRequest {
@@ -117,8 +129,16 @@ export function createAuthResolver(deps: AuthResolverDeps): AuthResolver {
       throw new YomoraiError('invalid_config', 'The deployment URL for authentication profile "' + profileId + '" is not a URL.');
     }
     // AUTH-006: credentials are typed, and state is applied, only on declared origins.
-    if (!profile.origins.includes(origin))
-      throw new YomoraiError('origin_not_allowed', 'Authentication profile "' + profileId + '" does not declare the origin ' + origin + '; its credentials are not used there.');
+    if (!profile.origins.includes(origin)) {
+      // DEPLOY-007: a deployment found through a pattern has a host of its own, which no profile can declare ahead.
+      const byPattern = deps.config.environments[environment].origins.some((e) => isOriginPattern(e) && originMatches(origin, e));
+      throw new YomoraiError(
+        'origin_not_allowed',
+        byPattern
+          ? 'Authentication profile "' + profileId + '" not applied: the ' + environment + ' host ' + origin + ' was matched by a pattern, and a profile signs in only on the exact origins it lists.'
+          : 'Authentication profile "' + profileId + '" does not declare the origin ' + origin + '; its credentials are not used there.',
+      );
+    }
     return profile;
   }
 

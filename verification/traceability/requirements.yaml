@@ -755,6 +755,7 @@ requirements:
       - A Cloudflare Pages deployment
       - Deeper or foreign hosts
       - A pattern on a shared hosting domain
+      - A project's own Pages subdomain
       - A pattern in production
     methods:
       - acceptance

@@ -4,7 +4,7 @@ import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo,
 import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { exportCandidates } from '@yomorai/testgen';
 import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
-import { dashboardUrlOf, publishReviewCheck, publishStatusComment } from './checks.ts';
+import { createSuggestionCache, dashboardUrlOf, publishReviewCheck, publishStatusComment } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { Sessions } from './session.ts';
 import { handleWebhook, type RepoAgentPort } from './webhook.ts';
@@ -69,6 +69,8 @@ interface Cached<T> {
 export function createWorkerHost(p: WorkerHostParts): ApiHost {
   const { store, clock } = p;
   const permissionTtl = Math.min(p.permissionCacheMs ?? 30_000, 60_000);
+  // DEPLOYOPS-011: suggestions for unconfigured repositories, kept as long as this host lives.
+  const suggestions = createSuggestionCache(() => clock.now());
   const cache = new Map<string, Cached<unknown>>();
   async function cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
     const hit = cache.get(key);
@@ -243,6 +245,8 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
   }
 
   return {
+    // DEPLOY-008: the Worker discovers previews itself; configurations it could never verify are refused.
+    hosted: true,
     store,
     blobs: p.blobs,
     clock,
@@ -372,6 +376,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
           clock,
           logger: p.logger,
           dashboardUrl: p.dashboardUrl,
+          suggestions,
           agent: p.agent,
           startPrecapture: async (input) => {
             const agent = p.agent(input.repository);

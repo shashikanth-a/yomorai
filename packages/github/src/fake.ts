@@ -173,10 +173,16 @@ export class FakeGitHub implements GitHubPort {
     return structuredClone((this.deployments.get(repository) ?? []).filter((d) => d.sha === sha));
   }
 
-  async listRecentDeployments(repository: string, limit: number): Promise<GitHubDeploymentInfo[]> {
+  async listRecentDeployments(repository: string, limit: number, options: { statuses?: boolean } = {}): Promise<GitHubDeploymentInfo[]> {
     this.enter('listRecentDeployments');
     const newest = [...(this.deployments.get(repository) ?? [])].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : b.id - a.id));
-    return structuredClone(newest.slice(0, Math.max(0, limit)).map((d) => ({ ...d, statuses: d.statuses.slice(-1) })));
+    return structuredClone(newest.slice(0, Math.max(0, limit)).map((d) => ({ ...d, statuses: options.statuses === false ? [] : d.statuses.slice(-1) })));
+  }
+
+  async latestDeploymentStatus(repository: string, deploymentId: number): Promise<GitHubDeploymentInfo['statuses'][number] | null> {
+    this.enter('latestDeploymentStatus');
+    const d = (this.deployments.get(repository) ?? []).find((x) => x.id === deploymentId);
+    return d?.statuses.at(-1) ? structuredClone(d.statuses.at(-1)!) : null;
   }
 
   async listComments(repository: string, prNumber: number): Promise<PrComment[]> {

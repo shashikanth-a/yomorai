@@ -25,6 +25,7 @@ import {
   hostedConfigIssues,
   originMatches,
   SHARED_HOSTING_SUFFIXES,
+  sharedPatternHost,
   TrustPolicy,
 } from '@yomorai/schemas';
 import { HASH_1, SHA_A, SHA_B, sampleConfig, sampleMetadata, sampleObservation, sampleTarget } from '../../packages/schemas/src/testing.ts';
@@ -315,10 +316,26 @@ describe('configuration validation', () => {
   });
 
   it('[DEPLOY-007] rejects a pattern on a shared hosting domain, naming the field and the project subdomain to use', () => {
+    // Pages projects and Workers accounts own the one label below the shared domain.
+    for (const suffix of ['pages.dev', 'workers.dev']) {
+      expect(SHARED_HOSTING_SUFFIXES, suffix).toContain(suffix);
+      const cfg = sampleConfig();
+      cfg.environments.preview.origins = ['https://preview.example.com', 'https://*.' + suffix];
+      expect(issues(cfg), suffix).toEqual([
+        `environments.preview.origins.1: the pattern https://*.${suffix} is too broad: ${suffix} is a shared hosting domain: anyone can publish a site under it. Use your project's own subdomain, https://*.<project>.${suffix}`,
+      ]);
+      // Matching refuses it too, so a list that skipped validation cannot admit another customer's site.
+      expect(originMatches('https://evil.' + suffix, 'https://*.' + suffix), suffix).toBe(false);
+      cfg.environments.preview.origins = ['https://*.shop.' + suffix];
+      expect(issues(cfg), suffix).toEqual([]);
+      expect(originMatches('https://3f2a1b9c.shop.' + suffix, 'https://*.shop.' + suffix)).toBe(true);
+    }
+  });
+
+  it('[DEPLOY-007] refuses a pattern on a shared hosting domain or on any name under it, where other customers publish too', () => {
     for (const suffix of [
-      'pages.dev',
-      'workers.dev',
       'vercel.app',
+      'vercel.dev',
       'netlify.app',
       'github.io',
       'web.app',
@@ -332,19 +349,33 @@ describe('configuration validation', () => {
       'ngrok.app',
       'ngrok-free.app',
       'trycloudflare.com',
+      'run.app',
+      'cloudfunctions.net',
+      'web.core.windows.net',
+      'blob.core.windows.net',
+      'elasticbeanstalk.com',
+      'pythonanywhere.com',
+      's3.amazonaws.com',
     ]) {
       expect(SHARED_HOSTING_SUFFIXES, suffix).toContain(suffix);
-      const cfg = sampleConfig();
-      cfg.environments.preview.origins = ['https://preview.example.com', 'https://*.' + suffix];
-      expect(issues(cfg), suffix).toEqual([
-        `environments.preview.origins.1: the pattern https://*.${suffix} is too broad: ${suffix} is a shared hosting domain: anyone can publish a site under it. Use your project's own subdomain, https://*.<project>.${suffix}`,
-      ]);
-      // Matching refuses it too, so a list that skipped validation cannot admit another customer's site.
-      expect(originMatches('https://evil.' + suffix, 'https://*.' + suffix), suffix).toBe(false);
-      cfg.environments.preview.origins = ['https://*.shop.' + suffix];
-      expect(issues(cfg), suffix).toEqual([]);
-      expect(originMatches('https://3f2a1b9c.shop.' + suffix, 'https://*.shop.' + suffix)).toBe(true);
+      for (const host of [suffix, 'shop.' + suffix, 'a.shop.' + suffix]) {
+        const cfg = sampleConfig();
+        cfg.environments.preview.origins = ['https://preview.example.com', 'https://*.' + host];
+        const found = issues(cfg);
+        expect(found, host).toHaveLength(1);
+        expect(found[0], host).toMatch(new RegExp('^environments\\.preview\\.origins\\.1: the pattern https://\\*\\.' + host.replace(/\./g, '\\.') + ' is too broad: '));
+        expect(found[0], host).toContain('List the preview origins exactly, or serve previews from a domain of your own');
+        expect(originMatches('https://x.' + host, 'https://*.' + host), host).toBe(false);
+      }
     }
+    // Regional and bucket names under amazonaws.com are shared too (s3.<region>.amazonaws.com, <bucket>.s3.amazonaws.com).
+    for (const host of ['s3.us-east-1.amazonaws.com', 'us-east-1.elasticbeanstalk.com', 'a.run.app', 'z13.web.core.windows.net']) expect(sharedPatternHost(host), host).not.toBeNull();
+    // A domain that merely ends in the same letters is not under it.
+    expect(sharedPatternHost('myvercel.app')).toBeNull();
+    expect(sharedPatternHost('notpages.dev')).toBeNull();
+  });
+
+  it('[DEPLOY-007] refuses public registry suffixes as pattern hosts', () => {
     // Registry suffixes under a country code; an ordinary two-label domain stays allowed.
     for (const host of ['co.uk', 'com.au', 'ac.jp', 'org.br']) {
       const cfg = sampleConfig();

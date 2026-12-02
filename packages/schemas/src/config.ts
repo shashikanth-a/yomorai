@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Id, isOriginPattern, Origin, OriginEntry, originAllowed, originPatternHost, Permission, Severity, sharedPatternHost } from './common.ts';
+import { Id, isOriginPattern, Origin, OriginEntry, originAllowed, originPatternHost, Permission, PROJECT_SCOPED_SUFFIXES, Severity, sharedPatternHost } from './common.ts';
 import { ScenarioStep, ViewportProfile, BUILTIN_VIEWPORTS } from './scenario.ts';
 import { DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor } from './models.ts';
 
@@ -430,7 +430,13 @@ export const RepoConfig = z
     cfg.environments.preview.origins.forEach((o, i) => {
       const host = originPatternHost(o);
       const why = host === null ? null : sharedPatternHost(host);
-      if (why !== null) issue(['environments', 'preview', 'origins', i], `the pattern ${o} is too broad: ${why}. Use your project's own subdomain, https://*.<project>.${host}`);
+      if (why === null || host === null) return;
+      const scoped = PROJECT_SCOPED_SUFFIXES.find((x) => host === x);
+      issue(
+        ['environments', 'preview', 'origins', i],
+        `the pattern ${o} is too broad: ${why}. ` +
+          (scoped ? `Use your project's own subdomain, https://*.<project>.${host}` : 'List the preview origins exactly, or serve previews from a domain of your own'),
+      );
     });
     for (const env of ['production', 'preview'] as const) {
       cfg.environments[env].discovery.forEach((d, i) => {

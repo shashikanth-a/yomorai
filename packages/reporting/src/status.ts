@@ -63,7 +63,7 @@ export function renderStatusComment(input: StatusCommentInput): string {
   const lines = ['## Yomorai review', ''];
   if (input.state === 'pending_approval') {
     lines.push(
-      `**◌ Waiting for approval** — commit ${code(sha7)} has not been reviewed. A maintainer must approve this exact commit before any page is opened.`,
+      `**◌ Waiting for approval** — commit ${code(sha7)} has not been reviewed. Someone with permission to approve must approve this exact commit before any page is opened.`,
       '',
       'To approve, do one of the following:',
       '',

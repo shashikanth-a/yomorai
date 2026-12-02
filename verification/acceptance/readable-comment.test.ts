@@ -364,4 +364,21 @@ describe('links to the element (GH-009)', () => {
     expect(elementUrl({ ...report, allowedOrigins: undefined }, shift, 'preview')).toBeNull();
     expect(elementUrl(report, { ...shift, route: '//evil.example/x' }, 'preview')).toBeNull();
   });
+
+  it('[GH-009, DEPLOY-007] matches origins exactly as the configuration does: a shared-domain pattern links nowhere, even if a stored report carries one', () => {
+    const shared = {
+      ...report,
+      deployments: report.deployments.map((d) => (d.environment === 'preview' ? { ...d, url: 'https://offer-compass.pages.dev/' } : d)),
+      allowedOrigins: { ...report.allowedOrigins!, preview: ['https://*.pages.dev'] },
+    };
+    expect(elementUrl(shared, shift, 'preview')).toBeNull();
+    const vercel = {
+      ...report,
+      deployments: report.deployments.map((d) => (d.environment === 'preview' ? { ...d, url: 'https://shop-git-x.vercel.app/' } : d)),
+      allowedOrigins: { ...report.allowedOrigins!, preview: ['https://*.vercel.app'] },
+    };
+    expect(elementUrl(vercel, shift, 'preview')).toBeNull();
+    // The project's own Pages subdomain links as before.
+    expect(elementUrl(report, shift, 'preview')).toMatch(/^https:\/\/3f9c2a1\.offer-compass\.pages\.dev\//);
+  });
 });
