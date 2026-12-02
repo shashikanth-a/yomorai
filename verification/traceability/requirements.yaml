@@ -3366,11 +3366,12 @@ requirements:
     title: Trace content level
     capability: review-lifecycle
     critical: false
-    statement: "`YOMORAI_TRACE_CONTENT` SHALL select what a trace carries: `full` (default) the redacted observations of LIFE-012; `metadata` only allowlisted fields (names, timings, model ids and parameters, token counts, cost, verdicts, labels, error codes), with no prompt, completion, page or pull-request text and no score comment. An unknown value SHALL be treated as `metadata` and reported. `doctor` and the deployment SHALL show the effective level."
+    statement: "`YOMORAI_TRACE_CONTENT` SHALL select what a trace carries: `full` (default) the redacted observations of LIFE-012; `metadata` only allowlisted fields (timings, model ids and parameters, token counts, cost, verdicts, labels, error codes) under fixed-vocabulary span names, with no prompt, completion, page or pull-request text in any field or name, and no score comment. An unknown value SHALL be treated as `metadata` and reported. `doctor` and the deployment SHALL show the level."
     spec: openspec/changes/trace-limits/specs/review-lifecycle/spec.md
     acceptance:
       - Metadata only
       - Text in an allowlisted field
+      - Scenario names and routes
       - Unknown level
     methods:
       - acceptance

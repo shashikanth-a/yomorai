@@ -14,7 +14,7 @@ ID LIFE-016. `LANGFUSE_SAMPLE_RATE` (0 to 1, default 1) SHALL set the share of r
 - **THEN** every review is exported, `doctor` reports an error naming the variable, and the deployment logs a warning and fails its deep health check
 
 ### Requirement: Trace content level
-ID LIFE-017. `YOMORAI_TRACE_CONTENT` SHALL select what a trace carries: `full` (default) the redacted observations of LIFE-012; `metadata` only allowlisted fields (names, timings, model ids and parameters, token counts, cost, verdicts, labels, error codes), with no prompt, completion, page or pull-request text and no score comment. An unknown value SHALL be treated as `metadata` and reported. `doctor` and the deployment SHALL show the effective level.
+ID LIFE-017. `YOMORAI_TRACE_CONTENT` SHALL select what a trace carries: `full` (default) the redacted observations of LIFE-012; `metadata` only allowlisted fields (timings, model ids and parameters, token counts, cost, verdicts, labels, error codes) under fixed-vocabulary span names, with no prompt, completion, page or pull-request text in any field or name, and no score comment. An unknown value SHALL be treated as `metadata` and reported. `doctor` and the deployment SHALL show the level.
 
 #### Scenario: Metadata only
 - **WHEN** a review whose repository retains model I/O in full is traced with `YOMORAI_TRACE_CONTENT=metadata`
@@ -23,6 +23,10 @@ ID LIFE-017. `YOMORAI_TRACE_CONTENT` SHALL select what a trace carries: `full` (
 #### Scenario: Text in an allowlisted field
 - **WHEN** an allowlisted field holds a sentence rather than a label, or a generation has an input or output
 - **THEN** under `metadata` that value is not exported
+
+#### Scenario: Scenario names and routes
+- **WHEN** a scenario's name and id contain a route or a control's label
+- **THEN** under `metadata` its spans are named from the fixed vocabulary (`tool:browser`) and the scenario id is exported only as an opaque hash
 
 #### Scenario: Unknown level
 - **WHEN** `YOMORAI_TRACE_CONTENT` is `metadata_only`

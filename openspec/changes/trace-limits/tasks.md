@@ -4,7 +4,7 @@
 
 - [x] 1.1 `traceLimitsFromEnv`: `LANGFUSE_SAMPLE_RATE` (0 to 1, default 1, invalid falls back to 1) and `YOMORAI_TRACE_CONTENT` (full, metadata, none; unknown falls back to metadata), each problem reported (LIFE-016, LIFE-017).
 - [x] 1.2 Sampling by a hash of the trace id, applied in `exporterFromEnv` (Langfuse and OTLP) and `scoreExporterFromEnv` (LIFE-016).
-- [x] 1.3 `metadata`: spans rebuilt from a field allowlist, label-only strings, no generation input or output, status message reduced to its error code, score comments dropped (LIFE-017).
+- [x] 1.3 `metadata`: spans rebuilt from a field allowlist, names from a fixed vocabulary, scenario ids hashed, label-only strings, no generation input or output, status message reduced to its error code, score comments dropped (LIFE-017).
 - [x] 1.4 `none`: no span exporter and no score exporter (LIFE-018).
 
 ## 2. Hosts

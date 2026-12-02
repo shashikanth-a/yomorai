@@ -8,7 +8,8 @@ With Langfuse (or any OTLP backend) configured, every review is exported in full
 
 - **Sampling (LIFE-016).** `LANGFUSE_SAMPLE_RATE`, the Langfuse SDKs' variable: a number from 0 to 1, default 1. The decision is a hash of the review's trace id, so every span and score of one review is sent or dropped together, even when its stages run in separate invocations. It applies to the Langfuse exporter, the OTLP exporter and scores. An invalid value falls back to 1, the behaviour before this change, which loses nothing; `doctor` reports it as an error, the Worker logs `trace_setting_invalid` and the deep health check fails.
 - **Content (LIFE-017).** `YOMORAI_TRACE_CONTENT`: `full` (default; today's behaviour), `metadata` or `none`. Under `metadata` each exported span is rebuilt from an allowlist of fields; nothing is removed by a denylist:
-  - kept: names, timings and levels; model ids and parameters; token counts; cost; verdicts, classification labels and error codes;
+  - span names from a fixed vocabulary derived from structured fields (`review`, `stage:<stage>`, `generation:<call site>`, `tool:browser`, `tool:lighthouse`, `guardrail:gate`), never the original name, which holds scenario names and routes; scenario ids (which embed route and label slugs) become an opaque hash salted with the trace id;
+  - kept: timings and levels; model ids and parameters; token counts; cost; verdicts, classification labels and error codes;
   - string values survive only in allowlisted keys and only as labels (no whitespace, at most 80 characters);
   - generations lose their input and output entirely;
   - a status message keeps only its leading error code;

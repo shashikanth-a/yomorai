@@ -5,7 +5,7 @@
  *   are exported. The decision is a pure function of the trace id (one per review), so every span and
  *   every score of one review is either sent or dropped, in whichever invocation it is produced.
  * - `YOMORAI_TRACE_CONTENT`: `full` (redacted inputs and outputs, as before), `metadata` (an
- *   allowlist of fields: names, timings, model ids, token counts, cost, verdicts, labels, error codes;
+ *   allowlist of fields: fixed-vocabulary span names, timings, model ids, token counts, cost, verdicts, labels, error codes;
  *   no prompt, completion, page or pull-request text) or `none` (nothing is exported).
  *
  * The limits apply in the exporter path, to the Langfuse exporter, the OTLP exporter and the score
@@ -138,8 +138,14 @@ export const METADATA_FIELDS: ReadonlySet<string> = new Set([
 
 /** A label: no whitespace, so it cannot carry a sentence of prompt, page or pull-request text. */
 const LABEL = /^[A-Za-z0-9_.:/#@+-]{1,80}$/;
-/** A span or trace name is kept (it is how a trace is read) but bounded. */
-export const MAX_NAME_CHARS = 120;
+/** Every span and trace name under `metadata`: a fixed vocabulary, never text from a page, a pull request or a model. */
+export const METADATA_SPAN_NAME = /^(?:review|[a-z]+(?::[a-z_]+)?)$/;
+/**
+ * Fields whose values are identifiers built from page or configuration text (a scenario id embeds a slug of its
+ * route and of the control it exercises). Under `metadata` they are replaced by an opaque hash, salted with the
+ * trace id, which still tells one scenario from another within a review.
+ */
+export const OPAQUE_FIELDS: ReadonlySet<string> = new Set(['scenario']);
 const MAX_ARRAY = 64;
 
 type Scalar = number | boolean | string | null;
@@ -162,28 +168,63 @@ function value(v: unknown): Scalar | Scalar[] | undefined {
   return scalar(v);
 }
 
+const opaque = (salt: string, v: unknown): string | undefined =>
+  typeof v === 'string'
+    ? 'h' +
+      fnv1a(salt + ':' + v)
+        .toString(16)
+        .padStart(8, '0')
+    : undefined;
+
 /** Allowlisted keys with scalar (or label array) values; null when nothing survives. */
-export function allowlisted(record: unknown): Record<string, Scalar | Scalar[]> | null {
+export function allowlisted(record: unknown, salt = ''): Record<string, Scalar | Scalar[]> | null {
   if (record === null || typeof record !== 'object' || Array.isArray(record)) return null;
   const out: Record<string, Scalar | Scalar[]> = {};
   for (const [k, v] of Object.entries(record)) {
     if (!METADATA_FIELDS.has(k)) continue;
-    const kept = value(v);
+    const kept = OPAQUE_FIELDS.has(k) ? opaque(salt, v) : value(v);
     if (kept !== undefined) out[k] = kept;
   }
   return Object.keys(out).length ? out : null;
 }
 
-const name = (s: string): string => (s.length > MAX_NAME_CHARS ? s.slice(0, MAX_NAME_CHARS - 1) + '…' : s);
+/** A lower-case identifier from a structured field (a stage, a call site), or null. */
+const ident = (v: unknown): string | null => (typeof v === 'string' && /^[a-z][a-z0-9_]{0,40}$/.test(v) ? v : null);
+
+/**
+ * LIFE-017: the name a span carries under `metadata`, from its type and structured fields only: `review`,
+ * `stage:<stage>`, `generation:<call site>`, `tool:browser`, `tool:lighthouse`, `guardrail:gate`, or the bare
+ * observation type. The original name (which holds scenario names and routes) is never read.
+ */
+export function metadataSpanName(s: Pick<SpanRecord, 'type' | 'parentSpanId' | 'input' | 'metadata' | 'modelParameters'>): string {
+  const input = s.input !== null && typeof s.input === 'object' && !Array.isArray(s.input) ? (s.input as Record<string, unknown>) : {};
+  switch (s.type) {
+    case 'agent':
+      return s.parentSpanId === null ? 'review' : 'agent';
+    case 'generation': {
+      const site = ident(s.modelParameters?.callSite);
+      return site ? 'generation:' + site : 'generation';
+    }
+    case 'tool':
+      return 'formFactor' in input ? 'tool:lighthouse' : 'scenario' in input && 'environment' in input ? 'tool:browser' : 'tool';
+    case 'guardrail':
+      return 'guardrail:gate';
+    default: {
+      const stage = ident(s.metadata.stage);
+      return stage ? 'stage:' + stage : s.type;
+    }
+  }
+}
 /** An error code at the start of a status message (`stale_review: …`, `schema_invalid: …`); the rest is dropped. */
 const errorCode = (m: string | null): string | null => /^([a-z][a-z0-9_]{0,63})(?::|$)/.exec(m ?? '')?.[1] ?? null;
 
-function trace(t: TraceAttributes): TraceAttributes {
-  const metadata = allowlisted(t.metadata ?? null);
+function trace(t: TraceAttributes, salt: string): TraceAttributes {
+  const metadata = allowlisted(t.metadata ?? null, salt);
   return {
-    name: name(t.name),
-    ...(t.sessionId !== undefined ? { sessionId: name(t.sessionId) } : {}),
-    ...(t.userId !== undefined ? { userId: name(t.userId) } : {}),
+    name: 'review',
+    // The session (`owner/repo#pr`) and user are identifiers, kept only as labels.
+    ...(t.sessionId !== undefined && LABEL.test(t.sessionId) ? { sessionId: t.sessionId } : {}),
+    ...(t.userId !== undefined && LABEL.test(t.userId) ? { userId: t.userId } : {}),
     ...(t.tags ? { tags: t.tags.filter((x) => LABEL.test(x)) } : {}),
     ...(t.environment !== undefined && LABEL.test(t.environment) ? { environment: t.environment } : {}),
     ...(t.release !== undefined && LABEL.test(t.release) ? { release: t.release } : {}),
@@ -193,23 +234,25 @@ function trace(t: TraceAttributes): TraceAttributes {
 
 /**
  * LIFE-017: a span rebuilt field by field from the allowlist. A generation keeps its model, parameters,
- * usage and cost, never its input or output; other observations keep only allowlisted fields.
+ * usage and cost, never its input or output; other observations keep only allowlisted fields. The name comes
+ * from a fixed vocabulary (`metadataSpanName`).
  */
 export function metadataOnly(s: SpanRecord): SpanRecord {
   const generation = s.type === 'generation';
+  const salt = s.traceId;
   return {
     traceId: s.traceId,
     spanId: s.spanId,
     parentSpanId: s.parentSpanId,
-    name: name(s.name),
+    name: metadataSpanName(s),
     type: s.type,
     startTimeMs: s.startTimeMs,
     endTimeMs: s.endTimeMs,
     level: s.level,
     statusMessage: errorCode(s.statusMessage),
-    input: generation ? null : allowlisted(s.input),
-    output: generation ? null : allowlisted(s.output),
-    metadata: allowlisted(s.metadata) ?? {},
+    input: generation ? null : allowlisted(s.input, salt),
+    output: generation ? null : allowlisted(s.output, salt),
+    metadata: allowlisted(s.metadata, salt) ?? {},
     model: s.model !== null && LABEL.test(s.model) ? s.model : null,
     modelParameters: allowlisted(s.modelParameters),
     usage: s.usage
@@ -218,7 +261,7 @@ export function metadataOnly(s: SpanRecord): SpanRecord {
         )
       : null,
     costUsd: typeof s.costUsd === 'number' && Number.isFinite(s.costUsd) ? s.costUsd : null,
-    trace: trace(s.trace),
+    trace: trace(s.trace, salt),
   };
 }
 

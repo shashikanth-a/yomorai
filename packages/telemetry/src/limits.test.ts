@@ -5,6 +5,7 @@ import {
   limitScoreExporter,
   limitSpanExporter,
   memoryExporter,
+  METADATA_SPAN_NAME,
   metadataOnly,
   newTraceId,
   scoreExporterFromEnv,
@@ -150,13 +151,13 @@ describe('trace content', () => {
     expect(bad.problems.join(' ')).toContain('YOMORAI_TRACE_CONTENT');
   });
 
-  it('[LIFE-017] under metadata a span keeps names, timings, model, usage, cost, labels and error codes, and nothing outside the allowlist', () => {
+  it('[LIFE-017] under metadata a span keeps a fixed-vocabulary name, timings, model, usage, cost, labels and error codes, and nothing outside the allowlist', () => {
     const m = metadataOnly(fullSpan());
     expect(m).toEqual({
       traceId: 'a'.repeat(32),
       spanId: 'b'.repeat(16),
       parentSpanId: null,
-      name: 'classify findings',
+      name: 'generation:classify',
       type: 'generation',
       startTimeMs: 1,
       endTimeMs: 2,
@@ -169,7 +170,7 @@ describe('trace content', () => {
       modelParameters: { maxOutputTokens: 500, temperature: 0, effort: 'low', structuredOutput: 'json_schema', callSite: 'classify' },
       usage: { input: 1000, output: 200, total: 1200 },
       costUsd: 0.001234,
-      trace: { name: 'review acme/shop#6', sessionId: 'acme/shop#6', tags: ['yomorai'], metadata: { reviewId: 'rev_1', repository: 'acme/shop' } },
+      trace: { name: 'review', sessionId: 'acme/shop#6', tags: ['yomorai'], metadata: { reviewId: 'rev_1', repository: 'acme/shop' } },
     });
     // A non-generation keeps allowlisted label fields of its input and output; a sentence in an allowlisted field is dropped.
     const gate = metadataOnly(
@@ -178,6 +179,34 @@ describe('trace content', () => {
     expect(gate.input).toEqual({ proposed: 'intended_change', kind: 'dom' });
     expect(gate.output).toEqual({ decided: 'inconclusive', rules: ['R1'] });
     expect(JSON.stringify(gate)).not.toContain('Ada');
+  });
+
+  it('[LIFE-017] under metadata span names come from a fixed vocabulary, never from the name, and scenario ids are opaque', () => {
+    const named = (name: string, over: Partial<SpanRecord>) => metadataOnly(fullSpan({ name, parentSpanId: 'c'.repeat(16), ...over }));
+    const cases: [SpanRecord, string][] = [
+      [metadataOnly(fullSpan({ name: 'review acme/shop#6 ' + PROMPT, type: 'agent', input: null })), 'review'],
+      [named('stage:classify ' + PROMPT, { type: 'span', input: null, metadata: { stage: 'classify', attempt: 1 } }), 'stage:classify'],
+      [
+        named('browser: Click "Welcome back, Ada" on /ada-lovelace (preview)', { type: 'tool', input: { scenario: 'sc-click-ada-lovelace-desktop-1440', environment: 'preview' }, metadata: {} }),
+        'tool:browser',
+      ],
+      [named('lighthouse /ada-lovelace (mobile)', { type: 'tool', input: { route: '/ada-lovelace', formFactor: 'mobile', runs: 3 }, metadata: {} }), 'tool:lighthouse'],
+      [named('gate O-001 ' + PROMPT, { type: 'guardrail', input: { proposed: null, kind: 'dom' }, metadata: {} }), 'guardrail:gate'],
+      [named(PROMPT, { type: 'generation', modelParameters: { callSite: 'Welcome back' } }), 'generation'],
+      [named(PROMPT, { type: 'event', input: null, metadata: { stage: 'Ada Lovelace' } }), 'event'],
+    ];
+    for (const [span, expected] of cases) {
+      expect(span.name).toBe(expected);
+      expect(span.name).toMatch(METADATA_SPAN_NAME);
+      expect(span.trace.name).toBe('review');
+      expect(JSON.stringify(span).toLowerCase()).not.toContain('lovelace');
+      expect(JSON.stringify(span)).not.toContain('Ada');
+    }
+    const browser = cases[2]![0];
+    expect((browser.input as Record<string, string>).scenario).toMatch(/^h[0-9a-f]{8}$/);
+    // The same scenario in the other environment of the same review has the same opaque id.
+    const production = named('x', { type: 'tool', input: { scenario: 'sc-click-ada-lovelace-desktop-1440', environment: 'production' }, metadata: {} });
+    expect((production.input as Record<string, string>).scenario).toBe((browser.input as Record<string, string>).scenario);
   });
 
   it('[LIFE-017] under metadata a score keeps its name, value and identifiers, never its comment', async () => {

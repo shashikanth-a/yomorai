@@ -7,15 +7,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createTracer, exporterFromEnv, scoreExporterFromEnv } from '@yomorai/telemetry';
+import { createTracer, exporterFromEnv, METADATA_SPAN_NAME, scoreExporterFromEnv } from '@yomorai/telemetry';
 import { runCli } from '../../apps/cli/src/program.ts';
 import { tracingCapability } from '../../apps/worker/src/host.ts';
 import { classifier, configWith, scriptedReview } from './scripted-review.ts';
 
 /** Text that exists only in the pull request and the pages: any of it in a metadata trace is a leak. */
 const PR_TITLE = 'Zebracorn sale banner for returning shoppers';
+/** A route of the repository: it becomes part of the scenario's name and id, and of the prompts. */
+const ROUTE = '/zebracorn-deals';
 const PR_BODY = 'This pull request adds the zebracorn banner that greets returning shoppers.';
-const MARKERS = ['zebracorn', 'Zebracorn', 'returning shoppers', 'Join the sale', 'Adds a button', 'Not described', 'Check it.'];
+const MARKERS = ['zebracorn', 'Zebracorn', 'Sale', 'Visit /', 'returning shoppers', 'Join the sale', 'Adds a button', 'Not described', 'Check it.'];
 /** Longest string a metadata trace may hold (a span name or a JSON of allowlisted model parameters). */
 const MAX_CHARS = 200;
 
@@ -40,7 +42,7 @@ async function tracedReview(content: 'full' | 'metadata') {
   const tracer = createTracer({ exporter: exporterFromEnv(env, f) });
   const { model } = classifier();
   // Retention `full`: the engine puts prompts and replies on the trace, so the deployment-wide limit is what removes them.
-  const config = configWith({ models: { retention: 'full' } } as never);
+  const config = configWith({ models: { retention: 'full' }, routes: { framework: 'none', discover: [], include: [{ path: ROUTE, critical: true }] } } as never);
   const { outcome } = await scriptedReview({ config, models: { reasoning: model }, title: PR_TITLE, body: PR_BODY, tracer, scores: scoreExporterFromEnv(env, f), pageError: true });
   await tracer.flush();
   const spans = bodies
@@ -72,6 +74,8 @@ describe('trace content limits on a real review', () => {
     // The control: under full, the review's trace does carry the text this test looks for.
     const fullText = full.spans.flatMap(strings).join('\n');
     expect(MARKERS.some((m) => fullText.includes(m))).toBe(true);
+    // The route is in the scenario's name (and so the browser spans' names) under full.
+    expect(full.spans.some((s) => s.name.includes(ROUTE))).toBe(true);
     expect(full.spans.some((s) => s.attributes.some((a) => a.key === 'langfuse.observation.input' && attr(s, 'langfuse.observation.type')?.stringValue === 'generation'))).toBe(true);
 
     for (const s of meta.spans) {
@@ -80,6 +84,9 @@ describe('trace content limits on a real review', () => {
         expect(text.length, s.name + ': ' + text.slice(0, 60)).toBeLessThanOrEqual(MAX_CHARS);
         for (const m of MARKERS) expect(text, s.name).not.toContain(m);
       }
+      // Names, of the span and of the trace, come from a fixed vocabulary.
+      expect(s.name).toMatch(METADATA_SPAN_NAME);
+      expect(attr(s, 'langfuse.trace.name')?.stringValue).toBe('review');
       if (type === 'generation') {
         expect(attr(s, 'langfuse.observation.input'), s.name).toBeUndefined();
         expect(attr(s, 'langfuse.observation.output'), s.name).toBeUndefined();

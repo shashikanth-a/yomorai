@@ -93,7 +93,7 @@ exporter and scores alike.
 | Variable | Values | Meaning |
 |---|---|---|
 | `LANGFUSE_SAMPLE_RATE` | `0` to `1`, default `1` | Share of reviews exported. The decision is a hash of the review's trace id, so a review is exported whole (every span and every score, from every durable step) or not at all. `0.1` exports about one review in ten. The name is the Langfuse SDKs' own variable. |
-| `YOMORAI_TRACE_CONTENT` | `full` (default), `metadata`, `none` | What a trace carries. `full`: the redacted observations described above. `metadata`: names, timings, levels, model ids and parameters, token counts, cost, verdicts, classification labels and error codes; no prompt, completion, page or pull-request text. `none`: nothing is exported, spans or scores, even with keys set. |
+| `YOMORAI_TRACE_CONTENT` | `full` (default), `metadata`, `none` | What a trace carries. `full`: the redacted observations described above. `metadata`: fixed-vocabulary span names, timings, levels, model ids and parameters, token counts, cost, verdicts, classification labels and error codes; no prompt, completion, page or pull-request text. `none`: nothing is exported, spans or scores, even with keys set. |
 
 Under `metadata` each span is rebuilt from an allowlist of fields
 (`METADATA_FIELDS` in `packages/telemetry/src/limits.ts`). Nothing is removed
@@ -101,8 +101,14 @@ by a denylist, so a new field stays out until it is added to the list. A
 string survives only in an allowlisted field and only as a label: no
 whitespace, at most 80 characters. A generation keeps its model, parameters,
 usage and cost, never its input or output. A status message keeps only its
-leading error code, and a score loses its comment. Span names (stages,
-scenario names, routes) are kept, cut at 120 characters. This is narrower than
+leading error code, and a score loses its comment. Span names are replaced
+by a fixed vocabulary derived from structured fields, never from the original
+name: `review`, `stage:<stage>`, `generation:<call site>`, `tool:browser`,
+`tool:lighthouse`, `guardrail:gate`, or the bare observation type. Scenario
+names and routes are therefore not exported. A scenario id, which embeds slugs
+of its route and of the control it exercises, is exported as an opaque hash
+salted with the trace id. It still pairs a scenario's preview and production
+runs within one review. This is narrower than
 the repository's `models.retention`: with `full` retention and `metadata`
 content, prompts are kept in your deployment's evidence but not exported.
 
