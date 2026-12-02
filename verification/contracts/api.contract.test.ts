@@ -1025,6 +1025,8 @@ describe('API contract: bounded reads (DASH-011, STORE-007)', () => {
     const pullRequest = w.host.pullRequest!;
     w.host.pullRequest = async (repository, prNumber) => (lookups.push(prNumber), pullRequest(repository, prNumber));
 
+    // DASH-012: the first request also checks the schema, which is then cached; measure steady-state requests.
+    await w.call('maint-mia', 'GET', '/api/repos/acme/shop/reviews?limit=1');
     let res!: Response;
     const statements = await statementsDuring(w, async () => {
       res = await w.call('maint-mia', 'GET', '/api/repos/acme/shop/reviews?limit=25');
