@@ -4,7 +4,7 @@ import type { IntentRecord } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
 import { sampleObservation } from '../../schemas/src/testing.ts';
 import { ScriptedModel } from './fake.ts';
-import { MEASURED_OUTPUT_TOKENS, PLAN_DEFAULTS, resolveProfile, roleFor, withPlanDefaults } from './profiles.ts';
+import { linkerFor, MEASURED_OUTPUT_TOKENS, PLAN_DEFAULTS, resolveProfile, roleFor, withPlanDefaults } from './profiles.ts';
 import { describeVisual, linkRequest, proposeClassifications, proposeIntentLinks, visualRequest, type TaskContext, type VisualItem } from './tasks.ts';
 
 const ctx = (provider: ScriptedModel, over: Partial<TaskContext> = {}): TaskContext => ({
@@ -261,5 +261,40 @@ describe('intent link task', () => {
     expect(withPlanDefaults(none, 'free').linker?.model).toBe('@cf/google/gemma-4-26b-a4b-it');
     expect(resolveProfile(none, 'intent_link', '@cf/google/gemma-4-26b-a4b-it', null)).toMatchObject({ callSite: 'intent_link', maxOutputTokens: 512, effort: 'none', temperature: 0 });
     expect(resolveProfile({ ...none, profiles: { intent_link: { maxOutputTokens: 256 } } }, 'intent_link', '@cf/google/gemma-4-26b-a4b-it', null).maxOutputTokens).toBe(256);
+  });
+
+  const noModels = { retention: 'metadata_only', maxRetries: 1, maxConcurrentCalls: 3, profiles: {}, redaction: { selectors: [], patterns: [] } } as Parameters<typeof withPlanDefaults>[0];
+  const ownReasoning = {
+    ...noModels,
+    reasoning: { provider: 'deepseek', model: 'deepseek-v4-pro', maxOutputTokens: 4000, fallback: { provider: 'deepseek', model: 'deepseek-flash' } },
+  } as Parameters<typeof withPlanDefaults>[0];
+
+  it('[CLASS-020] with a plan the linker is the plan default, also when the repository configured its own reasoning model', () => {
+    for (const plan of ['free', 'paid'] as const) {
+      const resolved = withPlanDefaults(ownReasoning, plan);
+      expect(resolved.linker).toEqual({ provider: 'workers-ai', model: '@cf/google/gemma-4-26b-a4b-it' });
+      // The repository's own models stay as configured; no other plan default is mixed in.
+      expect(resolved.reasoning).toEqual(ownReasoning.reasoning);
+      expect(resolved.visual).toBeUndefined();
+      expect(resolved.judge).toBeUndefined();
+      expect(linkerFor({ visual: { provider: 'deepseek', model: 'x' } } as never, plan)).toEqual(PLAN_DEFAULTS[plan].linker);
+    }
+  });
+
+  it('[CLASS-020] without a plan (a local review) the linker is the reasoning model, with its fallback and its own output limit', () => {
+    const resolved = withPlanDefaults(ownReasoning, null);
+    expect(resolved.linker).toEqual({ provider: 'deepseek', model: 'deepseek-v4-pro', fallback: { provider: 'deepseek', model: 'deepseek-flash' } });
+    expect(resolved.reasoning).toEqual(ownReasoning.reasoning);
+    // The reasoning role's output limit is not the linker's: an intent_link call keeps its small limit.
+    expect(resolveProfile(resolved, 'intent_link', resolved.linker!.model, resolved.linker).maxOutputTokens).toBe(MEASURED_OUTPUT_TOKENS.intent_link.limit);
+    // No reasoning model and no plan: no linker, and the configuration is returned as it was.
+    expect(withPlanDefaults(noModels, null)).toBe(noModels);
+  });
+
+  it('[CLASS-020] an explicitly configured linker wins over the plan default and the reasoning model', () => {
+    const linker = { provider: 'deepseek' as const, model: 'deepseek-flash' };
+    const own = { ...ownReasoning, linker } as Parameters<typeof withPlanDefaults>[0];
+    for (const plan of ['free', 'paid', null] as const) expect(withPlanDefaults(own, plan).linker).toEqual(linker);
+    expect(withPlanDefaults({ ...noModels, linker } as Parameters<typeof withPlanDefaults>[0], 'paid').linker).toEqual(linker);
   });
 });

@@ -72,7 +72,7 @@ describe('the setup page in a browser (DEPLOYOPS-008)', () => {
   }, 60_000);
 });
 
-describe('the setup token field (CLI-010)', () => {
+describe('the setup token field (DEPLOYOPS-008)', () => {
   /** The field's border and focus ring colours, and the page's error colour, as the browser computes them. */
   const look = (page: Page) =>
     page.evaluate(() => {
@@ -86,7 +86,7 @@ describe('the setup token field (CLI-010)', () => {
       return { border: style.borderTopColor, outline: style.outlineColor, signal, focused: document.activeElement === input, invalid: input.getAttribute('aria-invalid') };
     });
 
-  it('[CLI-010] shows no error before anything is typed, even focused; after a refused token it does', async () => {
+  it("[DEPLOYOPS-008] the setup page's token field shows no error before anything is typed, even focused; after a token the server refuses it does", async () => {
     const page = await browser.newPage();
     await page.goto(base + '/setup');
     const first = await look(page);

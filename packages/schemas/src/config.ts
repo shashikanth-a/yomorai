@@ -266,7 +266,8 @@ export const ModelsConfig = z.object({
   /**
    * CLASS-020: a fast model that proposes links from differences still unlinked after the deterministic steps
    * to intent items, each with a verbatim quote that code verifies before the link counts. Call site
-   * `intent_link`; at most one call per scenario. Without it, no link is proposed.
+   * `intent_link`; at most one call per scenario. Unset: the plan's default when a plan applies, else the reasoning
+   * model (with its fallback); with neither, no link is proposed.
    */
   linker: ModelRole.optional(),
   retention: z.enum(['full', 'metadata_only', 'none']).default('metadata_only'),

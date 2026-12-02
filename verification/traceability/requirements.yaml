@@ -749,7 +749,7 @@ requirements:
     title: Preview origin patterns
     capability: deployment-discovery
     critical: true
-    statement: A preview origin in the allowlist MAY be `https://*.<host>`, where `*` matches exactly one DNS label (no dot) and `<host>` has at least two labels. A discovered preview URL SHALL be accepted only if its origin equals an exact allowlisted origin or matches a pattern, and only if it is bound to the head SHA (DEPLOY-002). Production origins SHALL be exact; a pattern in production SHALL be a configuration error. A pattern whose `<host>` is a shared hosting domain on which anyone can publish (such as `pages.dev`, `vercel.app`, `github.io`), or a two-label registry suffix under a country code (such as `co.uk`), SHALL be a configuration error, and SHALL match nothing.
+    statement: A preview origin in the allowlist MAY be `https://*.<host>`, where `*` matches exactly one DNS label (no dot) and `<host>` has at least two labels. A discovered preview URL SHALL be accepted only if its origin equals an allowlisted origin or matches a pattern, and it is bound to the head SHA (DEPLOY-002). Production origins SHALL be exact. A pattern in production, or on a domain anyone can publish under, SHALL be a configuration error and SHALL match nothing.
     spec: openspec/changes/onboarding/specs/deployment-discovery/spec.md
     acceptance:
       - A Cloudflare Pages deployment
@@ -1621,10 +1621,11 @@ requirements:
     title: Screenshots in the comment
     capability: github-reporting
     critical: false
-    statement: "For each finding shown in the comment with visual evidence, the comment SHALL embed a production and a preview crop of the affected region, served by the deployment at a URL carrying an unguessable capability token that grants that one image and expires with the evidence. `report.commentImages: false` SHALL turn this off. Masked regions SHALL stay masked in the crops."
+    statement: "For at most 10 findings with visual evidence, the most severe unintended, regression or inconclusive ones, the comment SHALL embed a production and a preview crop of the affected region, served by the deployment at a URL carrying an unguessable capability token that grants that one image and expires with the evidence. `report.commentImages: false` SHALL turn this off. Masked regions SHALL stay masked in the crops."
     spec: openspec/changes/onboarding/specs/github-reporting/spec.md
     acceptance:
       - A visual finding
+      - Findings without crops
       - Turned off
     methods:
       - acceptance
@@ -3844,6 +3845,7 @@ requirements:
       - "7.5"
       - "8.1"
       - "8.3"
+      - "9.2"
       - "9.3"
   - id: DEPLOYOPS-009
     title: App created from a manifest
@@ -3924,7 +3926,7 @@ requirements:
     title: An unconfigured repository says what to do
     capability: self-hosted-deployment
     critical: false
-    statement: A pull request in an installed repository with no configuration SHALL get one neutral check that says so, carries a suggested `yomorai.config.yaml` built only from what the installation can read, and links to the dashboard's configuration page. Yomorai SHALL NOT start a review, commit to the repository, or need a new App permission for it.
+    statement: A pull request in an installed repository with no configuration SHALL get one neutral check that says so, carries a suggested `yomorai.config.yaml` built only from the repository's homepage and its recent GitHub deployments (with their environment names), and links to the dashboard's configuration page. Yomorai SHALL NOT start a review, commit to the repository, read the environments API, or need a new App permission for it.
     spec: openspec/changes/onboarding/specs/self-hosted-deployment/spec.md
     acceptance:
       - First pull request after installing

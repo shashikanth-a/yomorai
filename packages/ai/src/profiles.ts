@@ -85,11 +85,30 @@ export const PLAN_DEFAULTS: Record<AccountPlan, { visual: ModelRole; reasoning: 
   },
 };
 
-/** The configuration's models, or the plan's defaults where the repository configured none (MODEL-015). */
+/**
+ * CLASS-020: the intent linker, resolved on its own: the configured `models.linker`; else the plan's default
+ * when a plan applies (also when the repository configured its own visual or reasoning model); else the
+ * reasoning model, with its fallback. The reasoning model's output limit is not carried over: a linker call
+ * keeps its own (`intent_link`).
+ */
+export function linkerFor(models: Pick<RepoConfig['models'], 'linker' | 'reasoning'>, plan: AccountPlan | null): ModelRole | undefined {
+  if (models.linker) return models.linker;
+  if (plan) return PLAN_DEFAULTS[plan].linker;
+  if (!models.reasoning) return undefined;
+  const { maxOutputTokens: _ownLimit, ...reasoning } = models.reasoning;
+  return reasoning;
+}
+
+/**
+ * The configuration's models, or the plan's defaults where the repository configured none (MODEL-015); the
+ * linker resolved independently (CLASS-020). Without a plan (local reviews) only the linker is filled in.
+ */
 export function withPlanDefaults(models: RepoConfig['models'], plan: AccountPlan | null): RepoConfig['models'] {
-  if (!plan || models.visual || models.reasoning) return models;
-  const d = PLAN_DEFAULTS[plan];
-  return { ...models, visual: d.visual, reasoning: d.reasoning, linker: models.linker ?? d.linker, judge: models.judge ?? d.judge };
+  const d = plan && !models.visual && !models.reasoning ? PLAN_DEFAULTS[plan] : null;
+  const base = d ? { ...models, visual: d.visual, reasoning: d.reasoning, judge: models.judge ?? d.judge } : models;
+  const linker = linkerFor(base, plan);
+  if (!d && linker === models.linker) return models;
+  return { ...base, ...(linker ? { linker } : {}) };
 }
 
 /** Facts the defaults rely on, for `doctor` and the documentation. */

@@ -107,14 +107,15 @@ describe('an installed repository without configuration (DEPLOYOPS-011)', () => 
     expect(github.openedPullRequests).toEqual([]);
   });
 
-  it('[DEPLOYOPS-011] the suggestion is a valid configuration once the trust block is supported, with unknown values as marked placeholders', async () => {
+  it('[DEPLOYOPS-011, AUTHZ-009] the whole suggestion, trust block included, is a valid configuration, with unknown values as marked placeholders', async () => {
     const empty = suggestConfig({ homepage: null, deployments: [] });
     expect(empty).toContain('https://app.example.com  # EDIT: your production origin');
     expect(empty).toContain('https://preview.example.com  # EDIT: the origin of your preview deployments');
     expect(empty).toContain('# EDIT: no deployment was found');
-    // Everything but the trust block (AUTHZ-009, its own change) parses as a configuration today.
-    const withoutTrust = empty.replace(/trust:\n(?: {2}.*\n)+/, '');
-    expect((await loadConfig(withoutTrust)).config.environments.preview.discovery).toEqual([{ type: 'github-deployments' }]);
+    expect(empty).toMatch(/^trust:$/m);
+    const { config } = await loadConfig(empty);
+    expect(config.environments.preview.discovery).toEqual([{ type: 'github-deployments' }]);
+    expect(config.trust.autoApproveAuthors).toBe('write');
   });
 
   it('[DEPLOYOPS-011] is idempotent per commit: a redelivery and a later event on the same commit update the same check', async () => {

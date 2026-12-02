@@ -3,11 +3,11 @@
 ## ADDED Requirements
 
 ### Requirement: An unconfigured repository says what to do
-ID DEPLOYOPS-011. A pull request in an installed repository with no configuration SHALL get one neutral check that says so, carries a suggested `yomorai.config.yaml` built only from what the installation can read, and links to the dashboard's configuration page. Yomorai SHALL NOT start a review, commit to the repository, or need a new App permission for it.
+ID DEPLOYOPS-011. A pull request in an installed repository with no configuration SHALL get one neutral check that says so, carries a suggested `yomorai.config.yaml` built only from the repository's homepage and its recent GitHub deployments (with their environment names), and links to the dashboard's configuration page. Yomorai SHALL NOT start a review, commit to the repository, read the environments API, or need a new App permission for it.
 
 #### Scenario: First pull request after installing
 - **WHEN** the App was just installed on a repository without configuration and a pull request is opened
-- **THEN** a neutral check appears with the suggested configuration, built from the repository's GitHub deployments, environments and homepage, with unknown values as marked placeholders
+- **THEN** a neutral check appears with the suggested configuration, built from the repository's homepage and its recent GitHub deployments, including their environment names (the environments API is not read, so no new permission is needed), with unknown values as marked placeholders
 
 #### Scenario: Configured later
 - **WHEN** the configuration is added to the default branch and a new commit is pushed

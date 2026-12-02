@@ -10,6 +10,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { commentImageCandidates, MAX_COMMENT_IMAGE_FINDINGS } from '@yomorai/engine';
 import { elementUrl, fragmentText, renderCheck, renderComment } from '@yomorai/reporting';
 import { ReviewReport, type Finding, type Scenario } from '@yomorai/schemas';
 
@@ -298,6 +299,33 @@ describe('a readable pull-request comment', () => {
     expect(body).toContain('| Production | Preview |');
     expect(body).toContain(`![Production, desktop](${IMAGES['F-003'].production})`);
     expect(renderComment(trialReport(), { dashboardUrl: DASHBOARD })).not.toContain('![');
+  });
+
+  it('[GH-008] crops at most 10 findings, the most severe first; intended, environmental and informational findings get none', () => {
+    const many = Array.from({ length: 14 }, (_, i) =>
+      finding('F-' + String(i + 10).padStart(3, '0'), 'desktop-1440', {
+        summary: 'Changed ' + i,
+        kind: 'spacing_change',
+        location: 'Home › section ' + i,
+        selector: 'section:nth-of-type(' + (i + 1) + ')',
+        classification: i === 0 ? 'confirmed_regression' : 'unintended_change',
+        severity: i === 0 ? 'high' : 'medium',
+      }),
+    );
+    const left = [
+      finding('F-090', 'desktop-1440', { summary: 'Intended', kind: 'added_element', location: 'Home › a', selector: 'p', classification: 'intended_change', severity: 'low' }),
+      finding('F-091', 'desktop-1440', { summary: 'Environment', kind: 'spacing_change', location: 'Home › b', selector: 'div', classification: 'environmental_difference', severity: 'low' }),
+      finding('F-092', 'desktop-1440', { summary: 'Info', kind: 'spacing_change', location: 'Home › c', selector: 'span', classification: 'unintended_change', severity: 'info' }),
+    ];
+    const picked = commentImageCandidates([...left, ...many]);
+    expect(MAX_COMMENT_IMAGE_FINDINGS).toBe(10);
+    expect(picked).toHaveLength(10);
+    expect(picked[0]!.id).toBe('F-010');
+    for (const id of ['F-090', 'F-091', 'F-092'])
+      expect(
+        picked.some((f) => f.id === id),
+        id,
+      ).toBe(false);
   });
 });
 

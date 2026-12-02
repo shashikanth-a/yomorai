@@ -51,7 +51,7 @@
 - [x] 8.1 Static preview without `buildIdPath` rejected for hosted reviews, warned locally (DEPLOY-008).
 - [x] 8.2 Dashboard URL defaults to the deployment's origin (GH-007).
 - [x] 8.3 Capability-URL image crops in the comment; `report.commentImages` (GH-008).
-- [ ] 8.4 Tests (DEPLOY-008, GH-007, GH-008).
+- [x] 8.4 Tests (DEPLOY-008, GH-007, GH-008).
 - [x] 8.5 The readable comment: verdict sentence, sections, viewports merged, model named once, plain diagnostics; the check's summary uses the same verdict (GH-009).
 - [x] 8.6 Breadcrumb locations and element anchors from the DOM snapshot; links to the element on each deployment within the configured origins (GH-009).
 - [x] 8.7 Tests: the trial's report as a reviewed fixture, text fragment encoding and fallbacks, added-only and removed-only, origins outside the configuration (GH-009).
@@ -59,9 +59,9 @@
 ## 9. Local reviews and setup page (CLI-010)
 
 - [x] 9.1 Repository, branch, author and subject from git for local reviews (CLI-010).
-- [x] 9.2 The setup page's token field shows no error before input.
+- [x] 9.2 The setup page's token field shows no error before input (DEPLOYOPS-008).
 - [x] 9.3 Tests (CLI-010).
 
 ## 10. Docs
 
-- [ ] 10.1 Self-hosting, configuration and quick start updated; the button's secret descriptions give the command.
+- [x] 10.1 Self-hosting, configuration and quick start updated; the button's secret descriptions give the command.

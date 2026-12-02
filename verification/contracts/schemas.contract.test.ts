@@ -25,6 +25,7 @@ import {
   hostedConfigIssues,
   originMatches,
   SHARED_HOSTING_SUFFIXES,
+  TrustPolicy,
 } from '@yomorai/schemas';
 import { HASH_1, SHA_A, SHA_B, sampleConfig, sampleMetadata, sampleObservation, sampleTarget } from '../../packages/schemas/src/testing.ts';
 
@@ -403,9 +404,15 @@ describe('configuration validation', () => {
     expect(hostedConfigIssues(RepoConfig.parse(sampleConfig()))).toEqual([]);
   });
 
-  it('[AUTHZ-001, AUTHZ-005] has no setting that authorizes a review without approval', () => {
-    for (const key of ['autoApprove', 'autoAuthorize', 'trustedAuthors', 'skipApproval']) {
+  it('[AUTHZ-001, AUTHZ-005, AUTHZ-009] the only setting that runs a review without a person approving it is trust.autoApproveAuthors; every other such key is rejected', () => {
+    // The trust block's keys: the person who approves (minimum permission, self-approval), forks, and the one policy.
+    expect(Object.keys(TrustPolicy.shape).sort()).toEqual(['allowSelfApproval', 'autoApproveAuthors', 'forks', 'minApproverPermission']);
+    expect(issues(sampleConfig({ trust: { autoApproveAuthors: 'write' } }))).toEqual([]);
+    for (const key of ['autoApprove', 'autoAuthorize', 'trustedAuthors', 'skipApproval', 'approveAll', 'autoApproveForks', 'trustedUsers']) {
       expect(issues(sampleConfig({ trust: { [key]: ['octocat'] } as never })).length, key).toBeGreaterThan(0);
+      expect(issues(sampleConfig({ trust: { [key]: true } as never })).length, key).toBeGreaterThan(0);
+      // Not anywhere else in the configuration either.
+      expect(issues(sampleConfig({ [key]: true } as never)).length, key).toBeGreaterThan(0);
     }
     expect(issues(sampleConfig({ trust: { minApproverPermission: 'triage' as never } })).length).toBeGreaterThan(0);
     expect(issues(sampleConfig({ trust: { minApproverPermission: 'write', allowSelfApproval: true, forks: { allow: false, allowAuthenticatedProfiles: false } } }))).toEqual([]);

@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { proposeIntentLinks, type TaskContext } from '@yomorai/ai';
+import { linkerFor, MEASURED_OUTPUT_TOKENS, proposeIntentLinks, type TaskContext } from '@yomorai/ai';
 import { decide, linkAndDecide, type ModelProvider, type ModelResponse, type PullRequestText } from '@yomorai/core';
 import { IntentRecord, Observation, YomoraiError, type ClassificationProposal, type ReviewReport } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
@@ -78,6 +78,18 @@ export interface LinkMetrics {
 
 const ratio = (n: number, d: number): number | null => (d === 0 ? null : n / d);
 
+/**
+ * CLASS-020: the model a live run of the set uses: the linker as a deployment resolves it (`linkerFor`: the plan's
+ * default, `YOMORAI_PLAN` or else `paid`), not the generic evaluation model. `YOMORAI_EVAL_LINKER_MODEL` names
+ * another. An OpenAI-compatible evaluation provider cannot serve the Workers AI default, so there, without
+ * `YOMORAI_EVAL_LINKER_MODEL`, its own model answers (and the run's label names it).
+ */
+export function liveLinkerModel(env: Record<string, string | undefined>): string | undefined {
+  if (env.YOMORAI_EVAL_LINKER_MODEL) return env.YOMORAI_EVAL_LINKER_MODEL;
+  if (env.YOMORAI_EVAL_BASE_URL && env.YOMORAI_EVAL_API_KEY && env.YOMORAI_EVAL_MODEL) return undefined;
+  return linkerFor({}, env.YOMORAI_PLAN === 'free' ? 'free' : 'paid')!.model;
+}
+
 /** Run every case through the link steps with the provider `providerFor` gives it. */
 export async function runLinkEval(cases: LinkCase[], providerFor: (c: LinkCase) => ModelProvider): Promise<LinkMetrics> {
   const m: LinkMetrics = { calls: 0, proposals: 0, refused: 0, refusedRate: null, perModel: {}, reasons: {}, linkPrecision: null, intentCoverage: null, mismatches: [] };
@@ -89,7 +101,7 @@ export async function runLinkEval(cases: LinkCase[], providerFor: (c: LinkCase) 
     const intent = IntentRecord.parse(c.intent);
     const observations = c.observations.map((o) => Observation.parse(o));
     const provider = providerFor(c);
-    const ctx: TaskContext = { provider, redactor: createRedactor([]), maxRetries: 1, retention: 'metadata_only', maxOutputTokens: 512 };
+    const ctx: TaskContext = { provider, redactor: createRedactor([]), maxRetries: 1, retention: 'metadata_only', maxOutputTokens: MEASURED_OUTPUT_TOKENS.intent_link.limit };
     // The classifier's answer is fixed at "unintended": what is measured is what linking changes.
     const proposal = (o: Observation): ClassificationProposal => ({
       observationId: o.id,

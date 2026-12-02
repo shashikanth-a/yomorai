@@ -3,7 +3,7 @@ import { PLAN_DEFAULTS } from '@yomorai/ai';
 import { loadAdversarialSet } from '../evals/adversarial.ts';
 import { assertMayBecomeDefault, candidateListProblems, entryOf, loadCandidates, runBakeoff } from '../evals/bakeoff.ts';
 import { calibrate, cohensKappa, judgeAdmission, loadLabels, loadRubric, recordJudgeScore } from '../evals/judge.ts';
-import { linkThresholdFailures, loadLinkSet, loadLinkThresholds, recordedLinkReply, runLinkEval } from '../evals/link.ts';
+import { linkThresholdFailures, liveLinkerModel, loadLinkSet, loadLinkThresholds, recordedLinkReply, runLinkEval } from '../evals/link.ts';
 import { liveProviderFromEnv } from '../evals/live.ts';
 import { nightly } from '../evals/nightly.ts';
 import { loadReplaySet, loadThresholds, recordedReplies, runReplay, thresholdFailures } from '../evals/replay.ts';
@@ -56,6 +56,17 @@ describe('evaluations', () => {
     // Below 0.95, or below the last release, fails.
     expect(thresholdFailures({ ...m, regressionRecall: 0.9 }, t)).toEqual(['regressionRecall 0.900 < 0.95']);
     expect(thresholdFailures(m, { ...t, lastRelease: { regressionRecall: 1.01 } }).join()).toContain('last release');
+  });
+
+  it('[CLASS-020, VERIFY-011] a live run of the intent-link set asks the linker model the deployment resolves, not the generic evaluation model', () => {
+    const workersAi = { CLOUDFLARE_ACCOUNT_ID: 'acct', CLOUDFLARE_API_TOKEN: 'token', YOMORAI_EVAL_MODEL: '@cf/qwen/qwen3.8-27b' };
+    expect(liveLinkerModel(workersAi)).toBe(PLAN_DEFAULTS.paid.linker.model);
+    expect(liveLinkerModel({ ...workersAi, YOMORAI_PLAN: 'free' })).toBe(PLAN_DEFAULTS.free.linker.model);
+    const live = liveProviderFromEnv(workersAi, liveLinkerModel(workersAi));
+    expect('provider' in live && live.provider.model).toBe('@cf/google/gemma-4-26b-a4b-it');
+    expect(liveLinkerModel({ ...workersAi, YOMORAI_EVAL_LINKER_MODEL: '@cf/other/linker' })).toBe('@cf/other/linker');
+    // Another OpenAI-compatible provider cannot serve the Workers AI default: its own model, named in the label.
+    expect(liveLinkerModel({ YOMORAI_EVAL_BASE_URL: 'https://llm.example', YOMORAI_EVAL_API_KEY: 'k', YOMORAI_EVAL_MODEL: 'm' })).toBeUndefined();
   });
 
   it('[CLASS-020, VERIFY-011] the intent-link set measures the refused-proposal rate per model; every accepted link is an expected one', async () => {

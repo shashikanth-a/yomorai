@@ -186,7 +186,7 @@ export const DESCRIPTIONS: Record<string, string> = {
 
   models: 'Optional models. Without any, findings rest on deterministic analysis only.',
   'models.<role>':
-    'One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications; `linker` proposes links from differences still unlinked after the deterministic steps to intent items, each with a verbatim quote that code verifies before the link counts (call site `intent_link`, at most one call per scenario, reserved against `budgets.perReviewUsd`). With a plan default, `linker` is `@cf/google/gemma-4-26b-a4b-it` on Workers AI.',
+    "One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications; `linker` proposes links from differences still unlinked after the deterministic steps to intent items, each with a verbatim quote that code verifies before the link counts (call site `intent_link`, at most one call per scenario, reserved against `budgets.perReviewUsd`). When `linker` is not configured: on a deployment with a plan (`YOMORAI_PLAN`), it is `@cf/google/gemma-4-26b-a4b-it` on Workers AI, also when `visual` or `reasoning` is configured; without a plan (local reviews), it is the `reasoning` model with its fallback, called with the linker's own profile and priced like any other model.",
   'models.<role>.provider': 'Which adapter talks to the model.',
   'models.<role>.model': "The provider's model identifier. There is no default: `yomorai doctor` checks that it exists.",
   'models.<role>.endpoint': 'Base URL of the API. Required for `openai-compatible`; optional for the others.',

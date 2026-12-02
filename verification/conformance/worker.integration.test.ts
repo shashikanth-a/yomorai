@@ -11,10 +11,12 @@
  * runtime and its retries, WebSocket broadcast, Browser Run, the container,
  * the static assets binding and the cron trigger.
  */
+import { readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ManualClock, monthKey, SequentialIds, type BlobStore, type BrowserProvider, type ExecutionRequest, type ExecutionResult } from '@yomorai/core';
 import { encodePng } from '@yomorai/analysis-visual';
+import { createApi } from '@yomorai/api';
 import { chooseDerived, type LedgerPort } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
 import { CHECK_NAME } from '@yomorai/reporting';
@@ -46,6 +48,8 @@ import { BrowserSlots, browserLimitOf, launchIntervalOf } from '../../apps/worke
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
 import { dashboardUrlOf } from '../../apps/worker/src/checks.ts';
+import { hostsByOrigin, withRequest } from '../../apps/worker/src/host.ts';
+import type { Sessions } from '../../apps/worker/src/session.ts';
 import { parseSelfTestRequest, parseUnifiedDiff, SELFTEST_OWNER, selfTestReviewStatus, SelfTestError, startSelfTestReview, type SelfTestDeps } from '../../apps/worker/src/selftest-review.ts';
 import type { StartOptions } from '../../apps/worker/src/repo-core.ts';
 import { sha } from '../../packages/core/src/testing.ts';
@@ -1593,5 +1597,53 @@ describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, G
     expect(checksOn(w, sha(1))[0]!.detailsUrl).toBe('https://yomorai.example.workers.dev/acme/shop/reviews/' + review.id);
     await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(1)));
     expect(starts).toEqual([{ dashboardUrl: 'https://yomorai.example.workers.dev' }]);
+  });
+
+  it('[GH-007] through the request path, a webhook reaching the deployment at an origin links its check and comment there, unless DASHBOARD_URL is set', async () => {
+    // The Worker's own selection of a host per environment and origin (index.ts uses `hostsByOrigin` the same way).
+    const index = readFileSync(new URL('../../apps/worker/src/index.ts', import.meta.url), 'utf8');
+    expect(index).toContain('hostsByOrigin(partsOf, (env: Env) => env.DASHBOARD_URL)');
+    expect(index).toContain('hostOf(await appEnvOf(env), url.origin)');
+    type Env = { DASHBOARD_URL?: string };
+    const hostOf = hostsByOrigin(
+      (_env: Env) => ({
+        store: w.store,
+        blobs: w.evidence,
+        clock: w.clock,
+        logger: noopLogger,
+        sessions: { authenticate: async () => null } as unknown as Sessions,
+        settings: { GITHUB_WEBHOOK_SECRET: SECRET },
+        agent: (r: string) => w.ctx.agent(r),
+        ledgerUsage: async () => ({}),
+        githubFor: async () => w.github,
+        has: { browser: true, ai: false, performance: false },
+      }),
+      (env) => env.DASHBOARD_URL,
+    );
+    const post = async (env: Env, url: string, headN: number) => {
+      w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(headN), baseSha: sha(0), title: 'Round the primary button', author: 'dev-ada', updatedAtMs: updated + 500 });
+      const body = JSON.stringify(prPayload(headN === 1 ? 'opened' : 'synchronize', headN));
+      const request = new Request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-github-delivery': 'delivery-' + ++seq, 'x-hub-signature-256': await signWebhookBody(SECRET, body) },
+        body,
+      });
+      const entry = hostOf(env, new URL(request.url).origin);
+      const res = await createApi(withRequest(entry.host, entry.parts, request)).fetch(request);
+      expect(res.status).toBe(200);
+      return (await w.agent.getReview(((await res.json()) as { reviewId: string }).reviewId))!;
+    };
+    const links = (headN: number, base: string, review: Review) => {
+      expect(checksOn(w, sha(headN)).at(-1)!.detailsUrl).toBe(base + '/acme/shop/reviews/' + review.id);
+      const comment = w.github.commentsOn(REPO, 7).filter((c) => c.authorIsBot && c.body.includes('<!-- yomorai:review -->'))[0]!.body;
+      expect(comment).toContain('[Approve in the dashboard](' + base + '/acme/shop/reviews/' + review.id + ')');
+    };
+
+    // DASHBOARD_URL empty: the origin the webhook reached, on each origin the deployment answers at.
+    const unset: Env = { DASHBOARD_URL: '' };
+    links(1, 'https://yomorai.example.workers.dev', await post(unset, 'https://yomorai.example.workers.dev/webhooks/github', 1));
+    links(2, 'https://review.example.org', await post(unset, 'https://review.example.org/webhooks/github', 2));
+    // DASHBOARD_URL set: it wins over the origin.
+    links(3, 'https://dash.example.com', await post({ DASHBOARD_URL: 'https://dash.example.com' }, 'https://yomorai.example.workers.dev/webhooks/github', 3));
   });
 });

@@ -2,12 +2,11 @@ import { handleSelfTest, selfTestPage, selfTestRefusal } from './selftest.ts';
 import { checkModel, DEFAULT_CHECK_MODELS } from './selftest-models.ts';
 import { parseSelfTestRequest, selfTestReviewStatus, SelfTestError, startSelfTestReview, type SelfTestAgent } from './selftest-review.ts';
 import { getAgentByName, routeAgentRequest } from 'agents';
-import { createApi, type ApiHost } from '@yomorai/api';
+import { createApi } from '@yomorai/api';
 import { YomoraiError } from '@yomorai/schemas';
 import { expireEvidence } from '@yomorai/storage';
 import { settingsOf, type Env } from './env.ts';
-import { dashboardUrlOf } from './checks.ts';
-import { createWorkerHost, withRequest, type WorkerHostParts } from './host.ts';
+import { hostsByOrigin, withRequest, type WorkerHostParts } from './host.ts';
 import { BatchRunner } from './engine-ports.ts';
 import { LedgerObject } from './ledger.ts';
 import { PerfRunner } from './perf-container.ts';
@@ -103,7 +102,7 @@ async function handleSelfTestRoutes(request: Request, env: Env, path: string): P
   return fail(404, 'Unknown self-test route.');
 }
 
-function partsOf(env: Env, origin: string): WorkerHostParts {
+function partsOf(env: Env): Omit<WorkerHostParts, 'dashboardUrl'> {
   const logger = loggerOf(env, { component: 'api' });
   const settings = settingsOf(env);
   for (const name of ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'SESSION_SECRET'] as const) {
@@ -128,8 +127,6 @@ function partsOf(env: Env, origin: string): WorkerHostParts {
     ledgerUsage: async (installationId, scopes) => env.LEDGER.get(env.LEDGER.idFromName(installationId)).usage(scopes) as Promise<Awaited<ReturnType<WorkerHostParts['ledgerUsage']>>>,
     githubFor: (installationId) => githubOf(env, installationId),
     has: { browser: Boolean(env.BROWSER), ai: Boolean(env.AI), performance: Boolean(env.PERF_RUNNER_TOKEN && (env.PERF_RUNNER_URL || env.PERF_RUNNER)) },
-    // GH-007: links use DASHBOARD_URL, or else the origin this request reached the deployment at.
-    dashboardUrl: dashboardUrlOf(env.DASHBOARD_URL, origin),
     // The caller was authorized by the API; the socket then receives this repository's review and stage events.
     // https://developers.cloudflare.com/agents/api-reference/routing/
     upgradeEvents: async (request, review) => {
@@ -157,23 +154,8 @@ function setupDepsOf(env: Env): SetupDeps {
   };
 }
 
-/**
- * One host per environment and origin: a deployment reachable at its workers.dev hostname and a custom domain
- * links each request's checks and comments to the origin it was reached at (GH-007), unless DASHBOARD_URL is set.
- */
-const hosts = new WeakMap<Env, Map<string, { host: ApiHost; parts: WorkerHostParts }>>();
-function hostOf(env: Env, origin: string): { host: ApiHost; parts: WorkerHostParts } {
-  let byOrigin = hosts.get(env);
-  if (!byOrigin) hosts.set(env, (byOrigin = new Map()));
-  let entry = byOrigin.get(origin);
-  if (!entry) {
-    const parts = partsOf(env, origin);
-    // A Worker has a handful of origins; the bound only guards against a route pattern that matches many hosts.
-    if (byOrigin.size >= 8) byOrigin.clear();
-    byOrigin.set(origin, (entry = { host: createWorkerHost(parts), parts }));
-  }
-  return entry;
-}
+/** GH-007: links use DASHBOARD_URL, or else the origin this request reached the deployment at. */
+const hostOf = hostsByOrigin(partsOf, (env: Env) => env.DASHBOARD_URL);
 
 const API_PATH = /^\/(api|webhooks|auth)(\/|$)/;
 

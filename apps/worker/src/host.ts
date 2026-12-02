@@ -4,7 +4,7 @@ import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo,
 import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { exportCandidates } from '@yomorai/testgen';
 import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
-import { publishReviewCheck, publishStatusComment } from './checks.ts';
+import { dashboardUrlOf, publishReviewCheck, publishStatusComment } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { Sessions } from './session.ts';
 import { handleWebhook, type RepoAgentPort } from './webhook.ts';
@@ -35,6 +35,30 @@ export interface WorkerHostParts {
   /** Longest time a permission answer from GitHub may be reused. At most 60 s; default 30 s. */
   permissionCacheMs?: number;
   eventPollMs?: number;
+}
+
+/**
+ * GH-007: one host per environment and request origin. A deployment reachable at its workers.dev hostname and
+ * a custom domain links each request's checks and comments to the origin it was reached at, unless
+ * `DASHBOARD_URL` (`configured`) is set. `build` turns the environment into the host's other parts.
+ */
+export function hostsByOrigin<E extends object>(
+  build: (env: E) => Omit<WorkerHostParts, 'dashboardUrl'>,
+  configured: (env: E) => string | undefined,
+): (env: E, origin: string) => { host: ApiHost; parts: WorkerHostParts } {
+  const hosts = new WeakMap<E, Map<string, { host: ApiHost; parts: WorkerHostParts }>>();
+  return (env, origin) => {
+    let byOrigin = hosts.get(env);
+    if (!byOrigin) hosts.set(env, (byOrigin = new Map()));
+    let entry = byOrigin.get(origin);
+    if (!entry) {
+      const parts: WorkerHostParts = { ...build(env), dashboardUrl: dashboardUrlOf(configured(env), origin) };
+      // A Worker has a handful of origins; the bound only guards against a route pattern that matches many hosts.
+      if (byOrigin.size >= 8) byOrigin.clear();
+      byOrigin.set(origin, (entry = { host: createWorkerHost(parts), parts }));
+    }
+    return entry;
+  };
 }
 
 interface Cached<T> {

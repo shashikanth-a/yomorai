@@ -23,7 +23,18 @@ your money. Everything below exists to keep that contained.
 - An approval names the commit: `/yomorai approve <sha>` with at least 7 hex
   characters, matched against the pull request's **current** head only, and
   stored as the full 40-character SHA. Other channels: the check run's
-  approval button, the dashboard, `yomorai approve`, the API.
+  approval button, the approval checkbox in Yomorai's pull-request comment,
+  the dashboard, `yomorai approve`, the API.
+- The comment's checkbox (GH-006) is the same command, given by the person
+  who ticks it. Anyone who can edit the comment can tick it, but it approves
+  only if that person's permission, read live from GitHub when the edit
+  arrives, meets the minimum approver permission, and self-approval is
+  refused as for the command. It is bound to the exact SHA written next to
+  it: a box for a commit that is no longer the head is ignored, since the
+  comment already shows the newer commit. Only an edit of the App's own
+  comment counts; a look-alike comment written by someone else, or an edit
+  made by the App itself, is ignored. A refused tick is unticked again and
+  the refusal is explained and audited.
 - The approver's repository permission is fetched live from GitHub at that
   moment. Default minimum: `maintain` on organization repositories, `admin` on
   user-owned ones (`trust.minApproverPermission` can set `write`, `maintain`

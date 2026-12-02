@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { probeRole, providerForRole, resolveProfile } from '@yomorai/ai';
+import { probeRole, providerForRole, resolveProfile, withPlanDefaults } from '@yomorai/ai';
 import { modelPrice, priceBook } from '@yomorai/core';
 import { CallSite, modelForCallSite, modelProfileWarnings } from '@yomorai/schemas';
 import type { RepoConfig } from '@yomorai/schemas';
@@ -110,14 +110,16 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
   // MODEL-014: the call profiles in force; VERIFY-012: the judge's family; BUDGET-007: every model is priced.
   if (config) {
     const book = priceBook(config.budgets.prices ?? null);
+    // CLASS-020: the linker as a local review resolves it (no plan): `models.linker`, else the reasoning model.
+    const models = withPlanDefaults(config.models, null);
     for (const [name, role] of [
-      ['visual', config.models.visual],
-      ['reasoning', config.models.reasoning],
-      ['judge', config.models.judge],
-      ['linker', config.models.linker],
-      ['linker fallback', config.models.linker?.fallback],
-      ['reasoning fallback', config.models.reasoning?.fallback],
-      ['visual fallback', config.models.visual?.fallback],
+      ['visual', models.visual],
+      ['reasoning', models.reasoning],
+      ['judge', models.judge],
+      ['linker', models.linker],
+      ['linker fallback', models.linker?.fallback],
+      ['reasoning fallback', models.reasoning?.fallback],
+      ['visual fallback', models.visual?.fallback],
     ] as const) {
       if (!role) continue;
       if (!modelPrice(book, role.provider, role.model))
@@ -127,11 +129,11 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
           'model "' + role.model + '" has no price in price table ' + book.version + ' (' + book.date + '); it would not be called (unpriced_operation). Add it under budgets.prices.',
         );
     }
-    const sites = CallSite.options.filter((site) => modelForCallSite(config.models, site));
+    const sites = CallSite.options.filter((site) => modelForCallSite(models, site));
     if (sites.length) {
       const lines = sites.map((site) => {
-        const m = modelForCallSite(config.models, site)!;
-        const p = resolveProfile(config.models, site, m.model);
+        const m = modelForCallSite(models, site)!;
+        const p = resolveProfile(models, site, m.model);
         return site + ': ' + m.model + ' effort ' + p.effort + ', ' + p.maxOutputTokens + ' output tokens, ' + p.structuredOutput;
       });
       add('model:profiles', 'pass', lines.join('; '));

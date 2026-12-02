@@ -56,6 +56,17 @@ const pr: PullRequestInfo = {
 /** The comment as read: Markdown escapes removed. */
 const unescaped = (markdown: string) => markdown.replace(/\\(.)/g, '$1');
 
+/**
+ * The comment's "not compared" row for one status: one line per reason,
+ * `- **<status label>**: <page>, <page> — <reason>`, each page its name and route.
+ */
+function statusRow(comment: string, status: string): string {
+  const prefix = '- **' + scenarioStatusLabel(status) + '**: ';
+  const rows = comment.split('\n').filter((l) => l.startsWith(prefix));
+  expect(rows, status).toHaveLength(1);
+  return rows[0]!.slice(prefix.length);
+}
+
 let browser: BrowserProvider;
 let baseline: SampleServer;
 let preview: SampleServer;
@@ -145,8 +156,10 @@ describe('environment equivalence and preconditions', () => {
     expect(onPricing.every((f) => f.productionEvidence.length === 0)).toBe(true);
     expect(r.report.scenarios.find((s) => s.id === pricing.id)!.status).toBe('preview_only');
     const comment = unescaped(renderComment(r.report));
-    expect(comment).toContain(scenarioStatusLabel('preview_only'));
-    expect(comment).toContain(scenarioStatusLabel('preview_only') + '** — pricing · route `/pricing` · viewport `desktop-1440` — not compared: the route could not be opened in production');
+    // Its row: the status label, the scenario by name and route, and why production was not compared.
+    const row = statusRow(comment, 'preview_only');
+    expect(row).toContain('pricing (`/pricing`)');
+    expect(row).toMatch(/ — the route could not be opened in production \(navigation to \/pricing was answered with HTTP 404\)/);
   });
 
   it('[SCEN-002] scenarios that ran in both environments ran the same definition with the same viewport and browser', () => {
@@ -170,9 +183,9 @@ describe('environment equivalence and preconditions', () => {
     const ofOrders = r.evidence.filter((e) => e.metadata.scenarioId === orders.id);
     expect(ofOrders.some((e) => e.metadata.environment === 'preview')).toBe(true);
     expect(ofOrders.filter((e) => e.metadata.environment === 'production')).toEqual([]);
-    expect(unescaped(renderComment(r.report))).toContain(
-      scenarioStatusLabel('precondition_unavailable') + '** — Order history · route `/products` · viewport `desktop-1440` — production does not provide seed set demo-orders',
-    );
+    const row = statusRow(unescaped(renderComment(r.report)), 'precondition_unavailable');
+    expect(row).toContain('Order history (`/products`)');
+    expect(row).toContain(' — production does not provide seed set demo-orders');
     // Nothing was created, changed or deleted in production to satisfy it.
     expect(mutating(baseline)).toEqual([]);
   });
@@ -214,7 +227,10 @@ describe('priorities and the scenario limit', () => {
     const reported = first.report.scenarios.filter((s) => s.status === 'skipped_limit');
     expect(new Set(reported.map((s) => s.id))).toEqual(new Set(omitted.map((s) => s.id)));
     const comment = unescaped(renderComment(first.report));
-    for (const o of omitted) expect(comment).toContain(scenarioStatusLabel('skipped_limit') + '** — ' + o.name);
+    // One row for the limit, naming every omitted scenario with its route, and none cut off as "and N more".
+    const row = statusRow(comment, 'skipped_limit');
+    for (const o of omitted) expect(row, o.name).toContain(o.name.includes(o.route) ? '`' + o.route + '`' : o.name + ' (`' + o.route + '`)');
+    expect(row).not.toMatch(/ and \d+ more/);
   });
 
   it('[SCEN-001] planned scenarios validate against the schema, carry their origin, and keep stable ids for the same input', () => {

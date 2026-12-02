@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createLocalEngine, FileBlobStore, nodeSqliteDriver, type LocalEngine } from '@yomorai/adapters-node';
-import { providerForRole } from '@yomorai/ai';
+import { providerForRole, withPlanDefaults } from '@yomorai/ai';
 import {
   priceBook,
   readSpendView,
@@ -341,8 +341,10 @@ export async function modelsFromConfig(
 ): Promise<{ models: { visual: ModelProvider | null; reasoning: ModelProvider | null; linker: ModelProvider | null }; secretValues: string[] }> {
   const models: { visual: ModelProvider | null; reasoning: ModelProvider | null; linker: ModelProvider | null } = { visual: null, reasoning: null, linker: null };
   const secretValues: string[] = [];
+  // CLASS-020: a local review has no plan, so the linker is `models.linker`, else the reasoning model.
+  const configured = withPlanDefaults(config.models, null);
   for (const name of ['visual', 'reasoning', 'linker'] as const) {
-    const role = config.models[name];
+    const role = configured[name];
     if (!role) {
       // CLASS-020: the linker is optional; its absence only means no model proposes intent links.
       if (name !== 'linker') notes.push('No ' + name + ' model is configured.');

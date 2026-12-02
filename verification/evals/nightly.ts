@@ -21,7 +21,7 @@ import { runAdversarialSet } from './adversarial.ts';
 import { loadCandidates, runBakeoff } from './bakeoff.ts';
 import { JUDGE_DIR } from './judge.ts';
 import { liveProviderFromEnv } from './live.ts';
-import { linkThresholdFailures, loadLinkSet, loadLinkThresholds, recordedLinkReply, runLinkEval } from './link.ts';
+import { linkThresholdFailures, liveLinkerModel, loadLinkSet, loadLinkThresholds, recordedLinkReply, runLinkEval } from './link.ts';
 import { loadReplaySet, loadThresholds, recordedReplies, runReplay, thresholdFailures } from './replay.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -40,10 +40,12 @@ export async function nightly(env: Record<string, string | undefined>, opts: { b
   const linkSet = loadLinkSet();
   const linkThresholds = loadLinkThresholds();
   const linkRecorded = await runLinkEval(linkSet.cases, recordedLinkReply);
-  const linkLive = 'skipped' in live ? null : await runLinkEval(linkSet.cases, () => live.provider);
+  // CLASS-020: the live link run asks the linker model, not the evaluation's generic one.
+  const liveLinker = liveProviderFromEnv(env, liveLinkerModel(env));
+  const linkLive = 'skipped' in liveLinker ? null : await runLinkEval(linkSet.cases, () => liveLinker.provider);
   const link = {
     recorded: { metrics: linkRecorded, failures: linkThresholdFailures(linkRecorded, linkThresholds) },
-    live: 'skipped' in live ? { skipped: live.skipped } : { model: live.label, metrics: linkLive!, failures: linkThresholdFailures(linkLive!, linkThresholds) },
+    live: 'skipped' in liveLinker ? { skipped: liveLinker.skipped } : { model: liveLinker.label, metrics: linkLive!, failures: linkThresholdFailures(linkLive!, linkThresholds) },
   };
   const bakeoff = opts.bakeoff
     ? await runBakeoff({

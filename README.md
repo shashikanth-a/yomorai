@@ -26,7 +26,8 @@ account, and there is no Yomorai-operated service.
 1. A pull request event arrives (or you run the CLI). The review is bound to
    the exact head commit.
 2. Nothing runs until a maintainer approves that commit (`/yomorai approve
-   <sha>`, the check-run button, the dashboard or the CLI). A new push
+   <sha>`, the check-run button, the checkbox in Yomorai's comment, the
+   dashboard or the CLI). A new push
    invalidates the approval. *(A local CLI review goes through the same
    approval step, with you recorded as the approver of the commit.)*
 3. The production and preview deployments are discovered and checked.

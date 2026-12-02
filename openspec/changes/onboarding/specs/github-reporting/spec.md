@@ -33,11 +33,15 @@ ID GH-007. Links in the check and the comment SHALL use the configured dashboard
 - **THEN** the comment links to `https://yomorai.example.workers.dev/<repository>/reviews/<id>`
 
 ### Requirement: Screenshots in the comment
-ID GH-008. For each finding shown in the comment with visual evidence, the comment SHALL embed a production and a preview crop of the affected region, served by the deployment at a URL carrying an unguessable capability token that grants that one image and expires with the evidence. `report.commentImages: false` SHALL turn this off. Masked regions SHALL stay masked in the crops.
+ID GH-008. For at most 10 findings with visual evidence, the most severe unintended, regression or inconclusive ones, the comment SHALL embed a production and a preview crop of the affected region, served by the deployment at a URL carrying an unguessable capability token that grants that one image and expires with the evidence. `report.commentImages: false` SHALL turn this off. Masked regions SHALL stay masked in the crops.
 
 #### Scenario: A visual finding
 - **WHEN** a finding has production and preview screenshots
 - **THEN** the comment shows both crops side by side under the finding
+
+#### Scenario: Findings without crops
+- **WHEN** a review has more than 10 such findings, or intended, environmental or informational findings
+- **THEN** only the 10 most severe get crops, and the others are listed with links and no crops
 
 #### Scenario: Turned off
 - **WHEN** `report.commentImages` is false

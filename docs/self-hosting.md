@@ -187,7 +187,7 @@ branches.
 | Event | Used for |
 |---|---|
 | `pull_request` | Create reviews; a new head commit supersedes the old review and its approval |
-| `issue_comment` | `/yomorai approve <sha>`, `/yomorai review`, `/yomorai cancel`, `/yomorai revoke` |
+| `issue_comment` | `/yomorai approve <sha>`, `/yomorai review`, `/yomorai cancel`, `/yomorai revoke`; an edit of the App's own comment that ticks its approval checkbox (GH-006) |
 | `check_run` | The approval button on the check run |
 | `deployment_status` | Learn that a preview deployment became ready |
 <!-- END events -->
@@ -399,12 +399,13 @@ A pull request in a repository where the App is installed but which has no
 `yomorai.config.yaml` on its default branch (and none saved in the dashboard)
 gets one neutral check, **Yomorai is installed but not configured for this
 repository**. No review starts. The check carries a suggested configuration
-built from what the installation can already read: the repository's homepage
-and its newest GitHub deployments (the environments they name and the URLs of
-the successful ones). Values it cannot know are placeholders marked `EDIT`,
+built only from the repository's homepage and its newest GitHub deployments
+(the environment names they carry and the URLs of the successful ones); the
+environments API is not read. Values it cannot know are placeholders marked `EDIT`,
 and the suggestion sets `trust.autoApproveAuthors: write`. The check links to
-the repository's configuration page in the dashboard when `DASHBOARD_URL` is
-set.
+the repository's configuration page in the dashboard, at `DASHBOARD_URL` or,
+when that is empty, at the origin the webhook reached the deployment at
+(GH-007).
 
 This needs no permission beyond the [manifest's](#permissions)
 (`metadata`, `deployments: read` and `checks: write`), and Yomorai never
@@ -423,7 +424,9 @@ cannot be determined gets no crop. Crops are stored as `image_crop` evidence
 that expires with the screenshot it was cut from.
 
 The Worker serves each crop at
-`<DASHBOARD_URL origin>/api/comment-images/<evidence id>/<expiry>/<token>`.
+`<dashboard origin>/api/comment-images/<evidence id>/<expiry>/<token>`, the
+dashboard origin being `DASHBOARD_URL`'s, or the deployment's own when that is
+empty.
 The token is an HMAC (keyed from `SESSION_SECRET`) over the id and expiry, so a
 URL grants that one image until that time and no other evidence can be reached
 by changing it. No sign-in is involved, because GitHub's image proxy fetches

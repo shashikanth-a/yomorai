@@ -199,7 +199,8 @@ describe('model I/O hardening', () => {
       judge: { model: '@cf/google/gemma-4-26b-a4b-it' },
     });
     const own = configWith({ models: { reasoning: { provider: 'deepseek', model: 'deepseek-flash' } } }).models;
-    expect(withPlanDefaults(own, 'paid')).toBe(own);
+    // The repository's own models are kept; only the linker, resolved on its own (CLASS-020), is the plan's.
+    expect(withPlanDefaults(own, 'paid')).toEqual({ ...own, linker: PLAN_DEFAULTS.paid.linker });
     expect(withPlanDefaults(none, null)).toBe(none);
     expect(JSON.stringify(PLAN_DEFAULTS)).not.toMatch(/gpt-oss/i);
     // Every default is documented and accepts what its call site needs.
