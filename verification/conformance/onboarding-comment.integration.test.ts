@@ -192,7 +192,7 @@ async function imageWorld() {
 }
 
 describe('comment images (GH-008)', () => {
-  it('[GH-008] a capability URL serves exactly its one crop, with cache headers bounded by the expiry and no cookie', async () => {
+  it('[GH-008] a capability URL serves exactly its one crop, cacheable for five minutes at most (never immutable, never past the expiry), with no cookie', async () => {
     const w = await imageWorld();
     const url = (await commentImageUrl(DASHBOARD + '/some/path', w.key, w.a))!;
     expect(url).toMatch(/^https:\/\/yomorai\.example\.com\/api\/comment-images\/crop-a\/\d+\/[A-Za-z0-9_-]{43}$/);
@@ -200,11 +200,11 @@ describe('comment images (GH-008)', () => {
     const res = await w.get(url);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('image/png');
-    expect(res.headers.get('cache-control')).toBe('public, max-age=86400, immutable');
+    expect(res.headers.get('cache-control')).toBe('public, max-age=300');
     expect(res.headers.get('set-cookie')).toBeNull();
     expect(decodePng(new Uint8Array(await res.arrayBuffer())).width).toBe(2);
     // Near the expiry, a cache may keep it only until then.
-    expect((await w.get(url, Date.parse(EXPIRES) - 60_000)).headers.get('cache-control')).toBe('public, max-age=60, immutable');
+    expect((await w.get(url, Date.parse(EXPIRES) - 60_000)).headers.get('cache-control')).toBe('public, max-age=60');
   });
 
   it('[GH-008] a wrong, altered, transplanted or expired token is the same 404', async () => {
@@ -291,8 +291,9 @@ describe('comment images (GH-008)', () => {
     const config = RepoConfig.parse(sampleConfig({ analysis: { visual: { masks: [{ selector: '.clock', reason: 'live clock' }] } } } as never));
     const redactor = createRedactor([]);
     let puts = 0;
-    const deps = (fills: CommentImageDeps['fills']): CommentImageDeps => ({
+    const deps = (fills: CommentImageDeps['fills'], authenticated: CommentImageDeps['authenticated'] = () => false): CommentImageDeps => ({
       reviewId: 'rev-1',
+      authenticated,
       store: { getEvidence: (id) => w.store.getEvidence(id), putEvidence: async (item) => (puts++, w.store.putEvidence(item)) },
       blobs: w.blobs,
       bytesOf: async (id) => w.blobs.get((await w.store.getEvidence(id))!.sha256),
@@ -325,6 +326,38 @@ describe('comment images (GH-008)', () => {
     ).toEqual([]);
     // Intended and informational findings are not shown with images.
     expect(await commentImagesFor([{ ...finding, id: 'F-003', classification: 'intended_change' }], real)).toEqual([]);
+  });
+
+  it('[GH-008] a finding from a scenario that used an authentication profile in either environment gets no crop, only links', async () => {
+    const w = await imageWorld();
+    const shotBytes = encodePng({ width: 4, height: 4, data: new Uint8Array(64).fill(255) });
+    const shotSha = await sha256Hex(shotBytes);
+    await w.blobs.put(shotSha, shotBytes, 'image/png');
+    for (const id of ['ev-prod-1', 'ev-prev-1']) await w.store.putEvidence(sampleEvidence({ id, kind: 'screenshot', sha256: shotSha, bytes: shotBytes.byteLength, expiresAt: EXPIRES }));
+    const dom = { nodes: [] } as unknown as DomSnapshot;
+    let puts = 0;
+    const asked: string[] = [];
+    const deps: CommentImageDeps = {
+      reviewId: 'rev-1',
+      // The run of sc-account was logged in; sc-home was anonymous.
+      authenticated: (id) => (asked.push(id), id !== 'sc-home'),
+      store: { getEvidence: (id) => w.store.getEvidence(id), putEvidence: async (item) => (puts++, w.store.putEvidence(item)) },
+      blobs: w.blobs,
+      bytesOf: async (id) => w.blobs.get((await w.store.getEvidence(id))!.sha256),
+      domOf: async () => dom,
+      fills: () => [],
+      scaleOf: () => 1,
+      fallbackExpiry: () => EXPIRES,
+      nowIso: () => new Date(T).toISOString(),
+    };
+    const base = sampleFinding({ category: 'visual', observation: { ...sampleFinding().observation, category: 'visual', region: { x: 0, y: 0, width: 1, height: 1 } } });
+    const logged = { ...base, id: 'F-010', observation: { ...base.observation, scenarioId: 'sc-account' } };
+    expect(await commentImagesFor([logged], deps)).toEqual([]);
+    expect(puts).toBe(0);
+    expect(asked).toContain('sc-account');
+    // The same finding from an anonymous scenario is cropped as before.
+    const anonymous = { ...base, id: 'F-011', observation: { ...base.observation, scenarioId: 'sc-home' } };
+    expect(await commentImagesFor([anonymous], deps)).toHaveLength(1);
   });
 
   it('[GH-008] report.commentImages defaults on; off, or on a host that serves no images, the comment has links only', async () => {

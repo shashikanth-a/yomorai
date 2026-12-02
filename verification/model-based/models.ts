@@ -24,11 +24,15 @@ export interface ApprovalConstants {
 /** The approver recorded for an approval by policy (the model value PolicyApprover). */
 export const POLICY_APPROVER = 'policy';
 
-/** AUTHZ-009: what the delivery of a new head carries: a fork head or not, and the author's live permission. */
+/**
+ * AUTHZ-009: what the delivery of a new head carries: a fork head or not, the author's live permission, and
+ * the live permission of the delivery's sender (who opened the pull request or pushed the head).
+ */
 export type ApprovalPerm = 'ok' | 'low' | 'unreadable';
 export interface HeadDelivery {
   fork: boolean;
   perm: ApprovalPerm;
+  pusher: ApprovalPerm;
 }
 
 export interface ApprovalState {
@@ -39,13 +43,14 @@ export interface ApprovalState {
   everOk: number[];
   forkShas: number[];
   trustedShas: number[];
+  pusherShas: number[];
 }
 
 export type ApprovalAction = ({ type: 'push' } & HeadDelivery) | { type: 'approve'; user: string; sha: number } | { type: 'revoke' } | { type: 'start' } | { type: 'finish' };
 
 const uniq = <T>(xs: T[]): T[] => [...new Set(xs)].sort();
 
-const byPolicy = (k: ApprovalConstants, d: HeadDelivery): boolean => k.autoApprove && d.perm === 'ok' && !d.fork;
+const byPolicy = (k: ApprovalConstants, d: HeadDelivery): boolean => k.autoApprove && d.perm === 'ok' && d.pusher === 'ok' && !d.fork;
 
 /** Init: the pull request is opened with head 1, and may be approved by policy at once. */
 export function approvalInit(k: ApprovalConstants, d: HeadDelivery): ApprovalState {
@@ -58,6 +63,7 @@ export function approvalInit(k: ApprovalConstants, d: HeadDelivery): ApprovalSta
     everOk: policy ? [1] : [],
     forkShas: d.fork ? [1] : [],
     trustedShas: d.perm === 'ok' ? [1] : [],
+    pusherShas: d.pusher === 'ok' ? [1] : [],
   };
 }
 
@@ -76,6 +82,7 @@ export function approvalStep(k: ApprovalConstants, s: ApprovalState, a: Approval
         everOk: policy ? uniq([...s.everOk, h]) : s.everOk,
         forkShas: a.fork ? uniq([...s.forkShas, h]) : s.forkShas,
         trustedShas: a.perm === 'ok' ? uniq([...s.trustedShas, h]) : s.trustedShas,
+        pusherShas: a.pusher === 'ok' ? uniq([...s.pusherShas, h]) : s.pusherShas,
       };
     }
     case 'approve':
@@ -107,6 +114,7 @@ export const approvalInvariants: Record<string, (k: ApprovalConstants, s: Approv
   NoExecOnStaleApproval: (_k, s) => s.state !== 'running' || s.approvals.some((x) => x.startsWith(s.head + ':')),
   PolicyApprovalOnlyTrustedSameRepo: (k, s) =>
     s.approvals.filter((x) => approverOf(x) === POLICY_APPROVER).every((x) => k.autoApprove && !s.forkShas.includes(shaOf(x)) && s.trustedShas.includes(shaOf(x))),
+  PolicyApprovalAuthorAndPusherTrusted: (_k, s) => s.approvals.filter((x) => approverOf(x) === POLICY_APPROVER).every((x) => s.trustedShas.includes(shaOf(x)) && s.pusherShas.includes(shaOf(x))),
   NoForkExecWithoutMaintainer: (_k, s) => !(s.state === 'running' && s.forkShas.includes(s.head)) || s.approvals.some((x) => shaOf(x) === s.head && approverOf(x) !== POLICY_APPROVER),
 };
 

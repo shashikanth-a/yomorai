@@ -369,12 +369,16 @@ describe('change scope for interaction scenarios (SCEN-011, opt-in)', () => {
     expect(all([change('src/lib/unused.ts', { status: 'added' })])).toMatch(/cannot place/);
   });
 
-  it('[CLASS-019, SCEN-011] a change that may alter every route is global; one the import graph only cannot place is not', () => {
+  it('[CLASS-019, SCEN-011] a change that may alter every route is global, and so is one the import graph cannot place or trace; one traced to its routes is not', () => {
     const global = (changed: ChangedFile[]) => scope(changed).global;
     expect(global([change('src/styles/global.css', { patch: '@@ -1 +1 @@\n-body { background: var(--color-page); }\n+body { background: #fafafa; }' })])).toBe(true);
     expect(global([change('package.json')])).toBe(true);
     expect(global([change('src/App.tsx')])).toBe(true);
-    expect(global([change('src/lib/unused.ts', { status: 'added' })])).toBe(false);
+    // No route can be traced to it: it may still reach anything, so nothing is put down to production drift.
+    expect(global([change('src/lib/unused.ts', { status: 'added' })])).toBe(true);
+    expect(scope([change('src/lib/unused.ts', { status: 'added' })]).allRoutes).toContain('cannot place');
+    // Not in the import graph at all (a diff-only review): the same.
+    expect(global([change('src/not-in-graph.tsx')])).toBe(true);
     // Any global reason makes the whole change global, whichever came first.
     expect(global([change('src/lib/unused.ts', { status: 'added' }), change('package.json')])).toBe(true);
     expect(global([change('src/pages/About.tsx')])).toBe(false);

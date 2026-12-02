@@ -15,6 +15,11 @@ import { cropPng } from './crop.ts';
  * secret-bearing region is filled first (the same `fills` the model path uses, MODEL-008). A screenshot whose
  * regions cannot be determined gets no crop; without a preview crop the finding has no images at all.
  *
+ * Authentication: no crop is ever cut for a finding whose scenario used an authentication profile in either
+ * environment. A crop is served at an anonymous capability URL that GitHub's image proxy fetches, and a
+ * logged-in page shows content (names, orders, account data) that no configured mask is known to cover; such
+ * a finding keeps its evidence links, which need a dashboard session.
+ *
  * Expiry: each crop is `image_crop` evidence that expires when the screenshot it was cut from does, so the
  * retention run removes both together and a capability URL never outlives its source.
  *
@@ -39,6 +44,11 @@ export interface CommentImageDeps {
   domOf(evidence: string[]): Promise<DomSnapshot | null>;
   /** Regions to fill before cropping (masks, redaction selectors, secrets), or null when they cannot be determined. */
   fills(dom: DomSnapshot | null): Box[] | null;
+  /**
+   * Whether the scenario ran (or may have run) with an authentication profile in either environment. An
+   * unknown scenario must answer true: a crop is cut only when the run is known to be anonymous.
+   */
+  authenticated(scenarioId: string): boolean;
   /** Device pixels per CSS pixel of a viewport profile. */
   scaleOf(viewport: string): number;
   /** Expiry for a crop whose source has none recorded. */
@@ -50,10 +60,15 @@ export interface CommentImageDeps {
 
 const rank = (f: Finding) => SEVERITY_ORDER.length - 1 - SEVERITY_ORDER.indexOf(f.severity);
 
-/** Findings the comment shows in full (not intended, environmental or informational) that have a region, most severe first. */
-export function commentImageCandidates(findings: readonly Finding[]): Finding[] {
+/**
+ * Findings the comment shows in full (not intended, environmental or informational) that have a region and
+ * come from an anonymous scenario, most severe first.
+ */
+export function commentImageCandidates(findings: readonly Finding[], authenticated: (scenarioId: string) => boolean): Finding[] {
   return findings
-    .filter((f) => f.observation.region && f.classification !== 'intended_change' && f.classification !== 'environmental_difference' && f.severity !== 'info')
+    .filter(
+      (f) => f.observation.region && !authenticated(f.observation.scenarioId) && f.classification !== 'intended_change' && f.classification !== 'environmental_difference' && f.severity !== 'info',
+    )
     .sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .slice(0, MAX_COMMENT_IMAGE_FINDINGS);
 }
@@ -101,7 +116,7 @@ async function cropOf(deps: CommentImageDeps, f: Finding, environment: 'producti
 /** The crops of the findings the comment shows with images. A finding without a preview crop is left out. */
 export async function commentImagesFor(findings: readonly Finding[], deps: CommentImageDeps): Promise<CommentImages[]> {
   const out: CommentImages[] = [];
-  for (const f of commentImageCandidates(findings)) {
+  for (const f of commentImageCandidates(findings, deps.authenticated)) {
     // The observation's own evidence: the screenshot and DOM snapshot of the checkpoint the region belongs to.
     const preview = await cropOf(deps, f, 'preview', f.observation.previewEvidence);
     if (!preview) continue;

@@ -20,7 +20,11 @@ import { MIN_MODEL_QUOTE_CHARS, normaliseQuoteText, quoteBlocks, quoteLength, ty
  *    `CONSEQUENCE_TOLERANCE_PX`, and not horizontally, is that element's consequence.
  * 3. Model (CLASS-020). A model may propose a link with a quote and the element it means. The proposal is a
  *    claim: it becomes a link only through `verifyLinkProposal`, which finds the quote verbatim in the
- *    cited item's quote (itself grounded in the pull request) and the element in the finding's evidence.
+ *    cited item's quote (itself grounded in the pull request) and the element in the finding's evidence,
+ *    and only when the pull request is not from a fork and the cited item shares a content word with the
+ *    element (`relevantToElement`). The model reads the description, so a description can instruct it: a
+ *    real quote and a real selector prove nothing about whether the one explains the other. A model link
+ *    never seeds a consequence (CLASS-018) and never overrides a classifier's confirmed regression (the gate).
  *
  * A link of any kind applies only where the cited item may speak for the difference: an item that is not
  * restrictive, names the difference's route (or names none, on a critical route), is not a model item of
@@ -49,6 +53,11 @@ export interface LinkContext {
   pullRequest: PullRequestText | null;
   /** Routes configured `critical: true`. An item that names no route links only on these. */
   criticalRoutes: ReadonlySet<string>;
+  /**
+   * CLASS-020: the pull request's head is in a fork. Its description is then written by someone outside the
+   * repository, so no model's link proposal is accepted (reason `fork`). Absent: treated as a fork (fail closed).
+   */
+  sameRepository?: boolean;
 }
 
 /* ---------------------------------------------------------- normalisation */
@@ -164,23 +173,41 @@ function authorBlocks(pr: PullRequestText): string[] {
 }
 
 /**
+ * CLASS-017: words that make the sentence quoting an element text say it goes, must not change, or is wrong,
+ * rather than that the change adds or shows it. Conservative: a sentence with any of them links nothing.
+ */
+const REMOVAL_OR_NEGATION = new Set(['not', 'never', 'cannot', 'without', 'remove', 'removes', 'removed', 'removing', 'removal', 'delete', 'deletes', 'deleted', 'deleting', 'deletion']);
+
+/** Whether a normalised block says something is removed, must not happen, or no longer holds ("don't" normalises to "don t"). */
+export function negatesOrRemoves(block: string): boolean {
+  const ws = block.split(' ');
+  return ws.some((w, i) => REMOVAL_OR_NEGATION.has(w) || (w === 'longer' && ws[i - 1] === 'no') || (w === 't' && (ws[i - 1] ?? '').endsWith('n')));
+}
+
+/**
  * CLASS-017: the link from an added or changed element to the intent item its text is quoted in. Candidate
  * items, in order: one whose quote contains the text; one whose quote lies in the same description block;
- * the description's items; the title's item. The first one admissible for this difference is recorded.
+ * the description's items and the title's item that name the difference's category. The first one
+ * admissible for this difference is recorded. Nothing links when an item of the first two groups is
+ * restrictive (an invariant quoting the text says it must stay), or when a block quoting the text has a
+ * removal or negation word ("Do not change ...", "Removes ...", "... no longer ..."): the text then says
+ * what must not happen, or reports a bug, not what the change adds.
  */
 export function textLinkFor(o: Observation, ctx: LinkContext): VerifiedLink | null {
   if (o.deterministicFailure || !ctx.pullRequest || !ctx.intent) return null;
   const text = linkableText(o);
   if (text === null) return null;
   const blocks = authorBlocks(ctx.pullRequest).filter((b) => containsWords(b, text));
-  if (blocks.length === 0) return null;
+  if (blocks.length === 0 || blocks.some(negatesOrRemoves)) return null;
   const items = ctx.intent.items.filter((i) => i.quote !== null);
   const quoteOf = (i: IntentItem) => normaliseLinkText(i.quote ?? '');
+  const quoting = [...items.filter((i) => containsWords(quoteOf(i), text)), ...items.filter((i) => blocks.some((b) => containsWords(b, quoteOf(i))))];
+  if (quoting.some((i) => UNCHANGED_KINDS.has(i.kind))) return null;
+  const sameCategory = (i: IntentItem) => i.categories.includes(o.category);
   const candidates = [
-    ...items.filter((i) => containsWords(quoteOf(i), text)),
-    ...items.filter((i) => blocks.some((b) => containsWords(b, quoteOf(i)))),
-    ...items.filter((i) => i.basis === 'description' || i.source === 'description'),
-    ...items.filter((i) => i.source === 'title'),
+    ...quoting,
+    ...items.filter((i) => (i.basis === 'description' || i.source === 'description') && sameCategory(i)),
+    ...items.filter((i) => i.source === 'title' && sameCategory(i)),
   ];
   const item = candidates.find((i) => itemRefusal(i, o, ctx) === null);
   if (!item) return null;
@@ -273,12 +300,56 @@ export function elementInEvidence(ref: string, o: Observation): boolean {
   return text !== null && n.length >= MIN_LINK_TEXT_CHARS && n.split(' ').length >= MIN_LINK_TEXT_WORDS && containsWords(normaliseLinkText(text), n);
 }
 
+/** CLASS-020: words too common to show that an intent item is about an element. */
+const STOPWORDS = new Set(
+  (
+    'about above after again also been before being below between both change changed changes changing could does done during each element elements every from have here into just like made make makes more most much must only other over same should show shows some such than that their them then there these they this those under very were what when where which while will with would your ' +
+    'page pages text content container wrapper section main inner outer layout block item items component components area part parts root view'
+  ).split(' '),
+);
+
+/** CLASS-020: the content words of a text: normalised as for CLASS-017 (camelCase split), at least 4 characters, not a stopword. */
+export function contentWords(text: string): Set<string> {
+  return new Set(
+    normaliseLinkText(text.replace(/([a-z0-9])([A-Z])/g, '$1 $2'))
+      .split(' ')
+      .filter((w) => w.length >= 4 && !STOPWORDS.has(w)),
+  );
+}
+
+/** The id, test id and class names a CSS selector names (an XPath names none). */
+export function selectorTokens(selector: string | null): string[] {
+  const sel = selector ?? '';
+  return [...sel.matchAll(/\[data-testid=["']?([^"'\]]+)/g), ...sel.matchAll(/#([A-Za-z_][\w-]*)/g), ...sel.matchAll(/\.([A-Za-z_][\w-]*)/g)].map((m) => m[1]!);
+}
+
 /**
- * CLASS-020: a model's link proposal becomes a link only when its quote occurs verbatim in the cited item's
- * quote (which is itself grounded in the author's text) and its element occurs in the finding's evidence,
- * and the item may speak for the difference. Otherwise the reason it was refused.
+ * CLASS-020: whether the cited item is about this element: a content word of the item's quote or statement
+ * is a content word of the element's text, its accessible name, or the id, test id or class names of its
+ * selector or of the element itself (`facts.elementNames`, recorded from the DOM snapshot). Deterministic and deliberately strict; a proposal that fails it is refused as `unrelated`.
+ */
+export function relevantToElement(item: IntentItem, o: Observation): boolean {
+  const f = o.facts;
+  // The names the page itself gives the element (id, test id, classes, accessible name), recorded from the DOM.
+  const names = rec(f.elementNames);
+  const marks = [str(names.id), str(names.testId), str(names.name), ...(Array.isArray(names.classes) ? names.classes.map(str) : [])];
+  const element = new Set(
+    [elementText(o), str(f.subtreeText), str(f.text), str(rec(f.preview).name), str(rec(f.production).name), ...selectorTokens(o.selector), ...marks].flatMap((t) =>
+      t === null ? [] : [...contentWords(t)],
+    ),
+  );
+  return [...contentWords((item.quote ?? '') + ' ' + item.statement)].some((w) => element.has(w));
+}
+
+/**
+ * CLASS-020: a model's link proposal becomes a link only when the pull request is not from a fork, its quote
+ * occurs verbatim in the cited item's quote (which is itself grounded in the author's text), its element
+ * occurs in the finding's evidence, the item may speak for the difference, and the item is about the element
+ * (`relevantToElement`). Otherwise the reason it was refused.
  */
 export function verifyLinkProposal(p: IntentLinkProposal, ctx: LinkContext & { candidates: ReadonlyMap<string, Observation>; model: string }): LinkVerdict {
+  // A fork's author wrote the description the linker read: nothing it proposes is accepted.
+  if (ctx.sameRepository !== true) return { ok: false, reason: 'fork' };
   const o = ctx.candidates.get(p.findingId);
   if (!o) return { ok: false, reason: 'unknown_finding' };
   if (o.deterministicFailure) return { ok: false, reason: 'deterministic_failure' };
@@ -289,6 +360,7 @@ export function verifyLinkProposal(p: IntentLinkProposal, ctx: LinkContext & { c
   if (!elementInEvidence(p.elementRef, o)) return { ok: false, reason: 'element_not_in_finding' };
   const refusal = itemRefusal(item, o, ctx);
   if (refusal) return { ok: false, reason: refusal };
+  if (!relevantToElement(item, o)) return { ok: false, reason: 'unrelated' };
   return { ok: true, link: brand({ method: 'model', intentItemId: item.id, quote: p.quote, proposer: ctx.model, cause: null }) };
 }
 
@@ -297,6 +369,14 @@ export function verifyLinkProposal(p: IntentLinkProposal, ctx: LinkContext & { c
 /** CLASS-019: the recommended action for a difference production drift may explain. */
 export const PRODUCTION_DRIFT_ACTION =
   "Production's commit is unknown, so this difference may come from a production deployment that differs from the base commit, not from this pull request. Set `environments.production.readiness.buildIdPath` so Yomorai can read which commit production runs.";
+
+/**
+ * CLASS-019: the recommended action for an unintended change while production's commit is unknown and the
+ * change may reach the element (so it is not put down to drift): it may be this pull request's, and the fix
+ * that would let a later review tell the two apart.
+ */
+export const PRODUCTION_UNKNOWN_ACTION =
+  "Check whether this change was meant; if so, describe it in the pull request. Production's commit is unknown, so it may also come from a production deployment that differs from the base commit: set `environments.production.readiness.buildIdPath` so Yomorai can read which commit production runs.";
 
 /** Added and removed lines of a patch (context lines and hunk headers excluded). */
 const changedLines = (patch: string): string =>
@@ -400,7 +480,14 @@ export interface SkippedLinkCall {
   message: string;
 }
 
-export interface LinkStepsInput<D extends { classification: string; intentRef: string }> {
+/** What the link steps read of a gate decision: its outcome, and the link that made it intended, if any. */
+export interface LinkDecision {
+  classification: string;
+  intentRef: string;
+  intentLink: { method: IntentLink['method'] } | null;
+}
+
+export interface LinkStepsInput<D extends LinkDecision> {
   observations: readonly Observation[];
   ctx: LinkContext;
   /** The gate for one observation with the link found for it (`decide`). */
@@ -422,8 +509,12 @@ export interface LinkStepsInput<D extends { classification: string; intentRef: s
  * linker call about the differences still unlinked, whose proposals count only once verified; consequences
  * again. Returns the gate's decisions with every link, every proposal (accepted or refused) and every call
  * that was skipped. The order of results does not depend on the order the calls finish in.
+ *
+ * A consequence is seeded only by an intended change the gate did not decide through a model's link: a
+ * text link, a consequence, or a classifier citation the gate accepted. A model link stands for its own
+ * difference at most; it never makes other differences intended.
  */
-export async function linkAndDecide<D extends { classification: string; intentRef: string }>(
+export async function linkAndDecide<D extends LinkDecision>(
   input: LinkStepsInput<D>,
 ): Promise<{ decisions: D[]; links: Map<string, VerifiedLink>; proposals: LinkProposalRecord[]; skipped: SkippedLinkCall[] }> {
   const list = input.observations;
@@ -434,9 +525,10 @@ export async function linkAndDecide<D extends { classification: string; intentRe
   }
   let decisions = list.map((o) => input.decideOne(o, links.get(o.id) ?? null));
   const addConsequences = () => {
-    const intended: IntendedElement[] = list.flatMap((o, i) =>
-      decisions[i]!.classification === 'intended_change' && decisions[i]!.intentRef !== 'none' ? [{ observation: o, intentItemId: decisions[i]!.intentRef }] : [],
-    );
+    const intended: IntendedElement[] = list.flatMap((o, i) => {
+      const d = decisions[i]!;
+      return d.classification === 'intended_change' && d.intentRef !== 'none' && d.intentLink?.method !== 'model' ? [{ observation: o, intentItemId: d.intentRef }] : [];
+    });
     let added = false;
     list.forEach((o, i) => {
       // Deterministic first: measured geometry replaces a model's link, never the other way round.
@@ -499,6 +591,16 @@ export async function linkAndDecide<D extends { classification: string; intentRe
     }
     decisions = list.map((o) => input.decideOne(o, links.get(o.id) ?? null));
     addConsequences();
+    // The gate may still refuse a verified model link (a classifier's confirmed regression): the record says so.
+    for (const rec of proposals) {
+      if (!rec.accepted) continue;
+      const i = list.findIndex((o) => input.findingId(o) === rec.findingId);
+      const d = decisions[i];
+      if (d && links.get(list[i]!.id)?.method === 'model' && d.intentLink?.method !== 'model') {
+        rec.accepted = false;
+        rec.reason = 'refused_by_gate';
+      }
+    }
   }
   return { decisions, links, proposals, skipped };
 }

@@ -103,7 +103,7 @@ export async function runLinkEval(cases: LinkCase[], providerFor: (c: LinkCase) 
     });
     const r = await linkAndDecide({
       observations,
-      ctx: { intent, pullRequest: c.pr, criticalRoutes: new Set(c.criticalRoutes) },
+      ctx: { intent, pullRequest: c.pr, criticalRoutes: new Set(c.criticalRoutes), sameRepository: true },
       decideOne: (o, link) =>
         decide({
           observation: o,

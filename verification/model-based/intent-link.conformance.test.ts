@@ -22,6 +22,12 @@ const PR: PullRequestText = {
   files: [{ path: 'src/scroll.tsx', patch: "@@ -1 +1 @@\n-behaviour = 'auto';\n+behaviour = 'smooth';" }],
 };
 
+// CLASS-020 relevance, realised by the element ids: "muted" and "hero" are content words of I-4's quote; "beta",
+// "note", "main" and "content" are not ("main" and "content" are stopwords). The two elements share no id word,
+// so naming one (touched) never names the other.
+const causeId = (f: LinkFacts) => (f.relevant.cause ? 'muted-note' : 'beta-note');
+const movedId = (f: LinkFacts) => (f.relevant.moved ? 'hero-content' : 'main-content');
+
 const intentFor = (f: LinkFacts): IntentRecord =>
   IntentRecord.parse({
     summary: '',
@@ -56,13 +62,14 @@ const intentFor = (f: LinkFacts): IntentRecord =>
         source: 'model',
         quote: null,
         routes: ['/'],
-        components: [...(f.touched.cause ? ['beta-note'] : []), ...(f.touched.moved ? ['hero-content'] : [])],
+        components: [...(f.touched.cause ? [causeId(f)] : []), ...(f.touched.moved ? [movedId(f)] : [])],
         categories: [],
       },
     ],
     affectedRoutes: [],
     affectedComponents: [],
-    changeScope: { allRoutes: 'the pull request changes src/scroll.tsx, which no route can be traced to', routes: [], global: false },
+    // The change is traced to another route only, so drift can apply to this one (CLASS-019).
+    changeScope: { allRoutes: null, routes: ['/pricing'], global: false },
     dataDependencies: [],
     navigation: [],
     uncertainty: { level: 'medium', reasons: [], openQuestions: [] },
@@ -86,7 +93,7 @@ function observationsFor(f: LinkFacts): Record<Diff, Observation> {
       ...common('cause'),
       id: 'O-1',
       kind: 'added_element',
-      selector: 'p#beta-note',
+      selector: 'p#' + causeId(f),
       summary: `p "${text}" is visible in preview and absent in production`,
       facts: { previewBox: { x: 0, y: 372.31, width: 800, height: 21.69 }, text, subtreeText: text, path: CONTENT + '/p[1]', index: 9, marginTop: 16, marginBottom: 0 },
     }),
@@ -94,7 +101,7 @@ function observationsFor(f: LinkFacts): Record<Diff, Observation> {
       ...common('moved'),
       id: 'O-2',
       kind: 'layout_shift',
-      selector: 'div#hero-content',
+      selector: 'div#' + movedId(f),
       summary: '<div> moved up',
       facts: {
         dx: 0,
@@ -137,7 +144,7 @@ async function run(f: LinkFacts, p: Record<Diff, ProposalFact>): Promise<{ outco
   });
   const r = await linkAndDecide({
     observations: list,
-    ctx: { intent, pullRequest: PR, criticalRoutes: new Set(['/']) },
+    ctx: { intent, pullRequest: PR, criticalRoutes: new Set(['/']), sameRepository: !f.fork },
     decideOne: (o, link) =>
       decide({
         observation: o,
@@ -190,17 +197,22 @@ function* allFacts(): Generator<LinkFacts> {
                   for (const follows of bools)
                     for (const heightMatch of bools)
                       for (const budget of bools)
-                        yield {
-                          complete: { cause: cc, moved: cm },
-                          detFail: { cause: fc, moved: fm },
-                          // A layout shift has no text: its text link cannot be realised.
-                          textLink: { cause: tl, moved: false },
-                          touched: { cause: tc, moved: tm },
-                          unknownProd,
-                          follows,
-                          heightMatch,
-                          budget,
-                        };
+                        for (const fork of bools)
+                          for (const rc of bools)
+                            for (const rm of bools)
+                              yield {
+                                complete: { cause: cc, moved: cm },
+                                detFail: { cause: fc, moved: fm },
+                                // A layout shift has no text: its text link cannot be realised.
+                                textLink: { cause: tl, moved: false },
+                                touched: { cause: tc, moved: tm },
+                                unknownProd,
+                                follows,
+                                heightMatch,
+                                budget,
+                                fork,
+                                relevant: { cause: rc, moved: rm },
+                              };
 }
 
 describe('intent link model conformance', () => {
@@ -220,6 +232,6 @@ describe('intent link model conformance', () => {
           checked++;
         }
     }
-    expect(checked).toBeGreaterThan(2048);
+    expect(checked).toBeGreaterThan(16384);
   });
 });

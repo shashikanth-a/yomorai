@@ -402,13 +402,15 @@ describe('approval by trust policy (AUTHZ-009)', () => {
     action: 'opened' | 'synchronize',
     headN: number,
     permission: Parameters<typeof h.c.approve>[0]['permission'] | null,
-    over: { isFork?: boolean; login?: string } = {},
+    over: { isFork?: boolean; login?: string; sender?: { login: string; permission: Parameters<typeof h.c.approve>[0]['permission'] | null } | null } = {},
   ) =>
     h.c.handlePullRequestEvent({
       deliveryId: id,
       action,
       pr: h.pr(7, headN, { author: 'dev-ada', isFork: over.isFork ?? false }),
       author: { login: over.login ?? 'dev-ada', permission },
+      // By default the author is also the sender (they opened the pull request, or pushed the head).
+      ...(over.sender === null ? {} : { sender: over.sender ?? { login: 'dev-ada', permission } }),
     });
 
   it("[AUTHZ-009] the maintainer's own pull request is approved by policy for its head SHA and audited with author, permission and SHA", () => {
@@ -421,7 +423,7 @@ describe('approval by trust policy (AUTHZ-009)', () => {
       action: 'approval_granted',
       outcome: 'success',
       target: { repository: 'acme/shop', prNumber: 7, sha: sha(1), reviewId: r.reviewId },
-      reason: 'policy:autoApproveAuthors=write;author=dev-ada;permission=admin',
+      reason: 'policy:autoApproveAuthors=write;author=dev-ada;permission=admin;sender=dev-ada;senderPermission=admin',
     });
     expect(h.c.startExecution(r.reviewId!)).toEqual({ ok: true });
   });
@@ -464,6 +466,33 @@ describe('approval by trust policy (AUTHZ-009)', () => {
     open(h, 'd1', 'opened', 1, 'write');
     const next = open(h, 'd2', 'synchronize', 2, 'read');
     expect(h.c.getReview(next.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null });
+  });
+
+  it("[AUTHZ-009] a push by someone below the setting to a maintainer's branch waits, as does a sender whose permission is unreadable or not read", () => {
+    for (const [sender, n] of [
+      [{ login: 'intern-ivo', permission: 'write' }, 1],
+      [{ login: 'intern-ivo', permission: 'read' }, 2],
+      [{ login: 'intern-ivo', permission: null }, 3],
+      [{ login: '', permission: 'admin' }, 4],
+      [null, 5],
+    ] as const) {
+      const h = trusted({ autoApproveAuthors: 'maintain' });
+      // The author holds admin; the person who brought this head does not meet the setting (or is unknown).
+      const r = open(h, 'd' + n, 'opened', n, 'admin', { sender });
+      expect(r.approvedByPolicy, JSON.stringify(sender)).toBeUndefined();
+      expect(h.c.getReview(r.reviewId!)!.state).toBe('pending_approval');
+      expect(h.audit.some((x) => x.action === 'approval_granted')).toBe(false);
+    }
+    // The maintainer's own commit is approved; a collaborator's push to the same branch afterwards waits.
+    const h = trusted({ autoApproveAuthors: 'maintain' });
+    expect(open(h, 'd1', 'opened', 1, 'admin')).toMatchObject({ approvedByPolicy: true });
+    const pushed = open(h, 'd2', 'synchronize', 2, 'admin', { sender: { login: 'intern-ivo', permission: 'write' } });
+    expect(pushed.approvedByPolicy).toBeUndefined();
+    expect(h.c.getReview(pushed.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null });
+    // A maintainer pushing to that branch meets the setting: approved for that head.
+    const byMaintainer = open(h, 'd3', 'synchronize', 3, 'admin', { sender: { login: 'maint-mia', permission: 'maintain' } });
+    expect(byMaintainer).toMatchObject({ approvedByPolicy: true });
+    expect(h.audit.at(-1)!.reason).toBe('policy:autoApproveAuthors=maintain;author=dev-ada;permission=admin;sender=maint-mia;senderPermission=maintain');
   });
 
   it('[AUTHZ-009, AUTHZ-001] without the setting nothing is approved by policy, and no channel can claim the policy', () => {

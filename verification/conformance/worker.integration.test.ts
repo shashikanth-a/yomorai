@@ -1482,7 +1482,7 @@ describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, G
     expect((await w.audit()).find((r) => r.action === 'approval_granted')).toMatchObject({
       actor: { type: 'system', id: 'trust_policy' },
       target: { repository: REPO, prNumber: 7, sha: sha(1), reviewId: review.id },
-      reason: 'policy:autoApproveAuthors=write;author=dev-ada;permission=write',
+      reason: 'policy:autoApproveAuthors=write;author=dev-ada;permission=write;sender=dev-ada;senderPermission=write',
     });
     expect(checksOn(w, sha(1))[0]).toMatchObject({ status: 'in_progress' });
     // A new commit: the permission is read again and the new SHA gets its own approval by policy.
@@ -1510,6 +1510,30 @@ describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, G
     expect(unreadable).toMatchObject({ state: 'pending_approval', approval: null });
     expect(w.workflows).toEqual([]);
     expect((await w.audit()).some((r) => r.action === 'approval_granted')).toBe(false);
+  });
+
+  it("[AUTHZ-009] a push by someone below the setting to a maintainer's branch waits: the pusher's permission is read live too", async () => {
+    trust('maintain');
+    w.github.setPermission(REPO, 'dev-ada', 'admin');
+    const first = await opened(w);
+    expect(first).toMatchObject({ state: 'running', approval: { channel: 'policy', headSha: sha(1) } });
+    // A collaborator with write access pushes to dev-ada's branch: the event's sender is the pusher.
+    w.github.setPermission(REPO, 'intern-ivo', 'write');
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(2), baseSha: sha(0), author: 'dev-ada', updatedAtMs: updated + 500 });
+    const pushed = await w.deliver('pull_request', { ...prPayload('synchronize', 2), sender: { login: 'intern-ivo' } });
+    const review = (await w.agent.getReview(pushed.body.reviewId!))!;
+    expect(review).toMatchObject({ state: 'pending_approval', approval: null });
+    expect(w.workflows).toEqual([first.id]);
+    // The pusher's permission cannot be read: the next head waits as well.
+    const read = w.github.getPermission.bind(w.github);
+    w.github.getPermission = async (repo, user) => {
+      if (user === 'maint-mia') throw new YomoraiError('provider_unavailable', 'GitHub is not answering', { retryable: true });
+      return read(repo, user);
+    };
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(3), baseSha: sha(0), author: 'dev-ada', updatedAtMs: updated + 500 });
+    const unreadable = await w.deliver('pull_request', { ...prPayload('synchronize', 3), sender: { login: 'maint-mia' } });
+    expect(await w.agent.getReview(unreadable.body.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null });
+    expect((await w.audit()).filter((r) => r.action === 'approval_granted')).toHaveLength(1);
   });
 
   it('[GH-006, GH-007] a waiting review is shown in the one comment with the SHA, the dashboard Approve link and the command; approved, the same comment says it runs', async () => {
