@@ -221,7 +221,7 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
 
     async getRepository(repository) {
       const r = obj((await request('GET', repoPath(repository))).body);
-      return { defaultBranch: str(r.default_branch), isOrgRepo: str(obj(r.owner).type) === 'Organization', private: r.private === true };
+      return { defaultBranch: str(r.default_branch), isOrgRepo: str(obj(r.owner).type) === 'Organization', private: r.private === true, homepage: str(r.homepage) || null };
     },
 
     async getFile(repository, path, ref) {
@@ -260,6 +260,28 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
           environment: str(d.environment),
           createdAt: str(d.created_at),
           statuses: statuses.map((s) => ({ state: str(s.state), environmentUrl: str(s.environment_url) || null, createdAt: str(s.created_at) })),
+        });
+      }
+      return out;
+    },
+
+    async listRecentDeployments(repository, limit) {
+      const count = Math.max(1, Math.min(100, Math.floor(limit)));
+      // One page, no pagination: only the newest deployments matter, and each costs one more request.
+      const deployments = arr((await request('GET', `${repoPath(repository)}/deployments?per_page=${count}`)).body)
+        .map(obj)
+        .slice(0, count);
+      const out: GitHubDeploymentInfo[] = [];
+      for (const d of deployments) {
+        const latest = arr((await request('GET', `${repoPath(repository)}/deployments/${seg(num(d.id))}/statuses?per_page=1`)).body)
+          .map(obj)
+          .slice(0, 1);
+        out.push({
+          id: num(d.id),
+          sha: str(d.sha),
+          environment: str(d.environment),
+          createdAt: str(d.created_at),
+          statuses: latest.map((s) => ({ state: str(s.state), environmentUrl: str(s.environment_url) || null, createdAt: str(s.created_at) })),
         });
       }
       return out;

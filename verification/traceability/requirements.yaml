@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 222
+count: 223
 critical: 80
 requirements:
   - id: AUDIT-001
@@ -1619,6 +1619,29 @@ requirements:
     tasks:
       - "8.3"
       - "8.4"
+  - id: GH-009
+    title: A comment a person can read
+    capability: github-reporting
+    critical: false
+    statement: The comment SHALL open with one verdict sentence that agrees with the counts and the check, then list what needs attention, what is as intended and what the PR changes without describing it, with details folded. A change seen on several viewports SHALL be one item, located as page › section › element and linked to that element on each deployment within the configured origins. Each model SHALL be named once.
+    spec: openspec/changes/onboarding/specs/github-reporting/spec.md
+    acceptance:
+      - The trial's report
+      - Linking to the element
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[GH-009]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[GH-009]"
+    tasks:
+      - "8.5"
+      - "8.6"
+      - "8.7"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis

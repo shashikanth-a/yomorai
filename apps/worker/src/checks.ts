@@ -1,5 +1,16 @@
 import type { GitHubPort } from '@yomorai/core';
-import { CHECK_NAME, checkExternalId, COMMENT_MARKER, hasStatusComment, renderPendingCheck, renderStatusComment, reviewLink } from '@yomorai/reporting';
+import {
+  CHECK_NAME,
+  checkExternalId,
+  COMMENT_MARKER,
+  hasStatusComment,
+  renderPendingCheck,
+  renderStatusComment,
+  renderUnconfiguredCheck,
+  reviewLink,
+  SUGGESTION_DEPLOYMENTS,
+  UNCONFIGURED_EXTERNAL_ID,
+} from '@yomorai/reporting';
 import type { ConfigIssue, Review } from '@yomorai/schemas';
 import { escapeMarkdown } from '@yomorai/security';
 
@@ -100,5 +111,29 @@ export async function publishConfigCheck(github: GitHubPort, input: { repository
       'Yomorai did not start a review of this commit: the configuration on the default branch cannot be run by this deployment.\n\n' +
       lines.join('\n') +
       '\n\nFix the configuration on the default branch, then push a new commit.',
+  });
+}
+
+/**
+ * DEPLOYOPS-011: the neutral check of a repository that has no configuration, with a suggested configuration
+ * built from what the installation can read. It reads the repository and its newest deployments (metadata and
+ * deployments: read) and writes one check run (checks: write): no permission beyond what the App has (GH-004),
+ * no review, no commit. The external id is fixed, so the same commit always gets the same check run.
+ */
+export async function publishUnconfiguredCheck(github: GitHubPort, input: { repository: string; headSha: string; dashboardUrl: string | null }): Promise<number> {
+  const repo = await github.getRepository(input.repository);
+  const deployments = await github.listRecentDeployments(input.repository, SUGGESTION_DEPLOYMENTS);
+  const check = renderUnconfiguredCheck({ repository: input.repository, homepage: repo.homepage ?? null, deployments, dashboardUrl: input.dashboardUrl });
+  return github.upsertCheckRun({
+    repository: input.repository,
+    headSha: input.headSha,
+    name: CHECK_NAME,
+    externalId: UNCONFIGURED_EXTERNAL_ID,
+    status: 'completed',
+    conclusion: 'neutral',
+    title: check.title,
+    summary: check.summary,
+    text: check.text,
+    ...(check.configUrl ? { detailsUrl: check.configUrl } : {}),
   });
 }

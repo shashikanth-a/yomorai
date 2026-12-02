@@ -15,7 +15,7 @@ import {
 } from '@yomorai/core';
 import { runReview, type EngineCoordinator, type EngineDeps, type LedgerPort, type ReviewInput, type ReviewOutcome } from '@yomorai/engine';
 import { publisher } from '@yomorai/reporting';
-import { RepoConfig, YomoraiError, type ErrorCode, type ModelRole, type PullRequestInfo, type Review, type Scenario, type StageName } from '@yomorai/schemas';
+import { RepoConfig, YomoraiError, type CommentImageRef, type ErrorCode, type ModelRole, type PullRequestInfo, type Review, type Scenario, type StageName } from '@yomorai/schemas';
 import { discoverDeployment } from '@yomorai/deployments';
 import { createRedactor } from '@yomorai/security';
 import { putVerified, readVerified } from '@yomorai/storage';
@@ -305,6 +305,8 @@ export interface EnginePorts {
   /** String settings of the deployment (trace destination and the like). */
   settings: Record<string, string | undefined>;
   dashboardUrl: string | null;
+  /** GH-008: the capability URL of a stored comment crop; absent or null when this host serves no images. */
+  commentImageUrl?: ((ref: CommentImageRef) => Promise<string | null>) | null;
   /** The Workers AI binding, used for a `workers-ai` model when no API token is configured. */
   ai?: WorkersAiBindingLike | null;
   models?: { visual: ModelProvider | null; reasoning: ModelProvider | null };
@@ -393,7 +395,8 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
     ledger: p.ledger,
     auth,
     // GH-003: publication happens here, in the orchestrator, with the installation token; the engine calls it only with the coordinator's permit.
-    publish: p.github ? publisher(p.github, { dashboardUrl: p.dashboardUrl }) : async () => {},
+    publish: p.github ? publisher(p.github, { dashboardUrl: p.dashboardUrl, ...(p.commentImageUrl ? { imageUrlFor: p.commentImageUrl } : {}) }) : async () => {},
+    ...(p.github && p.commentImageUrl ? { commentImages: true } : {}),
     clock: p.clock,
     ids,
     sleep,

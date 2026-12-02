@@ -10,7 +10,7 @@ import {
   type TaskContext,
   type VisualItem,
 } from '@yomorai/ai';
-import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes } from '@yomorai/analysis-dom';
+import { anchorOf, compareAxe, compareAxTree, compareDom, compareFocusOrder, locationOf, matchNodes } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
 import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
@@ -41,6 +41,7 @@ import { discoverDeployment } from '@yomorai/deployments';
 import { analyzePullRequest, matchRoutePath, routeNotChangedReason, routesFromSitemap } from '@yomorai/intent';
 import { applyGuardedStep, countsAsPartial, deriveFromPage, equivalence, limitDerived, planScenarios, profileFor, runnableIn, viewportProfiles, type KnownRoute } from '@yomorai/scenarios';
 import {
+  Box as BoxSchema,
   AxeResult,
   AxTree,
   DomSnapshot,
@@ -79,6 +80,7 @@ import { aggregateObservations } from './aggregate.ts';
 import { matchMemory, proposeNoiseCandidates } from './memory.ts';
 import { baselineCacheKey, cacheEntryFor, productionCommitNow, reuseBaseline } from './baseline-cache.ts';
 import { cropPng } from './crop.ts';
+import { commentImagesFor, wantsCommentImages } from './comment-images.ts';
 import { sensitiveBoxes } from './redact-image.ts';
 import { attemptMeasurement, performanceStatus, type PerfStageSummary } from './perf.ts';
 
@@ -933,6 +935,21 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           observations.push(...f.observations);
         }
       }
+      // GH-009: where each observation of this checkpoint is, as a breadcrumb a person recognises.
+      for (let i = 0; i < observations.length; i++) {
+        const o = observations[i]!;
+        if (o.checkpoint !== cp || o.scenarioId !== scenario.id || o.location) continue;
+        const location = locationOf(prevDom, scenario.route, o) ?? locationOf(prodDom, scenario.route, o);
+        // Production is searched with its own box when the analysis recorded one.
+        const prodBox = BoxSchema.safeParse(o.facts['productionBox']);
+        const preview = anchorOf(prevDom, o);
+        const production = anchorOf(prodDom, { selector: o.selector, region: prodBox.success ? prodBox.data : o.region });
+        observations[i] = {
+          ...o,
+          ...(location ? { location } : {}),
+          ...(preview || production ? { anchors: { ...(production ? { production } : {}), ...(preview ? { preview } : {}) } } : {}),
+        };
+      }
     }
 
     const cpP = final(preview);
@@ -1296,6 +1313,33 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   }
 
   /**
+   * GH-008: masked crops for the comment, when the repository wants them (`report.commentImages`) and the host
+   * can serve them (`deps.commentImages`). Images are an addition to the report: whatever goes wrong here leaves
+   * the comment with links only and never changes the verdict.
+   */
+  async function commentImagesOf(findings: Finding[]): Promise<NonNullable<ReviewReport['commentImages']>> {
+    if (!wantsCommentImages(config, deps)) return [];
+    try {
+      return await commentImagesFor(findings, {
+        reviewId,
+        store: deps.store,
+        blobs: deps.blobs,
+        bytesOf: async (id) => bytesOf(id),
+        domOf,
+        fills: (dom) => sensitiveBoxes(dom, config, redactor),
+        scaleOf: (viewport) => profiles[viewport]?.deviceScaleFactor ?? 1,
+        fallbackExpiry: () => expiresAt('image_crop'),
+        nowIso: () => new Date(deps.clock.now()).toISOString(),
+        stored: (id, bytes) => meterStorage(id, 'report', bytes),
+      });
+    } catch (error) {
+      if (error instanceof YomoraiError && (error.code === 'cancelled' || error.code === 'stale_review')) throw error;
+      log.warn('comment_images_failed', { error: error instanceof Error ? error.message : String(error) });
+      return [];
+    }
+  }
+
+  /**
    * The report, with performance pending (null) or measured, and visual descriptions attached, pending or not
    * needed (`vision`: the described result, `'pending'`, or null); stored as the review's current report.
    */
@@ -1335,6 +1379,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           ...(r.runs.some((x) => x.preview && x.production) ? {} : { reason: 'no scenario ran in both environments' }),
         };
     }
+    const images = await commentImagesOf(findings);
     const report: ReviewReport = {
       reviewId,
       target,
@@ -1357,6 +1402,9 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       // VISUAL-008, GH-005: descriptions still being produced, and what vision could not do, as notes only.
       ...(vision === 'pending' ? { pendingDescriptions: true } : {}),
       ...(notesOf(r, vision).length ? { notes: notesOf(r, vision) } : {}),
+      ...(images.length ? { commentImages: images } : {}),
+      // GH-009: the origins links in the report may point at (DEPLOY-006).
+      allowedOrigins: { production: [...config.environments.production.origins], preview: [...config.environments.preview.origins] },
     };
     if (perfPart?.findings.length || (vision && vision !== 'pending' && vision.descriptions.length)) await deps.store.saveFindings(reviewId, findings);
     await deps.store.saveGaps(reviewId, report.evidenceGaps);

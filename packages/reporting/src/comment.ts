@@ -2,30 +2,33 @@
  * The single consolidated pull-request comment (GH-002) and the Markdown body
  * shared with the check run. Pure string building: no I/O, no platform APIs.
  *
+ * GH-009: written for a person. In order:
+ *   0. a waiting-for-approval block, when the review waits (rendered by `waitingSection`, GH-006);
+ *   1. one verdict sentence that agrees with the counts and the check's conclusion;
+ *   2. "Needs your attention": unexpected and undecided changes, merged across viewports, each located by a
+ *      breadcrumb (page › section › element), with production and preview crops (GH-008);
+ *   3. "As intended": a short list, collapsed when long;
+ *   4. "Also in this PR, not in the description": what the intent analysis found only in the diff;
+ *   5. a collapsed "Details": counts, other differences, pages not checked (one line per reason), evidence
+ *      gaps, intent, how it was checked, performance, models (named once), run details and cost.
+ *
  * GH-003: every value that originates from the pull request, the pages or a
  * model is passed through `md` or `code`. The only raw HTML is the fixed
- * `<details>` wrapper written here.
+ * `<details>` and `<summary>` wrappers written here. Image URLs are the
+ * deployment's own capability URLs, validated by `safeUrl`.
  */
 import type { EvidenceGap, Finding, ReviewReport, Scenario, SpendView } from '@yomorai/schemas';
-import { code, findingLink, link, md, modelName, reviewLink, type LinkOptions } from './markdown.ts';
-import {
-  BASELINE_TEXT,
-  classificationLabel,
-  formatCost,
-  formatDelta,
-  formatNumber,
-  perfVerdictLabel,
-  plural,
-  scenarioStatusLabel,
-  severityLabel,
-  shortSha,
-  verdictOf,
-  viewOf,
-  type ReportView,
-} from './model.ts';
+import { code, findingLink, link, md, modelName, reviewLink, safeUrl, type LinkOptions } from './markdown.ts';
+import { classificationLabel, formatCost, formatDelta, formatNumber, perfVerdictLabel, plural, scenarioStatusLabel, severityLabel, shortSha, viewOf, type ReportView } from './model.ts';
 
 /** Below GitHub's comment limit, with room for the hidden marker appended on publication. */
 export const COMMENT_MAX_LENGTH = 60_000;
+
+/** GH-008: the capability URLs of one finding's crops. */
+export interface FindingImages {
+  production: string | null;
+  preview: string;
+}
 
 export interface CommentOptions extends LinkOptions {
   /** Upper bound on the rendered length. Defaults to `COMMENT_MAX_LENGTH`. */
@@ -36,6 +39,8 @@ export interface CommentOptions extends LinkOptions {
    * authoritative. Absent: no footer.
    */
   spend?: SpendView | null;
+  /** GH-008: crops by finding id. Absent: links only. */
+  images?: Record<string, FindingImages> | null;
 }
 
 /** How much of the bounded lists and texts to show; lowered when the comment would be too long. */
@@ -50,6 +55,8 @@ const CAP_LEVELS: Caps[] = [
   { list: 1, text: 80 },
   { list: 0, text: 60 },
 ];
+/** More intended items than this are listed collapsed. */
+const INTENDED_OPEN_MAX = 5;
 
 type Mode = 'comment' | 'check';
 
@@ -64,6 +71,13 @@ const INTENT_KIND_TEXT: Record<string, string> = {
   invariant: 'invariant',
 };
 const STATUS_TEXT: Record<string, string> = { completed: 'completed', partial: 'partial', failed: 'failed', not_requested: 'not requested', skipped: 'skipped', pending: 'pending' };
+const CLASSIFICATION_WORDS: Record<string, string> = {
+  intended_change: 'an intended change',
+  unintended_change: 'an unintended change',
+  confirmed_regression: 'a regression',
+  inconclusive: 'undecided',
+  environmental_difference: 'an environmental difference',
+};
 
 function capped<T>(items: readonly T[], cap: number, render: (item: T) => string, noun: string): string[] {
   const lines = items.slice(0, cap).map(render);
@@ -71,60 +85,459 @@ function capped<T>(items: readonly T[], cap: number, render: (item: T) => string
   return lines;
 }
 
-function headerSection(report: ReviewReport): string {
-  const { target } = report;
-  return ['## Yomorai review', '', `Commit ${code(shortSha(target.headSha))} compared with base ${code(shortSha(target.baseSha))} · ${BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown}`].join(
-    '\n',
-  );
+/** "desktop-1440" → "desktop". Unknown profile ids are shown as they are. */
+export function viewportWord(id: string): string {
+  const m = /^(desktop|laptop|tablet|mobile|phone|wide)(?:[-_]\d+)?$/i.exec(id);
+  return m ? m[1]!.toLowerCase() : md(id, 40);
 }
 
-function verdictSection(report: ReviewReport, view: ReportView): string {
-  const v = verdictOf(report, view);
-  const c = view.counts;
-  const tally = [
-    `■ ${plural(c.confirmed_regression, 'confirmed regression')}`,
-    `▲ ${plural(c.unintended_change, 'unintended change')}`,
-    `◌ ${c.inconclusive} inconclusive`,
-    `● ${plural(c.intended_change, 'intended change')}`,
-    `≈ ${plural(c.environmental_difference, 'environmental difference')}`,
-  ].join(' · ');
-  return `**${v.glyph} ${v.headline}** — ${v.detail}\n\n${tally}`;
+const andList = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? '') : items.slice(0, -1).join(', ') + ' and ' + items.at(-1));
+
+/**
+ * Text produced by analysis, made readable before escaping (GH-009): fractional pixels rounded ("37.69px" →
+ * "about 38 px"), bare tag names named in words ("<div>" → "div element"), and DOM paths ("body/div[2]/p")
+ * replaced, since the breadcrumb says where the element is. Deterministic.
+ */
+export function humanize(text: string): string {
+  return text
+    .replace(/(-?\d+\.\d+)\s?px\b/g, (_, n: string) => `about ${Math.round(Number(n))} px`)
+    .replace(/(\d+)px\b/g, '$1 px')
+    .replace(/<\/?([a-z][a-z0-9-]{0,20})>/gi, (_, tag: string) => `${tag.toLowerCase()} element`)
+    .replace(/\b(?:html|body)(?:\/[a-z][a-z0-9-]*(?:\[\d+\])?)+/gi, 'the element');
+}
+/** Analysis text, shortened at a word (never mid-word, GH-009), then escaped. */
+const prose = (text: string, max: number): string => md(clipWords(humanize(text), max), max * 2);
+/** Sentences from analysis and models, each ending once with a full stop. */
+const sentence = (text: string, max: number): string => {
+  const t = prose(text.trim().replace(/[\s.;,:]+$/, ''), max);
+  return t ? t[0]!.toUpperCase() + t.slice(1) + (/[.!?…]$/.test(t) ? '' : '.') : '';
+};
+
+/* -------------------------------------------------------------- grouping */
+
+/** One change as a person sees it: the same element and difference on several viewports is one item. */
+interface Group {
+  key: string;
+  findings: Finding[];
+  lead: Finding;
+  viewports: string[];
 }
 
-function partialSection(report: ReviewReport, caps: Caps): string {
-  if (!report.partial) return '';
-  const reasons = report.partialReasons ?? [];
-  const lines = ['> **◌ Partial review** — these results cover only part of what was planned.'];
-  for (const line of capped(reasons, Math.max(caps.list, 3), (r) => `- ${md(r, caps.text)}`, 'reasons')) lines.push('> ' + line);
-  if (reasons.length === 0) lines.push('> - No reason was recorded.');
-  return lines.join('\n');
+/**
+ * Two findings are one change when they differ only by viewport: same classification, category, kind, route,
+ * element and description. Measurements may differ between viewports, so the numbers of a visual description
+ * are not compared; every other description must match exactly.
+ */
+function groupKey(f: Finding): string {
+  const o = f.observation;
+  const summary = f.category === 'visual' ? humanize(o.summary).replace(/\d+(\.\d+)?/g, '#') : o.summary;
+  return [f.classification, f.category, o.kind, f.route, o.location ?? o.selector ?? '', summary].join('|');
 }
 
-/** GH-005, VISUAL-008: descriptions still being added, and notes that do not affect the verdict. */
-function notesSection(report: ReviewReport, caps: Caps): string {
-  const lines: string[] = [];
-  if (report.pendingDescriptions) lines.push('> ◌ AI visual descriptions are being added to this comment. They describe what changed on screen and do not affect the verdict above.');
-  for (const n of capped(report.notes ?? [], Math.max(caps.list, 3), (x) => md(x, caps.text), 'notes')) lines.push('> Note: ' + n);
-  return lines.join('\n');
-}
-
-function intentSection(report: ReviewReport, caps: Caps): string {
-  const intent = report.intent;
-  const lines = ['### What this PR intends', ''];
-  if (!intent) {
-    lines.push('No intent analysis is available for this review.');
-    return lines.join('\n');
+function groupFindings(findings: readonly Finding[]): Group[] {
+  const groups: Group[] = [];
+  const open = new Map<string, Group>();
+  for (const f of findings) {
+    const key = groupKey(f);
+    const g = open.get(key);
+    // A second finding on the same viewport is a separate change, never merged away.
+    if (g && !g.viewports.includes(f.viewport)) {
+      g.findings.push(f);
+      g.viewports.push(f.viewport);
+      continue;
+    }
+    const created: Group = { key, findings: [f], lead: f, viewports: [f.viewport] };
+    groups.push(created);
+    open.set(key, created);
   }
-  if (intent.summary.trim()) lines.push(md(intent.summary, caps.text * 2), '');
+  return groups;
+}
+
+const findingCount = (groups: readonly Group[]): number => groups.reduce((n, g) => n + g.findings.length, 0);
+const idsOf = (g: Group): string => g.findings.map((x) => code(x.id, 64)).join(', ');
+
+const onViewports = (g: Group): string => 'on ' + andList([...new Set(g.viewports.map(viewportWord))]);
+
+const locationOf = (f: Finding): string => {
+  const o = f.observation;
+  if (o.location) return md(o.location, 200);
+  const parts = [o.route === '/' ? 'Home' : code(f.route)];
+  if (f.component && f.component !== 'unknown') parts.push(code(f.component, 120));
+  return parts.join(' › ');
+};
+
+/* ----------------------------------------------------------------- links */
+
+/**
+ * Text Fragment directive text (https://wicg.github.io/scroll-to-text-fragment/): percent-encoded, including
+ * '-', '&' and ',' which the directive syntax reserves, and the characters Markdown treats specially.
+ */
+export function fragmentText(text: string): string {
+  return encodeURIComponent(text).replace(/[-!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
+}
+
+/** Whether an origin is one the configuration allows: exact, or `https://*.<host>` matching exactly one label. */
+export function originAllowed(origin: string, allowed: readonly string[]): boolean {
+  for (const a of allowed) {
+    if (a === origin) return true;
+    const m = /^https:\/\/\*\.([a-z0-9.-]+)$/.exec(a);
+    if (m && origin.startsWith('https://') && origin.endsWith('.' + m[1])) {
+      const label = origin.slice('https://'.length, -(m[1]!.length + 1));
+      if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) return true;
+    }
+  }
+  return false;
+}
+
+/** Which sides the element exists on: an added element only in preview, a removed one only in production. */
+function sidesOf(f: Finding): { production: boolean; preview: boolean } {
+  const k = f.observation.kind;
+  if (f.observation.previewOnly || /^added/.test(k)) return { production: false, preview: true };
+  if (/^(missing|removed)/.test(k)) return { production: true, preview: false };
+  return { production: true, preview: true };
+}
+
+/**
+ * The page of the finding on one deployment, deep-linked to the element: a Text Fragment when the element's
+ * text is unique on the captured page, else the nearest id, else the page alone. Only the review's recorded
+ * deployment URL is used (DEPLOY-003), and only when its origin is one the configuration allows; null otherwise.
+ */
+export function elementUrl(report: ReviewReport, f: Finding, environment: 'production' | 'preview'): string | null {
+  if (!sidesOf(f)[environment]) return null;
+  const deployment = report.deployments.find((d) => d.environment === environment);
+  const allowed = report.allowedOrigins?.[environment];
+  if (!deployment || !allowed) return null;
+  let page: URL;
+  try {
+    const base = new URL(deployment.url);
+    if (!originAllowed(base.origin, allowed)) return null;
+    page = new URL(f.route.startsWith('/') ? f.route : '/', base.origin);
+    if (page.origin !== base.origin) return null;
+  } catch {
+    return null;
+  }
+  page.hash = '';
+  const anchor = f.observation.anchors?.[environment];
+  const fragment = anchor?.text ? '#:~:text=' + fragmentText(anchor.text) + (anchor.textEnd ? ',' + fragmentText(anchor.textEnd) : '') : anchor?.id ? '#' + encodeURIComponent(anchor.id) : '';
+  return safeUrl(page.href + fragment);
+}
+
+/** The breadcrumb, linked to the element in preview (or production when it exists only there), and the other side. */
+export function locationLinks(f: Finding, report: ReviewReport): string {
+  const text = locationOf(f);
+  const preview = elementUrl(report, f, 'preview');
+  const production = elementUrl(report, f, 'production');
+  if (preview) return `[${text}](${preview})` + (production ? ` · [production](${production})` : '');
+  if (production) return `[${text}](${production}) (production)`;
+  return text;
+}
+
+/* --------------------------------------------------------------- verdict */
+
+const changes = (n: number) => plural(n, 'change');
+
+/**
+ * One plain sentence first (GH-009). It agrees with the check's conclusion and with the counts: a green
+ * sentence is written only when nothing needs a look, and it says what was found.
+ */
+export function verdictSentence(report: ReviewReport, view: ReportView = viewOf(report)): string {
+  const c = view.counts;
+  // Counted as a reader counts them: one change seen on two viewports is one change.
+  const attention = groupFindings(view.primary);
+  const intendedGroups = groupFindings(view.secondary.filter((f) => f.classification === 'intended_change'));
+  const n = (cls: string) => attention.filter((g) => g.lead.classification === cls).length;
+  const described = intendedGroups.length ? ` The ${plural(intendedGroups.length, 'change')} it describes ${intendedGroups.length === 1 ? 'looks' : 'look'} as intended.` : '';
+  if (report.conclusion === 'failure') {
+    if (n('confirmed_regression') > 0)
+      return `**❌ Regression:** ${plural(n('confirmed_regression'), 'confirmed regression')}${n('unintended_change') ? ` and ${plural(n('unintended_change'), 'unintended change')}` : ''}, serious enough to fail the check.${described}`;
+    return `**❌ Needs changes:** ${plural(n('unintended_change'), 'change')} the pull request doesn't describe, serious enough to fail the check.${described}`;
+  }
+  if (attention.length > 0) {
+    const parts = [];
+    if (n('confirmed_regression')) parts.push(plural(n('confirmed_regression'), 'confirmed regression'));
+    if (n('unintended_change')) parts.push(`${changes(n('unintended_change'))} the pull request doesn't describe`);
+    if (n('inconclusive')) parts.push(`${changes(n('inconclusive'))} Yomorai couldn't decide`);
+    const minor = parts.length ? andList(parts) : changes(attention.length);
+    return `**⚠️ Worth a look:** ${minor} (${report.partial ? 'in a review that covers only part of what was planned' : 'not serious enough to fail the check'}).${described}`;
+  }
+  const compared = view.compared.length;
+  if (compared === 0) return `**◌ No verdict:** no page was compared in both production and preview, so this review says nothing about the change.`;
+  const minorNote = view.secondary.length - c.intended_change - c.environmental_difference > 0 ? ' Minor differences are listed under Details.' : '';
+  if (report.partial || report.conclusion === 'neutral') {
+    return `**◌ No verdict:** nothing unexpected in what was compared, but the review covers only part of what was planned (see Details).${minorNote}`;
+  }
+  if (c.intended_change > 0) {
+    const intended = intendedGroups;
+    const what = intended
+      .slice(0, 2)
+      .map((g) => locationOf(g.lead))
+      .join('; ');
+    return `**✅ Looks as intended:** ${plural(intended.length, 'change')} that the pull request describes${what ? ` (${what}${intended.length > 2 ? '; …' : ''})` : ''}, and nothing else changed visibly.${minorNote}`;
+  }
+  return `**✅ No visible change:** production and preview matched in the ${plural(compared, 'page view')} compared.${minorNote}`;
+}
+
+/* -------------------------------------------------------------- sections */
+
+/**
+ * GH-006: the block shown above everything while a review waits for approval (the commit, the dashboard's
+ * Approve link and the command). Rendered by the approval work; empty for a finished report.
+ */
+export function waitingSection(_report: ReviewReport, _opts: CommentOptions): string {
+  return '';
+}
+
+const commitLine = (report: ReviewReport): string => `Commit ${code(shortSha(report.target.headSha))} compared with production (base ${code(shortSha(report.target.baseSha))})`;
+
+function headerSection(report: ReviewReport): string {
+  return ['## Yomorai review', '', commitLine(report)].join('\n');
+}
+
+/** What production was built from, said where it helps: why some differences may not come from this pull request. */
+const BASELINE_SENTENCE: Record<ReviewReport['baseline'], string> = {
+  matches_base: "Production runs the pull request's base commit, so every difference comes from this pull request or from the environment.",
+  differs_from_base: "Production runs a different commit than the pull request's base, so differences in parts this pull request doesn't touch may come from that.",
+  unknown:
+    "Production's commit is unknown, so differences in parts this pull request doesn't touch may come from production being older than the base. Add `readiness.buildIdPath` to production to tell them apart.",
+};
+const baselineSentence = (report: ReviewReport): string => BASELINE_SENTENCE[report.baseline] ?? BASELINE_SENTENCE.unknown;
+
+/** Below the verdict: a partial review says so plainly; the reasons are in Details. */
+function partialLine(report: ReviewReport, reasonsFollow = false): string {
+  if (!report.partial) return '';
+  return '**◌ Partial review** — some of what was planned was not checked' + (reasonsFollow ? ':' : '; the reasons are under Details.');
+}
+
+/** GH-005, VISUAL-008: descriptions still being added. */
+function pendingLine(report: ReviewReport): string {
+  return report.pendingDescriptions ? '> ◌ AI visual descriptions are being added to this comment. They describe what changed on screen and do not affect the verdict above.' : '';
+}
+
+/** The classification gate's rules (packages/core), as a reason a reader understands. Others are not shown in prose. */
+const RULE_WORDS: Record<string, string> = {
+  intended_without_intent_ref: "the description doesn't mention it",
+  intent_ref_not_found: "the description doesn't mention it",
+  intent_ref_quote_not_found: "the description doesn't mention it",
+  intent_ref_unscoped: "the description doesn't say where it applies",
+  intent_ref_route_mismatch: 'the description places it on another page',
+  intent_ref_category_mismatch: 'the description describes a different kind of change',
+  intent_ref_is_invariant: 'the description says this part must stay the same',
+  intent_ref_contradicted_by_invariant: 'the description says this part must stay the same',
+  intent_ref_not_explicit_for_failure: 'a failure counts as intended only when the description says so explicitly',
+  intent_ref_model_item_with_suspicious_content: 'the intent it relies on came from suspicious text in the pull request',
+  baseline_mismatch: 'production may be older than the base',
+  environmental_without_cause: 'no environmental cause was found',
+  regression_without_deterministic_failure: 'nothing failed outright',
+};
+
+/** An intent item as the pull request words it: its quote, or its statement, shortened at a word. */
+function describedAs(report: ReviewReport, intentRef: string): string | null {
+  const item = report.intent?.items.find((i) => i.id === intentRef);
+  if (!item) return null;
+  return '“' + md(clipWords(item.quote ?? item.statement, 80), 100) + '”';
+}
+
+/** Shortens at a word boundary with an ellipsis (GH-009): quoted text is never cut mid-word. */
+export function clipWords(text: string, max: number): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return (space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.—–-]+$/, '') + '…';
+}
+
+/** CLASS-006: the AI's part, only where it adds something, and any disagreement with the decision said plainly. */
+function aiLines(g: Group, caps: Caps): string[] {
+  const f = g.lead;
+  const a = f.assessment;
+  const lines: string[] = [];
+  const observed = f.observation.summary.trim().toLowerCase();
+  if (a?.explanation.trim() && a.explanation.trim().toLowerCase() !== observed) lines.push(`- **AI assessment:** ${sentence(a.explanation, caps.text)}`);
+  if (a?.visualDescription?.trim()) lines.push(`- **AI visual description:** ${sentence(a.visualDescription, caps.text)}`);
+  const proposed = f.gate.proposed;
+  if (proposed && proposed !== f.classification) {
+    // Rule names stay in the technical details; the reader gets the reason in words, when there is one.
+    const reasons = [...new Set(f.gate.rules.map((r) => RULE_WORDS[r]).filter((r): r is string => Boolean(r)))];
+    const why = reasons.length ? ': ' + andList(reasons) : '';
+    lines.push(
+      proposed === 'intended_change'
+        ? `- The AI thinks this matches the pull request's intent, but Yomorai couldn't confirm it${why}.`
+        : `- The AI proposed ${CLASSIFICATION_WORDS[proposed] ?? md(proposed, 40)}, but Yomorai's rules labelled it ${classificationLabel(f.classification).label.toLowerCase()}${why}.`,
+    );
+  }
+  // A suggestion is shown only for a change no intent item accounts for.
+  if (f.intentRef === 'none' && f.classification !== 'intended_change' && f.recommendedAction.trim())
+    lines.push(`- **${a?.explanation.trim() ? 'AI suggested action' : 'Suggested action'}:** ${sentence(f.recommendedAction, caps.text)}`);
+  return lines;
+}
+
+function imagesBlock(g: Group, opts: CommentOptions): string {
+  for (const f of g.findings) {
+    const img = opts.images?.[f.id];
+    const preview = safeUrl(img?.preview);
+    if (!img || !preview) continue;
+    const production = safeUrl(img.production);
+    const where = viewportWord(f.viewport);
+    return ['| Production | Preview |', '| --- | --- |', `| ${production ? `![Production, ${where}](${production})` : 'not available'} | ![Preview, ${where}](${preview}) |`].join('\n');
+  }
+  return '';
+}
+
+function attentionBlock(g: Group, report: ReviewReport, opts: CommentOptions, caps: Caps, mode: Mode): string {
+  const f = g.lead;
+  const c = classificationLabel(f.classification);
+  const lines = [`**${c.glyph} ${c.label} · ${severityLabel(f.severity)}** · ${categoryText(f.category)} — ${locationLinks(f, report)}`, ''];
+  lines.push(`**Observed:** ${sentence(f.observation.summary, caps.text)} Seen ${onViewports(g)}.`);
+  lines.push(...aiLines(g, caps));
+  const described = f.intentRef !== 'none' ? describedAs(report, f.intentRef) : null;
+  if (described) lines.push(`- Related to the description: ${described}`);
+  if (f.evidenceCompleteness < 1) lines.push(`- Evidence completeness: ${Math.round(f.evidenceCompleteness * 100)}%`);
+  const url = findingLink(report.reviewId, f.id, opts);
+  if (url) lines.push(`- ${link('Evidence in the dashboard', url)}`);
+  const images = mode === 'comment' ? imagesBlock(g, opts) : '';
+  if (images) lines.push('', images);
+  // Identifiers and the raw selector are for whoever debugs the review, so they stay folded.
+  const tech = [`${g.findings.length > 1 ? 'Findings' : 'Finding'} ${idsOf(g)} · confidence ${Math.round(f.confidence * 100)}%`];
+  if (f.intentRef !== 'none') tech.push(`intent ${code(f.intentRef, 64)}`);
+  if (f.gate.rules.length) tech.push(`rules ${f.gate.rules.map((r) => code(r, 60)).join(', ')}`);
+  if (f.observation.selector) tech.push(`Selector: ${code(f.observation.selector, 160)}`);
+  lines.push(...(mode === 'comment' ? ['', '<details>', '<summary>Technical details</summary>', '', tech.join(' · '), '', '</details>'] : [`- ${tech.join(' · ')}`]));
+  return lines.join('\n');
+}
+
+function attentionSection(blocks: readonly string[], count: number, total: number): string {
+  if (total === 0) return '';
+  const lines = ['### Needs your attention', ''];
+  for (let i = 0; i < count; i++) lines.push(blocks[i]!, '');
+  while (lines.at(-1) === '') lines.pop();
+  if (count === 0) lines.push(`${plural(total, 'item')}; the list is in the dashboard.`);
+  return lines.join('\n');
+}
+
+/** An AI explanation that only says the change matches the description adds nothing to "As intended". */
+const onlyConfirmsIntent = (text: string): boolean => /\b(descri\w*|intent\w*|intended|asks? for|as (expected|planned)|the (pull request|pr) (says|states|adds|wants))\b/i.test(text);
+
+function intendedLine(g: Group, report: ReviewReport, opts: CommentOptions, caps: Caps): string {
+  const f = g.lead;
+  const dashboard = findingLink(report.reviewId, f.id, opts);
+  const described = f.intentRef !== 'none' ? describedAs(report, f.intentRef) : null;
+  const line = `- ● ${locationLinks(f, report)}${dashboard ? ` · [dashboard](${dashboard})` : ''} — ${sentence(f.observation.summary, caps.text)} Seen ${onViewports(g)}.${described ? ` Described in the PR: ${described}.` : ''}`;
+  // CLASS-006, DOM-004: the AI's words, labelled apart from what was observed, when they add something.
+  const a = f.assessment?.explanation.trim();
+  return a && a.toLowerCase() !== f.observation.summary.trim().toLowerCase() && !onlyConfirmsIntent(a) ? `${line}\n  - **AI assessment:** ${sentence(a, caps.text)}` : line;
+}
+
+function intendedSection(groups: readonly Group[], count: number, report: ReviewReport, opts: CommentOptions, caps: Caps, mode: Mode): string {
+  // Items left out to fit are counted in the omitted line.
+  if (groups.length === 0 || count === 0) return '';
+  const lines = groups.slice(0, count).map((g) => intendedLine(g, report, opts, caps));
+  // Finding ids are for whoever debugs the review: folded, one entry per change, in the order above.
+  const ids = groups
+    .slice(0, count)
+    .map((g) => idsOf(g))
+    .join(' · ');
+  const tech = mode === 'comment' ? ['', '<details>', '<summary>Technical details</summary>', '', `Findings, in order: ${ids}`, '', '</details>'] : ['', `Findings, in order: ${ids}`];
+  if (groups.length > INTENDED_OPEN_MAX)
+    return ['### ● As intended', '', '<details>', `<summary>${plural(groups.length, 'change')} the pull request describes</summary>`, '', ...lines, '', '</details>', ...tech].join('\n');
+  return ['### ● As intended', '', ...lines, ...tech].join('\n');
+}
+
+/** What the intent analysis found only in the diff: changes the title and description do not mention. */
+function undeclaredSection(report: ReviewReport, caps: Caps): string {
+  const items = (report.intent?.items ?? []).filter((i) => i.basis === 'diff');
+  if (items.length === 0) return '';
+  // The quoted file or text is set in code where the statement names it, so a path reads as a path.
+  const row = (i: (typeof items)[number]) => {
+    const q = i.quote;
+    if (!q || !i.statement.includes(q) || i.statement.length > caps.text) return `- ${sentence(i.statement, caps.text)}${q ? ` (${code(q, 120)})` : ''}`;
+    const [head, ...rest] = i.statement.split(q);
+    const tail = rest.join(q).replace(/[\s.;,:]+$/, '');
+    return `- ${md(humanize(head!), caps.text)}${code(q, 120)}${md(humanize(tail), caps.text)}.`;
+  };
+  return ['### Also in this PR, not in the description', '', ...capped(items, Math.max(caps.list, 3), row, 'items')].join('\n');
+}
+
+/* --------------------------------------------------------------- details */
+
+/** Known diagnostic phrasings, said plainly. */
+const PLAIN: [RegExp, string][] = [[/^routes reached by the changed files (is|are) empty$/i, 'No route is reached by the changed files']];
+
+/** Reasons as separate plain sentences: joined reasons ("….; …") are split, known phrasings rewritten. */
+export function diagnostics(reasons: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const r of reasons)
+    for (const part of r.split(/\.?;\s+|\.\s*;\s*/)) {
+      const t = part.trim().replace(/[.;]+$/, '');
+      if (!t) continue;
+      const plain = PLAIN.find(([re]) => re.test(t))?.[1] ?? t;
+      if (!out.some((x) => x.toLowerCase() === plain.toLowerCase())) out.push(plain);
+    }
+  return out;
+}
+
+function countsLine(view: ReportView): string {
+  const c = view.counts;
+  return `Counts, each viewport separately: ${plural(c.confirmed_regression, 'confirmed regression')} · ${plural(c.unintended_change, 'unintended change')} · ${c.inconclusive} inconclusive · ${plural(c.intended_change, 'intended change')} · ${plural(c.environmental_difference, 'environmental difference')}.`;
+}
+
+function otherLine(g: Group, caps: Caps): string {
+  const f = g.lead;
+  const c = classificationLabel(f.classification);
+  return `- ${c.glyph} ${c.label} · ${severityLabel(f.severity)} · ${categoryText(f.category)} · ${idsOf(g)} · ${locationOf(f)} (${onViewports(g)}) — **Observed:** ${sentence(f.observation.summary, caps.text)}${f.assessment?.explanation.trim() ? ` **AI assessment:** ${sentence(f.assessment.explanation, caps.text)}` : ''}`;
+}
+
+/** Pages not compared: one line per reason, listing the pages. */
+function notCheckedLines(view: ReportView, caps: Caps): string[] {
+  const byStatus = new Map<string, Scenario[]>();
+  for (const s of view.notCompared) byStatus.set(s.status, [...(byStatus.get(s.status) ?? []), s]);
+  const lines: string[] = [];
+  for (const [status, list] of byStatus) {
+    const pages = [...new Set(list.map((s) => (s.name.includes(s.route) ? code(s.route) : `${md(s.name, 80)} (${code(s.route)})`)))];
+    const shown = pages.slice(0, Math.max(caps.list, 3));
+    const label = scenarioStatusLabel(status).toLowerCase();
+    // A note that only repeats the label adds nothing.
+    const notes = [...new Set(list.flatMap((s) => (s.notes ?? []).map((n) => n.replace(/^not (run|compared|planned): /i, '').trim())).filter((n) => n && !label.includes(n.toLowerCase())))];
+    const recorded = list.some((s) => (s.notes ?? []).length > 0);
+    const why = notes.length
+      ? ' — ' +
+        notes
+          .slice(0, 2)
+          .map((n) => md(n, Math.min(caps.text, 240)))
+          .join('; ') +
+        (notes.length > 2 ? `; and ${notes.length - 2} more reasons` : '')
+      : recorded
+        ? ''
+        : ' — no reason was recorded';
+    lines.push(`- **${scenarioStatusLabel(status)}**: ${shown.join(', ')}${pages.length > shown.length ? ` and ${pages.length - shown.length} more` : ''}${why}`);
+  }
+  return lines;
+}
+
+function gapsLines(report: ReviewReport, caps: Caps): string[] {
+  const gaps = report.evidenceGaps;
+  if (gaps.length === 0) return [];
+  const row = (g: EvidenceGap) =>
+    `- ${md(g.kind.replace(/_/g, ' '), 40)} · ${ENVIRONMENT_TEXT[g.environment] ?? md(g.environment, 20)} · scenario ${code(g.scenarioId, 64)} · checkpoint ${code(g.checkpoint, 64)} — ${md(g.reason, caps.text)}`;
+  return [
+    `#### Evidence gaps (${gaps.length})`,
+    '',
+    'Evidence that should have been captured but was not. Findings that depend on it are not decided as regressions.',
+    '',
+    ...capped(gaps, caps.list, row, 'gaps'),
+  ];
+}
+
+function intentLines(report: ReviewReport, caps: Caps): string[] {
+  const intent = report.intent;
+  const lines = ['#### What this PR intends', ''];
+  if (!intent) return [...lines, 'No intent analysis is available for this review.'];
+  if (intent.summary.trim()) lines.push(sentence(intent.summary, caps.text * 2), '');
   if (intent.items.length === 0) lines.push('No specific intent could be derived from the pull request.');
-  lines.push(...capped(intent.items, caps.list, (item) => `- ${code(item.id, 64)} (${INTENT_KIND_TEXT[item.kind] ?? md(item.kind, 40)}) ${md(item.statement, caps.text)}`, 'intent items'));
+  lines.push(...capped(intent.items, caps.list, (item) => `- ${code(item.id, 64)} (${INTENT_KIND_TEXT[item.kind] ?? md(item.kind, 40)}) ${sentence(item.statement, caps.text)}`, 'intent items'));
   if (intent.uncertainty.level !== 'low') {
     const level = intent.uncertainty.level === 'high' ? 'high' : 'medium';
-    const reasons = intent.uncertainty.reasons
-      .slice(0, Math.max(caps.list, 1))
-      .map((r) => md(r, caps.text))
-      .join('; ');
-    lines.push('', `**◌ Uncertainty: ${level}**${reasons ? ' — ' + reasons : ''}`);
+    lines.push('', `**◌ Uncertainty: ${level}**`);
+    lines.push(...capped(diagnostics(intent.uncertainty.reasons), Math.max(caps.list, 1), (r) => `- ${sentence(r, caps.text)}`, 'reasons'));
     lines.push(...capped(intent.uncertainty.openQuestions ?? [], Math.min(caps.list, 5), (q) => `- Open question: ${md(q, caps.text)}`, 'open questions'));
   }
   const suspicious = intent.suspiciousContent ?? [];
@@ -132,117 +545,10 @@ function intentSection(report: ReviewReport, caps: Caps): string {
     lines.push('', `**▲ Suspicious content** — ${plural(suspicious.length, 'passage')} in the pull request read like instructions to the reviewer. They were treated as data and not followed.`);
     lines.push(...capped(suspicious, Math.min(caps.list, 5), (s) => `- In ${md(s.where, 80)}: ${code(s.excerpt, Math.min(caps.text, 200))}`, 'passages'));
   }
-  return lines.join('\n');
-}
-
-const where = (f: Finding): string => {
-  const parts = [`route ${code(f.route)}`, `viewport ${code(f.viewport, 64)}`];
-  if (f.component && f.component !== 'unknown') parts.push(`component ${code(f.component, 120)}`);
-  return parts.join(' · ');
-};
-
-const observed = (f: Finding, caps: Caps): string => md(f.observation.summary, caps.text) + (f.observation.selector ? ` (selector ${code(f.observation.selector, 160)})` : '');
-
-/** The AI part of a finding, each line labelled with the model that wrote it (CLASS-006, DOM-004). */
-function assessmentLines(f: Finding, caps: Caps, indent: string, withAction: boolean): string[] {
-  const a = f.assessment;
-  if (!a) return [];
-  const model = modelName(a.model);
-  const lines: string[] = [];
-  if (a.explanation.trim()) lines.push(`${indent}- **AI assessment (${model}):** ${md(a.explanation, caps.text)}`);
-  if (a.visualDescription?.trim()) lines.push(`${indent}- **AI visual description (${model}):** ${md(a.visualDescription, caps.text)}`);
-  if (withAction && a.explanation.trim() && f.recommendedAction.trim()) lines.push(`${indent}- **AI suggested action (${model}):** ${md(f.recommendedAction, caps.text)}`);
   return lines;
 }
 
-function findingBlock(f: Finding, report: ReviewReport, opts: LinkOptions, caps: Caps): string {
-  const lines = [`- ${code(f.id, 64)} · ${categoryText(f.category)} · ${where(f)} · confidence ${Math.round(f.confidence * 100)}%`];
-  lines.push(`  - **Observed:** ${observed(f, caps)}`);
-  lines.push(...assessmentLines(f, caps, '  ', true));
-  if (!f.assessment?.explanation.trim() && f.recommendedAction.trim()) lines.push(`  - **Suggested action:** ${md(f.recommendedAction, caps.text)}`);
-  if (f.intentRef !== 'none') lines.push(`  - Related intent: ${code(f.intentRef, 64)}`);
-  if (f.evidenceCompleteness < 1) lines.push(`  - Evidence completeness: ${Math.round(f.evidenceCompleteness * 100)}%`);
-  const url = findingLink(report.reviewId, f.id, opts);
-  if (url) lines.push(`  - ${link('Evidence in the dashboard', url)}`);
-  return lines.join('\n');
-}
-
-function collapsedBlock(f: Finding, caps: Caps): string {
-  const c = classificationLabel(f.classification);
-  const lines = [`- ${c.glyph} ${c.label} · ${severityLabel(f.severity)} · ${categoryText(f.category)} · ${code(f.id, 64)} · ${where(f)} — **Observed:** ${observed(f, caps)}`];
-  lines.push(...assessmentLines(f, caps, '  ', false));
-  return lines.join('\n');
-}
-
-/** The first `count` findings, under a heading per severity and a labelled line per classification. */
-function findingsSection(report: ReviewReport, view: ReportView, blocks: readonly string[], count: number): string {
-  const lines = ['### Findings', ''];
-  if (report.findings.length === 0) {
-    lines.push('No differences between production and preview were recorded.');
-    return lines.join('\n');
-  }
-  if (view.primary.length === 0) {
-    lines.push('No finding needs attention. Recorded differences are listed below.');
-    return lines.join('\n');
-  }
-  let severity = '';
-  let classification = '';
-  for (let i = 0; i < count; i++) {
-    const f = view.primary[i]!;
-    if (f.severity !== severity) {
-      severity = f.severity;
-      classification = '';
-      lines.push(`#### ${severityLabel(f.severity)}`, '');
-    }
-    if (f.classification !== classification) {
-      classification = f.classification;
-      const c = classificationLabel(f.classification);
-      lines.push(`**${c.glyph} ${c.label}**`, '');
-    }
-    lines.push(blocks[i]!, '');
-  }
-  while (lines.at(-1) === '') lines.pop();
-  return lines.join('\n');
-}
-
-function collapsedSection(view: ReportView, blocks: readonly string[], count: number): string {
-  if (view.secondary.length === 0 || count === 0) return '';
-  return ['<details>', `<summary>Intended, environmental and informational items (${view.secondary.length})</summary>`, '', ...blocks.slice(0, count), '', '</details>'].join('\n');
-}
-
-function omittedSection(view: ReportView, primaryShown: number, secondaryShown: number, hasDashboard: boolean): string {
-  const omitted = view.primary.length - primaryShown + (view.secondary.length - secondaryShown);
-  if (omitted <= 0) return '';
-  return `**◌ ${plural(omitted, 'lower-severity item')} omitted** to keep this comment within GitHub's length limit.${hasDashboard ? ' The dashboard has the full list.' : ''}`;
-}
-
-function gapsSection(report: ReviewReport, caps: Caps): string {
-  const gaps = report.evidenceGaps;
-  if (gaps.length === 0) return '';
-  const row = (g: EvidenceGap) =>
-    `- ${md(g.kind, 40)} · ${ENVIRONMENT_TEXT[g.environment] ?? md(g.environment, 20)} · scenario ${code(g.scenarioId, 64)} · checkpoint ${code(g.checkpoint, 64)} — ${md(g.reason, caps.text)}`;
-  return [
-    `### Evidence gaps (${gaps.length})`,
-    '',
-    'Evidence that should have been captured but was not. Findings that depend on it are not decided as regressions.',
-    '',
-    ...capped(gaps, caps.list, row, 'gaps'),
-  ].join('\n');
-}
-
-function scenariosSection(view: ReportView, caps: Caps): string {
-  const lines = ['### Scenarios', '', `${plural(view.compared.length, 'scenario')} compared in both environments; ${view.notCompared.length} not fully compared.`];
-  if (view.notCompared.length > 0) {
-    const row = (s: Scenario) => {
-      const reason = (s.notes ?? []).map((n) => md(n, caps.text)).join('; ');
-      return `- ◌ **${scenarioStatusLabel(s.status)}** — ${md(s.name, 160)} · route ${code(s.route)} · viewport ${code(s.viewport, 64)}${reason ? ' — ' + reason : ' — no reason was recorded'}`;
-    };
-    lines.push('', ...capped(view.notCompared, caps.list, row, 'scenarios were not fully compared'));
-  }
-  return lines.join('\n');
-}
-
-function performanceSection(report: ReviewReport, caps: Caps): string {
+function performanceLines(report: ReviewReport, caps: Caps): string[] {
   const rows: string[] = [];
   let total = 0;
   const max = caps.list * 2;
@@ -256,31 +562,84 @@ function performanceSection(report: ReviewReport, caps: Caps): string {
       );
     }
   }
-  if (total === 0) return '';
-  const lines = ['### Performance', ''];
+  if (total === 0) return [];
+  const lines = ['#### Performance', ''];
   if (rows.length > 0) {
     lines.push('| Route | Form factor | Metric | Production median | Preview median | Change | Verdict |', '| --- | --- | --- | ---: | ---: | ---: | --- |', ...rows);
     if (total > rows.length) lines.push('', `…and ${total - rows.length} more metrics.`);
   } else lines.push(`${plural(total, 'metric')} measured; the table is in the dashboard.`);
-  return lines.join('\n');
+  return lines;
 }
 
-function factsSection(report: ReviewReport, view: ReportView): string {
+/** Every model that wrote something in this report, named once (CLASS-006). */
+function modelsLine(report: ReviewReport): string {
+  const roles = new Map<string, Set<string>>();
+  const add = (model: string | null | undefined, role: string) => {
+    if (!model) return;
+    const name = modelName(model);
+    roles.set(name, (roles.get(name) ?? new Set()).add(role));
+  };
+  add(report.intent?.inferredBy.model, 'intent');
+  for (const f of report.findings) {
+    if (f.assessment?.explanation.trim()) add(f.assessment.model, 'AI assessments');
+    if (f.assessment?.visualDescription?.trim()) add(f.assessment.model, 'AI visual descriptions');
+  }
+  if (roles.size === 0) return '- Models: none; every result above is from deterministic analysis.';
+  return '- Models: ' + [...roles].map(([m, r]) => `${m} (${[...r].join(', ')})`).join('; ') + '. Labels and verdicts are decided by deterministic rules, not by a model.';
+}
+
+function howLines(report: ReviewReport, view: ReportView): string[] {
   const masked = (report.maskedRegions ?? []).length;
   const candidates = report.testCandidates ?? 0;
   const analyses = Object.entries(report.categories)
     .map(([name, v]) => `${categoryText(name)} ${STATUS_TEXT[v.status] ?? md(v.status, 20)}${v.reason ? ' (' + md(v.reason, 160) + ')' : ''}`)
     .join(' · ');
   const lines = [
-    '### Run details',
+    '#### Run details',
     '',
+    modelsLine(report),
     `- Ignored runtime events: ${view.ignoredRuntimeEvents} (matched configured ignore rules)`,
     `- Masked regions: ${masked} (excluded from visual comparison)`,
     `- Test candidates: ${candidates}${candidates > 0 ? ' (none is added to the repository without a maintainer approving it)' : ''}`,
     `- Cost: ${formatCost(report.costUsd)}`,
   ];
   if (analyses) lines.push(`- Analyses: ${analyses}`);
-  return lines.join('\n');
+  return lines;
+}
+
+function detailsSection(report: ReviewReport, view: ReportView, others: readonly Group[], otherCount: number, caps: Caps, open: boolean): string {
+  const lines: string[] = [countsLine(view)];
+  if (report.partial) {
+    const reasons = report.partialReasons ?? [];
+    lines.push('', '**◌ Why the review is partial**', '');
+    lines.push(...(reasons.length ? capped(diagnostics(reasons), Math.max(caps.list, 3), (r) => `- ${sentence(r, caps.text)}`, 'reasons') : ['- No reason was recorded.']));
+  }
+  const notes = report.notes ?? [];
+  if (notes.length) lines.push('', ...capped(notes, Math.max(caps.list, 3), (n) => `- Note: ${sentence(n, caps.text)}`, 'notes'));
+  if (others.length) {
+    lines.push('', `#### Other differences (${others.length})`, '', 'Environmental and informational differences; they do not affect the verdict.', '');
+    lines.push(...others.slice(0, otherCount).map((g) => otherLine(g, caps)));
+  }
+  const viewports = [...new Set(view.compared.map((s) => viewportWord(s.viewport)))];
+  lines.push(
+    '',
+    '#### Pages and scenarios',
+    '',
+    `${plural(view.compared.length, 'scenario')} compared in both environments; ${view.notCompared.length} not fully compared.${viewports.length ? ` Viewports: ${andList(viewports)}.` : ''}`,
+    '',
+    baselineSentence(report),
+  );
+  const notChecked = notCheckedLines(view, caps);
+  if (notChecked.length) lines.push('', ...notChecked);
+  const gaps = gapsLines(report, caps);
+  if (gaps.length) lines.push('', ...gaps);
+  lines.push('', ...intentLines(report, caps));
+  const perf = performanceLines(report, caps);
+  if (perf.length) lines.push('', ...perf);
+  lines.push('', ...howLines(report, view));
+  // The check run's page has room: there the details are a plain section.
+  if (open) return ['### Details', '', ...lines].join('\n');
+  return ['<details>', '<summary>Details</summary>', '', ...lines, '', '</details>'].join('\n');
 }
 
 function footerSection(report: ReviewReport, opts: CommentOptions): string {
@@ -303,26 +662,34 @@ function costFooter(spend: SpendView | null): string {
 /** GH-007: links name the reviewed repository, so they open the review's page in the dashboard. */
 const withRepository = <T extends LinkOptions>(report: ReviewReport, opts: T): T => (opts.repository === undefined ? { ...opts, repository: report.target.repository } : opts);
 
+function omittedLine(omitted: number, hasDashboard: boolean): string {
+  return omitted > 0 ? `**◌ ${plural(omitted, 'lower-severity item')} omitted** to keep this comment within GitHub's length limit.${hasDashboard ? ' The dashboard has the full list.' : ''}` : '';
+}
+
 function compose(report: ReviewReport, given: CommentOptions, mode: Mode, limit: number): string {
   const opts = withRepository(report, given);
   const view = viewOf(report);
   const hasDashboard = reviewLink(report.reviewId, opts) !== null;
+  const attention = groupFindings(view.primary);
+  const intended = groupFindings(view.secondary.filter((f) => f.classification === 'intended_change'));
+  const others = groupFindings(view.secondary.filter((f) => f.classification !== 'intended_change'));
   for (const caps of CAP_LEVELS) {
-    const primaryBlocks = view.primary.map((f) => findingBlock(f, report, opts, caps));
-    const secondaryBlocks = view.secondary.map((f) => collapsedBlock(f, caps));
-    const fixedBefore = mode === 'comment' ? [headerSection(report), verdictSection(report, view), partialSection(report, caps), notesSection(report, caps), intentSection(report, caps)] : [];
-    const fixedAfter = [
-      gapsSection(report, caps),
-      scenariosSection(view, caps),
-      performanceSection(report, caps),
-      factsSection(report, view),
-      ...(mode === 'comment' ? [footerSection(report, opts)] : []),
-    ];
-    const assemble = (p: number, s: number): string =>
-      [...fixedBefore, findingsSection(report, view, primaryBlocks, p), collapsedSection(view, secondaryBlocks, s), omittedSection(view, p, s, hasDashboard), ...fixedAfter]
+    const blocks = attention.map((g) => attentionBlock(g, report, opts, caps, mode));
+    const before =
+      mode === 'comment' ? [waitingSection(report, opts), headerSection(report), verdictSentence(report, view), partialLine(report), pendingLine(report)] : [partialLine(report), pendingLine(report)];
+    const assemble = (a: number, i: number, o: number): string =>
+      [
+        ...before,
+        attentionSection(blocks, a, attention.length),
+        intendedSection(intended, i, report, opts, caps, mode),
+        undeclaredSection(report, caps),
+        omittedLine(findingCount(attention.slice(a)) + findingCount(intended.slice(i)) + findingCount(others.slice(o)), hasDashboard),
+        detailsSection(report, view, others, o, caps, mode === 'check'),
+        ...(mode === 'comment' ? [footerSection(report, opts)] : []),
+      ]
         .filter((part) => part !== '')
         .join('\n\n');
-    const fits = (p: number, s: number) => assemble(p, s).length <= limit;
+    const fits = (a: number, i: number, o: number) => assemble(a, i, o).length <= limit;
     /** Largest count in [0, max] that fits; whole items only, so markup is never cut. */
     const largest = (max: number, test: (n: number) => boolean): number => {
       if (test(max)) return max;
@@ -335,17 +702,18 @@ function compose(report: ReviewReport, given: CommentOptions, mode: Mode, limit:
       }
       return lo;
     };
-    // The collapsed, lowest-severity detail goes first; findings that need attention go last.
-    const p = largest(view.primary.length, (n) => fits(n, 0));
-    const s = p === view.primary.length ? largest(view.secondary.length, (n) => fits(p, n)) : 0;
-    const out = assemble(p, s);
+    // The collapsed, lowest-severity detail goes first; changes that need attention go last.
+    const a = largest(attention.length, (n) => fits(n, 0, 0));
+    const i = a === attention.length ? largest(intended.length, (n) => fits(a, n, 0)) : 0;
+    const o = a === attention.length && i === intended.length ? largest(others.length, (n) => fits(a, i, n)) : 0;
+    const out = assemble(a, i, o);
     if (out.length > limit) continue;
-    // Shorten the bounded lists before giving up findings that need attention.
-    if (p === view.primary.length || caps === CAP_LEVELS.at(-1) || assemble(0, 0).length <= limit / 2) return out;
+    // Shorten the bounded lists before giving up items that need attention.
+    if (a === attention.length || caps === CAP_LEVELS.at(-1) || assemble(0, 0, 0).length <= limit / 2) return out;
   }
   // Nothing fits even with every list reduced: keep the verdict, which is bounded.
   const minimal = [
-    ...(mode === 'comment' ? [headerSection(report), verdictSection(report, view)] : []),
+    ...(mode === 'comment' ? [headerSection(report), verdictSentence(report, view)] : []),
     `**◌ Details omitted** to keep this within GitHub's length limit (${plural(report.findings.length, 'finding')}).`,
     ...(mode === 'comment' ? [footerSection(report, opts)] : []),
   ].join('\n\n');
@@ -353,7 +721,7 @@ function compose(report: ReviewReport, given: CommentOptions, mode: Mode, limit:
 }
 
 /**
- * The consolidated PR comment (GH-002) in GitHub-flavoured Markdown. When the
+ * The consolidated PR comment (GH-002, GH-009) in GitHub-flavoured Markdown. When the
  * full comment would exceed the limit, whole items are dropped, least severe
  * first, and the comment says how many were left out.
  */
@@ -361,20 +729,27 @@ export function renderComment(report: ReviewReport, opts: CommentOptions = {}): 
   return compose(report, opts, 'comment', opts.maxLength ?? COMMENT_MAX_LENGTH);
 }
 
-/** Findings, gaps, scenarios and run details without the comment's header: the check run's `text`. */
+/** The comment's body without its header and verdict: the check run's `text`. */
 export function renderDetails(report: ReviewReport, opts: CommentOptions = {}): string {
   return compose(report, opts, 'check', opts.maxLength ?? COMMENT_MAX_LENGTH);
 }
 
-/** Header, verdict and partial banner: the check run's `summary`. */
+/** The commit, the same verdict sentence as the comment, and the link: the check run's `summary`. */
 export function renderSummary(report: ReviewReport, given: LinkOptions = {}): string {
   const opts = withRepository(report, given);
   const view = viewOf(report);
   const url = reviewLink(report.reviewId, opts);
   return [
-    `Commit ${code(shortSha(report.target.headSha))} compared with base ${code(shortSha(report.target.baseSha))} · ${BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown}`,
-    verdictSection(report, view),
-    partialSection(report, CAP_LEVELS[1]!),
+    commitLine(report),
+    verdictSentence(report, view),
+    report.baseline === 'matches_base' ? '' : baselineSentence(report),
+    partialLine(report, (report.partialReasons ?? []).length > 0),
+    report.partial
+      ? diagnostics(report.partialReasons ?? [])
+          .slice(0, 5)
+          .map((r) => `- ${sentence(r, 300)}`)
+          .join('\n')
+      : '',
     `${plural(view.compared.length, 'scenario')} compared in both environments; ${view.notCompared.length} not fully compared. ${plural(report.evidenceGaps.length, 'evidence gap')}. Cost: ${formatCost(report.costUsd)}.`,
     url ? link('Open the review and its evidence in the dashboard', url) : '',
   ]

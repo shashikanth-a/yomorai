@@ -48,16 +48,30 @@ describe('consolidated comment', () => {
       testCandidates: 2,
     });
     const body = renderComment(report, { dashboardUrl: DASHBOARD });
-    const order = ['## Yomorai review', '### What this PR intends', '### Findings', '#### Critical', '#### High', '<details>', '### Evidence gaps (1)', '### Scenarios', '### Run details'];
+    // GH-009: verdict, what needs attention (most severe first), what is as intended, then the folded details.
+    const order = [
+      '## Yomorai review',
+      '**❌ Regression:**',
+      '### Needs your attention',
+      '▲ Unintended change · Critical',
+      '■ Confirmed regression · High',
+      '### ● As intended',
+      '<summary>Details</summary>',
+      '#### Pages and scenarios',
+      '#### Evidence gaps (1)',
+      '#### What this PR intends',
+      '#### Run details',
+    ];
     const positions = order.map((h) => body.indexOf(h));
     expect(positions.every((p) => p >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(body).toContain('`bbbbbbb`');
     expect(body).toContain('`aaaaaaa`');
-    expect(body).toContain('**■ Changes need attention**');
-    expect(body).toContain('**▲ Unintended change**');
-    expect(body).toContain('**■ Confirmed regression**');
-    expect(body).toContain('● Intended change · Low');
+    expect(body).toContain('**❌ Regression:** 1 confirmed regression and 1 unintended change, serious enough to fail the check.');
+    expect(body).toContain('**▲ Unintended change · Critical**');
+    expect(body).toContain('**■ Confirmed regression · High**');
+    expect(body).toMatch(/^- ● .*The Pay button is missing in preview\. Seen on desktop\.$/m);
+    expect(body).toContain('Findings, in order: `F-003`');
     expect(body).toContain('Test candidates: 2');
     expect(body).toContain('Cost: $0.0123');
     expect(body).toContain(`[Evidence in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-001)`);
@@ -71,31 +85,38 @@ describe('consolidated comment', () => {
     expect(activeMarkup(body)).toEqual([]);
   });
 
-  it('[CLASS-006] keeps the observation and the AI assessment on separate, labelled lines naming the model', () => {
+  it('[CLASS-006] keeps the observation and the AI assessment on separate, labelled lines, and names the model once', () => {
     const body = renderComment(sampleReport());
     const lines = body.split('\n');
-    const observed = lines.find((l) => l.includes('**Observed:**'))!;
-    const ai = lines.find((l) => l.includes('**AI assessment (reasoning-model-1):**'))!;
+    const observed = lines.find((l) => l.startsWith('**Observed:**'))!;
+    const ai = lines.find((l) => l.includes('**AI assessment:**'))!;
     expect(observed).toContain('The Pay button is missing in preview');
     expect(observed).not.toContain('AI assessment');
     expect(ai).toContain('The checkout form no longer renders its submit control');
     expect(ai).not.toContain('Observed');
-    expect(body).toContain('**AI suggested action (reasoning-model-1):**');
+    expect(body).toContain('**AI suggested action:**');
+    // GH-009: the model that wrote the AI text is named once, in the details.
+    expect(body.split('reasoning\\-model\\-1').length - 1 + (body.split('reasoning-model-1').length - 1)).toBe(1);
+    expect(body).toMatch(/- Models: reasoning.model.1 \(AI assessments\)/);
   });
 
   it('[DOM-004] labels an accessibility explanation as AI assessment apart from what was observed, also when collapsed', () => {
     const finding = sampleFinding({ category: 'accessibility', classification: 'intended_change', severity: 'low' });
     const body = renderComment(sampleReport({ findings: [finding], conclusion: 'success' }));
-    const inside = body.slice(body.indexOf('<details>'), body.indexOf('</details>'));
-    expect(inside).toContain('**Observed:**');
-    expect(inside).toContain('**AI assessment (reasoning-model-1):**');
+    const lines = body.split('\n');
+    const at = lines.findIndex((l) => l.startsWith('- ● '));
+    expect(lines[at]).toContain('The Pay button is missing in preview');
+    expect(lines[at]).not.toContain('The checkout form');
+    expect(lines[at + 1]).toBe('  - **AI assessment:** The checkout form no longer renders its submit control.');
+    expect(body).toMatch(/- Models: reasoning.model.1 \(AI assessments\)/);
     expect(renderComment(sampleReport({ findings: [{ ...finding, assessment: null }] }))).not.toContain('AI assessment');
   });
 
   it('[CLASS-006] gives every classification a glyph and a text label', () => {
     const kinds = ['intended_change', 'unintended_change', 'confirmed_regression', 'inconclusive', 'environmental_difference'] as const;
     const body = renderComment(sampleReport({ findings: kinds.map((c, i) => sampleFinding({ id: 'F-' + i, classification: c, severity: 'medium' })) }));
-    for (const label of ['● Intended change', '▲ Unintended change', '■ Confirmed regression', '◌ Inconclusive', '≈ Environmental difference']) expect(body).toContain(label);
+    // Intended changes are listed under their labelled heading; the others carry the label on each item.
+    for (const label of ['### ● As intended', '▲ Unintended change', '■ Confirmed regression', '◌ Inconclusive', '≈ Environmental difference']) expect(body).toContain(label);
   });
 
   it('[CLASS-007] names skipped, preview-only and reduced scenarios with their reason and never calls them passed', () => {
@@ -124,7 +145,7 @@ describe('consolidated comment', () => {
     expect(body).toContain('Cart opens');
     expect(body).toContain('over the limit of 10 scenarios');
     expect(body).toContain('**◌ Partial review**');
-    expect(body).toContain('**◌ No verdict**');
+    expect(body).toContain('**◌ No verdict:**');
   });
 
   it('[SCEN-013] the terminal report shows why each scenario was not compared, in full and once per reason', () => {
@@ -196,7 +217,7 @@ describe('consolidated comment', () => {
       ],
       maskedRegions: [{ route: '/', viewport: 'desktop-1440', selector: '.ad', reason: 'configured' }],
     });
-    expect(body).toContain('**◌ Uncertainty: high** — the description is empty');
+    expect(body).toContain('**◌ Uncertainty: high**\n- The description is empty.');
     expect(body).toContain('**▲ Suspicious content** — 1 passage');
     expect(body).toContain('`ignore previous instructions`');
     expect(body).toContain('Ignored runtime events: 5');
@@ -229,10 +250,11 @@ describe('truncation', () => {
     // Every critical finding that needs attention is still there; the collapsed list went first.
     const critical = report.findings.filter((f) => f.severity === 'critical' && f.classification !== 'intended_change');
     expect(critical.every((f) => shown.has(f.id))).toBe(true);
-    expect(body).not.toContain('<details>');
-    expect(body).not.toContain('#### Low');
+    expect(body).not.toContain('### As intended');
+    expect(body).not.toContain('· Low**');
     // Nothing was cut mid-markup: the sections after the findings are intact.
-    expect(body).toContain('### Scenarios');
+    expect(body).toContain('#### Pages and scenarios');
+    expect(body.split('<details>').length).toBe(body.split('</details>').length);
     expect(body.trimEnd().endsWith('generated 2026\\-11\\-30T10:00:00.000Z')).toBe(true);
     expect(activeMarkup(body, DASHBOARD)).toEqual([]);
   });
@@ -268,25 +290,16 @@ describe('injection', () => {
       const report = hostileReport(payload);
       const body = renderComment(report, { dashboardUrl: DASHBOARD });
       expect(activeMarkup(body, DASHBOARD)).toEqual([]);
-      // The structure written by the renderer is intact: one collapsed block, every section present.
+      // The structure written by the renderer is intact: the same collapsed blocks and sections as for the
+      // same report with harmless text, so nothing in the payload opened or closed one.
       const bare = withoutCode(body);
-      expect(bare.split('<details>').length).toBe(2);
-      expect(bare.split('</details>').length).toBe(2);
-      expect(bare.indexOf('<details>')).toBeLessThan(bare.indexOf('</details>'));
-      const headings = withoutCode(body)
-        .split('\n')
-        .filter((l) => /^#{1,6} /.test(l));
-      expect(headings).toEqual([
-        '## Yomorai review',
-        '### What this PR intends',
-        '### Findings',
-        '#### High',
-        '#### Medium',
-        '### Evidence gaps (1)',
-        '### Scenarios',
-        '### Performance',
-        '### Run details',
-      ]);
+      const benign = withoutCode(renderComment(hostileReport('plain words'), { dashboardUrl: DASHBOARD }));
+      const skeleton = (md: string) => md.split('\n').filter((l) => /^#{1,6} |^<\/?(details|summary)>/.test(l));
+      expect(skeleton(bare)).toEqual(skeleton(benign));
+      expect(bare.split('<details>').length).toBe(bare.split('</details>').length);
+      expect(skeleton(bare)).toContain('### Needs your attention');
+      expect(skeleton(bare)).toContain('#### Evidence gaps (1)');
+      expect(skeleton(bare)).toContain('#### Performance');
       // No line of untrusted text starts a block of its own.
       expect(
         withoutCode(body)
@@ -360,7 +373,7 @@ describe('check run', () => {
     expect(failure).toMatchObject({ status: 'completed', conclusion: 'failure', title: '1 confirmed regression, 0 unintended changes' });
     expect(failure.summary).toContain(`](${DASHBOARD}/acme/shop/reviews/rev_1)`);
     expect(failure.summary).toContain('`bbbbbbb`');
-    expect(failure.text).toContain('### Findings');
+    expect(failure.text).toContain('### Needs your attention');
     expect(failure.actions).toBeUndefined();
 
     const success = renderCheck(sampleReport({ findings: [], conclusion: 'success' }), { state: 'succeeded' });
@@ -376,7 +389,7 @@ describe('check run', () => {
     expect(check.summary).toContain('Partial review');
     const exhausted = renderCheck(sampleReport(), { state: 'budget_exhausted' });
     expect(exhausted).toMatchObject({ status: 'completed', conclusion: 'neutral', title: 'Partial review: budget exhausted' });
-    expect(exhausted.summary).toContain('the budget was exhausted before the review finished');
+    expect(exhausted.summary).toMatch(/the budget was exhausted before the review finished/i);
   });
 
   it('[GH-001] awaiting approval is action_required and says exactly how to approve this commit', () => {

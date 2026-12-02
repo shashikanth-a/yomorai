@@ -231,6 +231,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'report.minConfidenceForHigh': 'Confidence below which a `high` or `critical` severity is lowered to `medium`.',
   'report.costFooter':
     "Add one line with the review's estimated cost (by category, at the dated price table, with the statement that the provider's billing is authoritative) to the pull-request comment.",
+  'report.commentImages':
+    'Show production and preview crops of each visual finding in the pull-request comment, with masked regions kept masked. The deployment serves each crop at a URL that grants that one image and expires with the evidence. `false`: links only.',
 
   retention: 'How long stored data is kept, in days.',
   'retention.screenshotsDays': 'Screenshots and diff images.',

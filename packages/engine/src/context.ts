@@ -103,6 +103,8 @@ export interface EngineDeps {
    * takes precedence.
    */
   concurrency?: { executions?: number };
+  /** GH-008: the host serves comment images (capability URLs), so crops for the comment are worth storing. */
+  commentImages?: boolean;
   /** VISUAL-006: compare screenshots inside the browser (`BrowserProvider.diffImages`) to keep the host's CPU free. */
   comparePixelsInBrowser?: boolean;
   /** Produces test candidates from verified scenarios; returns how many it stored (TESTGEN-001). */

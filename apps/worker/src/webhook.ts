@@ -5,7 +5,7 @@ import { COMMENT_MARKER, tickedApproval } from '@yomorai/reporting';
 import { hostedConfigIssues, YomoraiError, permissionAtLeast, type AuditInput, type ConfigIssue, type Permission, type Review } from '@yomorai/schemas';
 import { escapeMarkdown } from '@yomorai/security';
 import type { Logger } from '@yomorai/telemetry';
-import { publishConfigCheck, publishReviewCheck, publishStatusComment, reviewIdOfCheck } from './checks.ts';
+import { publishConfigCheck, publishReviewCheck, publishStatusComment, publishUnconfiguredCheck, reviewIdOfCheck } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { RepoSetup } from './repo-core.ts';
 
@@ -173,19 +173,31 @@ interface Prepared {
   configIssues: ConfigIssue[];
 }
 
+/** An installed repository with no configuration file on its default branch and none saved in the dashboard. */
+interface Unconfigured {
+  unconfigured: true;
+  github: GitHubPort;
+}
+
 /** Resolve the installation, read the configuration in force and make sure the agent has it. */
-async function prepare(ctx: WebhookContext, repository: string, installationId: number | null): Promise<Prepared | null> {
+async function prepare(ctx: WebhookContext, repository: string, installationId: number | null): Promise<Prepared | Unconfigured | null> {
   const known = installationId === null ? await ctx.store.getState(installationKey(repository)) : String(installationId);
   if (!known) return null;
   if (installationId !== null && (await ctx.store.getState(installationKey(repository))) !== known) await ctx.store.putState(installationKey(repository), known);
   const github = await ctx.githubFor(known);
   const effective = await effectiveConfig(github, ctx.store, repository);
-  if (!effective) return null;
+  if (!effective) return { unconfigured: true, github };
   const setup = setupFrom(repository, effective, known);
   const agent = ctx.agent(repository);
   await agent.configure(setup);
   return { github, agent, setup, pathTriggers: effective.config.triggers.paths.length > 0, configIssues: hostedConfigIssues(effective.config) };
 }
+
+/** A prepared repository, or null when it has no installation or no configuration. */
+const configured = (p: Prepared | Unconfigured | null): Prepared | null => (p && !('unconfigured' in p) ? p : null);
+
+/** Pull request actions after which the head commit may be new: the ones that would start a review. */
+const NEW_HEAD_ACTIONS = new Set(['opened', 'reopened', 'synchronize', 'ready_for_review']);
 
 async function publish(ctx: WebhookContext, p: Prepared, reviewId: string | null, log: Logger, reason?: string, opts: { comment?: boolean } = {}): Promise<Review | null> {
   const review = reviewId ? await p.agent.getReview(reviewId) : null;
@@ -227,7 +239,20 @@ async function authorPermission(p: Prepared, repository: string, event: PullRequ
 }
 
 async function onPullRequest(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'pull_request' }>, log: Logger): Promise<WebhookResponse> {
-  const p = await prepare(ctx, event.repository, event.installationId);
+  const prepared = await prepare(ctx, event.repository, event.installationId);
+  if (prepared && 'unconfigured' in prepared) {
+    // DEPLOYOPS-011: no review starts; one neutral check on the head commit says what to do.
+    if (!NEW_HEAD_ACTIONS.has(event.event.action)) return ok('not_configured');
+    try {
+      await publishUnconfiguredCheck(prepared.github, { repository: event.repository, headSha: event.event.pr.headSha, dashboardUrl: ctx.dashboardUrl });
+    } catch (error) {
+      log.warn('unconfigured_check_not_published', { error: error instanceof Error ? error.message : String(error) });
+      return ok('not_configured', { reason: 'unconfigured_check_failed' });
+    }
+    log.info('unconfigured_check', { repository: event.repository, prNumber: event.event.pr.number });
+    return ok('not_configured', { reason: 'unconfigured_check_published' });
+  }
+  const p = configured(prepared);
   if (!p) return ok('not_configured');
   let delivery = event.event;
   // DEPLOY-008: a configuration that can never verify the preview is reported at once, before any approval.
@@ -288,7 +313,7 @@ async function start(ctx: WebhookContext, p: Prepared, reviewId: string, log: Lo
 }
 
 async function onCommand(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'command' }>, log: Logger): Promise<WebhookResponse> {
-  const p = await prepare(ctx, event.repository, event.installationId);
+  const p = configured(await prepare(ctx, event.repository, event.installationId));
   if (!p) return ok('not_configured');
   const { repository, prNumber, actor } = event;
   // AUTHZ-004: the commenter's permission as GitHub reports it now, never a cached or claimed one.
@@ -360,7 +385,7 @@ async function onCheckRunAction(ctx: WebhookContext, event: Extract<WebhookEvent
   const prefix = event.identifier.slice('approve:'.length).toLowerCase();
   // The button names a commit prefix; it must be the commit this check run is on.
   if (!/^[0-9a-f]{7,40}$/.test(prefix) || !event.headSha.startsWith(prefix)) return ok('ignored', { reason: 'action_does_not_match_check' });
-  const p = await prepare(ctx, event.repository, event.installationId);
+  const p = configured(await prepare(ctx, event.repository, event.installationId));
   if (!p) return ok('not_configured');
   const reviewId = reviewIdOfCheck(event.externalId);
   const review = reviewId ? await p.agent.getReview(reviewId) : null;
@@ -384,7 +409,7 @@ async function onCheckRunAction(ctx: WebhookContext, event: Extract<WebhookEvent
 async function onCommentEdited(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'comment_edited' }>, log: Logger): Promise<WebhookResponse> {
   const sha = tickedApproval(event.previousBody, event.body);
   if (!sha) return ok('ignored', { reason: 'no_approval_ticked' });
-  const p = await prepare(ctx, event.repository, event.installationId);
+  const p = configured(await prepare(ctx, event.repository, event.installationId));
   if (!p) return ok('not_configured');
   const { repository, prNumber, actor } = event;
   // The checkbox must be on this App's own consolidated comment, never a look-alike written by someone else.

@@ -134,6 +134,12 @@ export type PerfComparison = z.infer<typeof PerfComparison>;
 export const AnalysisStatus = z.enum(['completed', 'partial', 'failed', 'not_requested', 'skipped', 'pending']);
 
 /** The consolidated result of a review (GH-002, DASH-003). */
+/** GH-008: one stored crop, with the expiry its capability URL carries. */
+export const CommentImageRef = z.strictObject({ evidenceId: Id, expiresAt: IsoTime });
+export type CommentImageRef = z.infer<typeof CommentImageRef>;
+export const CommentImages = z.strictObject({ findingId: Id, production: CommentImageRef.nullable(), preview: CommentImageRef });
+export type CommentImages = z.infer<typeof CommentImages>;
+
 export const ReviewReport = z.strictObject({
   reviewId: Id,
   target: ReviewTarget,
@@ -158,6 +164,13 @@ export const ReviewReport = z.strictObject({
   pendingDescriptions: z.boolean().optional(),
   /** Informational notes that do not make the review partial, such as what vision could not describe (VISUAL-008). */
   notes: z.array(z.string()).optional(),
+  /**
+   * GH-008: masked crops of the affected region, per finding, stored as `image_crop` evidence that expires with
+   * the screenshots it was cut from. Absent when `report.commentImages` is false or no crop could be made.
+   */
+  commentImages: z.array(CommentImages).optional(),
+  /** GH-009: the configured origins of each environment; a link to a deployment is shown only within them. */
+  allowedOrigins: z.strictObject({ production: z.array(z.string()), preview: z.array(z.string()) }).optional(),
 });
 export type ReviewReport = z.infer<typeof ReviewReport>;
 

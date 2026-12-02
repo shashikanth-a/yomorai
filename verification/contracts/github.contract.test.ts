@@ -307,7 +307,7 @@ describe('GitHub REST client', () => {
     expect(await c.getPermission(REPO, 'legacy')).toBe('admin');
     expect(await c.getPermission(REPO, 'odd')).toBe('none');
     expect(await c.getPermission(REPO, 'stranger')).toBe('none');
-    expect(await c.getRepository(REPO)).toEqual({ defaultBranch: 'main', isOrgRepo: true, private: false });
+    expect(await c.getRepository(REPO)).toEqual({ defaultBranch: 'main', isOrgRepo: true, private: false, homepage: null });
   });
 
   it('[GH-003] reads file content and the recursive tree, and refuses a truncated tree', async () => {
@@ -354,6 +354,28 @@ describe('GitHub REST client', () => {
       [700001, 'dev-ada', false],
       [700002, 'cloudflare-workers-and-pages[bot]', true],
     ]);
+  });
+
+  it('[DEPLOYOPS-011] reads the newest deployments of any commit with only their latest status, and the homepage', async () => {
+    const gh = fakeGitHub();
+    const c = client(gh);
+    gh.on('GET /repos/acme/shop/deployments', deployments);
+    gh.on('GET /repos/acme/shop/deployments/880002/statuses', deploymentStatuses);
+    gh.on('GET /repos/acme/shop', { ...repository, homepage: 'https://shop.example.com' });
+    expect(await c.listRecentDeployments(REPO, 5)).toEqual([
+      {
+        id: 880002,
+        sha: SHA_B,
+        environment: 'Preview',
+        createdAt: '2026-11-30T09:31:00Z',
+        statuses: [{ state: 'success', environmentUrl: 'https://preview.example.com', createdAt: '2026-11-30T09:33:00Z' }],
+      },
+    ]);
+    const list = new URL(gh.calls[0]!.url);
+    expect(list.searchParams.get('sha')).toBeNull();
+    expect(list.searchParams.get('per_page')).toBe('5');
+    expect(new URL(gh.calls[1]!.url).searchParams.get('per_page')).toBe('1');
+    expect((await c.getRepository(REPO)).homepage).toBe('https://shop.example.com');
   });
 
   it('[GH-001] creates the check run, then updates the same one for the same external id', async () => {

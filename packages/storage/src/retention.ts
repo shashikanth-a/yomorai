@@ -18,6 +18,7 @@ export function retentionDaysFor(kind: EvidenceKind, retention: Retention): numb
   switch (kind) {
     case 'screenshot':
     case 'diff_mask':
+    case 'image_crop':
       return retention.screenshotsDays;
     case 'dom_snapshot':
     case 'ax_tree':

@@ -7,13 +7,25 @@ import { browserRunProvider } from '@yomorai/adapters-cloudflare';
 import type { BrowserProvider, GitHubPort } from '@yomorai/core';
 import type { EngineCoordinator, LedgerPort } from '@yomorai/engine';
 import type { Logger } from '@yomorai/telemetry';
-import type { Review, Scenario, YomoraiError } from '@yomorai/schemas';
+import type { CommentImageRef, Review, Scenario, YomoraiError } from '@yomorai/schemas';
 import { dashboardUrlOf } from './checks.ts';
 import { settingsOf, type Env } from './env.ts';
 import { agentName, clock, evidenceOf, githubOf, inputsOf, loggerOf, performanceOf, redactedValues, secretsOf, storeOf } from './platform.ts';
 import { BROWSER_KEEP_ALIVE_MS, type RepoAgent } from './repo-agent.ts';
 import { isPermanent, runPreparedBatch, withResolvedGithub, type EnginePorts } from './review-run.ts';
 import { contextsPerBrowserOf, type SlotAnswer } from './browser-slots.ts';
+import { commentImageKey, commentImageUrl } from './comment-images.ts';
+
+/**
+ * GH-008: capability URLs of comment crops, under the deployment's public base URL. The base is DASHBOARD_URL,
+ * as for every other absolute link this Worker publishes; GH-007 changes how that base is found, not this.
+ * Without a base URL or SESSION_SECRET the comment has links only.
+ */
+function commentImageUrlsOf(env: Env, base: string | null): ((ref: CommentImageRef) => Promise<string | null>) | null {
+  if (!base || !env.SESSION_SECRET) return null;
+  const key = commentImageKey(env.SESSION_SECRET);
+  return async (ref) => commentImageUrl(base, await key, ref);
+}
 
 /** The repository agent's RPC surface as review steps use it. */
 export interface AgentRpc {
@@ -118,6 +130,8 @@ export function enginePorts(c: PortsContext, holder: string, github: GitHubPort 
     secretValues: redactedValues(env),
     settings: settingsOf(env),
     dashboardUrl: c.dashboardUrl ?? dashboardUrlOf(env.DASHBOARD_URL),
+    // GH-007, GH-008: images are served from the same origin the links use.
+    commentImageUrl: commentImageUrlsOf(env, c.dashboardUrl ?? dashboardUrlOf(env.DASHBOARD_URL)),
     ai: env.AI ?? null,
     executionPool: contextsPerBrowserOf(env),
     comparePixelsInBrowser: true,

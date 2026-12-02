@@ -87,5 +87,10 @@ export function finalizeObservations(drafts: ObservationDraft[], context: Analys
   });
 }
 
-/** Shortens text for one-line summaries. */
-export const clip = (text: string, max = 60): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+/** Shortens text for one-line summaries, at a word boundary when there is one in the second half (GH-009). */
+export const clip = (text: string, max = 60): string => {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.search(/\s\S*$/);
+  return (space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.—–-]+$/, '') + '…';
+};

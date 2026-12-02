@@ -2,7 +2,20 @@ import { z } from 'zod';
 import { Environment, Id, IsoTime, Sha, Sha256 } from './common.ts';
 import { StepOutcome } from './scenario.ts';
 
-export const EvidenceKind = z.enum(['screenshot', 'dom_snapshot', 'ax_tree', 'focus_order', 'runtime_events', 'resource_timing', 'axe', 'step_outcomes', 'lighthouse', 'diff_mask', 'model_io']);
+export const EvidenceKind = z.enum([
+  'screenshot',
+  'dom_snapshot',
+  'ax_tree',
+  'focus_order',
+  'runtime_events',
+  'resource_timing',
+  'axe',
+  'step_outcomes',
+  'lighthouse',
+  'diff_mask',
+  'model_io',
+  'image_crop',
+]);
 export type EvidenceKind = z.infer<typeof EvidenceKind>;
 
 /** BROWSER-005: provenance recorded with every evidence item. */

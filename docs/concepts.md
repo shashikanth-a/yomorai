@@ -258,6 +258,36 @@ The check conclusion (`conclude`):
 
 A partial review is never `success`.
 
+## The pull-request comment
+
+One comment per pull request, edited in place. It opens with one sentence that
+agrees with the check: **❌ Regression**, **❌ Needs changes**, **⚠️ Worth a
+look**, **◌ No verdict**, **✅ Looks as intended** or **✅ No visible change**.
+Then:
+
+- **Needs your attention**: regressions, unintended and undecided changes,
+  each with what was observed, the AI's assessment where it adds something,
+  a link to its evidence and, for visual findings, production and preview
+  crops.
+- **As intended**: one line per change linked to the pull request's intent,
+  quoting the words of the description it matches.
+- **Also in this PR, not in the description**: what intent analysis found
+  only in the diff.
+- **Details** (folded): counts, other differences, pages not checked (one
+  line per reason), evidence gaps, intent, the models used and run details.
+
+A change seen on several viewports is one item ("on desktop and mobile"). Its
+location reads like a path through the page, built from the DOM snapshot:
+`Home › Hero ("Find the role worth moving for.") › note "Free while in beta…"`.
+The location links to the element on the reviewed preview (and production)
+deployment: a text fragment when the element's text is unique on the page,
+otherwise the nearest `id`, otherwise the page. Links are made only to
+deployment origins the configuration allows. Selectors, rule names, intent and
+finding ids are in folded technical details; what production was built from is
+explained under Details. Each model is named once, under Details.
+When the AI proposed a different label than the rules decided, the comment
+says so.
+
 ## Partial reviews
 
 A review is **partial** when its results cover less than was planned. The

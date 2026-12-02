@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { Category, Classification, Id, Severity } from './common.ts';
 import { Box } from './evidence.ts';
 
+export const ElementAnchor = z.strictObject({ text: z.string().max(200).nullable(), textEnd: z.string().max(200).nullable(), id: z.string().max(64).nullable() });
+export type ElementAnchor = z.infer<typeof ElementAnchor>;
+
 export const EnvironmentalCause = z.enum(['masked_dynamic', 'data_only', 'self_variance']);
 export type EnvironmentalCause = z.infer<typeof EnvironmentalCause>;
 
@@ -22,6 +25,18 @@ export const Observation = z.strictObject({
   component: z.string().nullable().default(null),
   selector: z.string().nullable().default(null),
   region: Box.nullable().default(null),
+  /** GH-009: page › section › element in words, from the DOM snapshot (untrusted page text); absent when unknown. */
+  location: z.string().max(400).optional(),
+  /**
+   * GH-009: how to link to the element on each side, from that side's DOM snapshot: a unique text for a Text
+   * Fragment, else the nearest id. A side is absent when the element was not found there.
+   */
+  anchors: z
+    .strictObject({
+      production: ElementAnchor.optional(),
+      preview: ElementAnchor.optional(),
+    })
+    .optional(),
   /** Structured facts: boxes, metric values, rule ids. */
   facts: z.record(z.string(), z.unknown()).default({}),
   productionEvidence: z.array(Id),
