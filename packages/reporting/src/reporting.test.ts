@@ -75,10 +75,11 @@ describe('consolidated comment', () => {
     expect(body).toContain('**▲ Unintended change · Critical**');
     expect(body).toContain('**■ Confirmed regression · High**');
     expect(body).toMatch(/^- ● .*The Pay button is missing in preview\. Seen on desktop\.$/m);
-    expect(body).toContain('Findings, in order: `F-003`');
+    // GH-011: each change's findings are linked to their evidence, labelled by viewport.
+    expect(body).toContain(`- \`/checkout\`: [desktop F-003](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-003)`);
     expect(body).toContain('Test candidates: 2');
     expect(body).toContain('Cost: $0.0123');
-    expect(body).toContain(`[Evidence in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-001)`);
+    expect(body).toContain(`- Evidence in the dashboard: [desktop F-001](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-001)`);
     expect(body).toContain(`[Open the review and its evidence in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1)`);
     expect(activeMarkup(body, DASHBOARD)).toEqual([]);
   });
@@ -277,7 +278,8 @@ describe('truncation', () => {
     expect(body.length).toBeLessThanOrEqual(COMMENT_MAX_LENGTH);
     const omitted = /\*\*◌ (\d+) lower-severity items omitted\*\*/.exec(body);
     expect(omitted).not.toBeNull();
-    const shown = new Set([...body.matchAll(/`(F-\d{4})`/g)].map((m) => m[1]));
+    // An id is shown as a code span, or (GH-011) as the text of its evidence link.
+    const shown = new Set([...body.matchAll(/(?:`|\[[a-z]+ )(F-\d{4})(?:`|\]\()/g)].map((m) => m[1]));
     expect(shown.size + Number(omitted![1])).toBe(400);
     // Every critical finding that needs attention is still there; the collapsed list went first.
     const critical = report.findings.filter((f) => f.severity === 'critical' && f.classification !== 'intended_change');
@@ -287,7 +289,7 @@ describe('truncation', () => {
     // Nothing was cut mid-markup: the sections after the findings are intact.
     expect(body).toContain('#### Pages and scenarios');
     expect(body.split('<details>').length).toBe(body.split('</details>').length);
-    expect(body.trimEnd().endsWith('generated 2026\\-11\\-30T10:00:00.000Z')).toBe(true);
+    expect(body.trimEnd().endsWith('generated 30 Nov 2026, 10:00 UTC')).toBe(true);
     expect(activeMarkup(body, DASHBOARD)).toEqual([]);
   });
 
@@ -352,8 +354,10 @@ describe('injection', () => {
   it('[GH-003] a malicious page title is shown as escaped text with no mention', () => {
     const title = '@org/team <img src=x onerror=alert(1)>';
     const body = renderComment(sampleReport({ findings: [sampleFinding({ observation: { ...sampleFinding().observation, summary: `Page title changed to ${title}` } })] }));
-    expect(body).toContain('@\u200borg/team &lt;img src=x onerror=alert\\(1\\)&gt;');
-    expect(body).not.toContain('<img');
+    // GH-011: `<` is escaped with a backslash (CommonMark renders it as the character), never left able to open a tag.
+    expect(body).toContain('@\u200borg/team \\<img src=x onerror=alert\\(1\\)\\>');
+    expect(body).not.toMatch(/(?<!\\)<img/);
+    expect(activeMarkup(body)).toEqual([]);
     expect(body).not.toContain('@org');
   });
 

@@ -46,7 +46,7 @@ export function inline(src: string, opts: InlineOptions = {}): string {
   };
   while (i < src.length) {
     const c = src[i]!;
-    if (c === '\\' && i + 1 < src.length && /[\\`*_{}[\]()#+\-.!|<>~"]/.test(src[i + 1]!)) {
+    if (c === '\\' && i + 1 < src.length && /[\\`*_{}[\]()#+\-.!|<>~"&]/.test(src[i + 1]!)) {
       text += src[i + 1];
       i += 2;
       continue;

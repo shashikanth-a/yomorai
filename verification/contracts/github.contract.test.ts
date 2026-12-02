@@ -932,3 +932,20 @@ describe('comment enrichment after the verdict', () => {
     expect(comments[0]!.body).not.toContain('AI visual descriptions are being added');
   });
 });
+
+describe('what reaches GitHub reads cleanly', () => {
+  it('[GH-011] the published comment and check run of the live trial pass the comment hygiene check', async () => {
+    const { publisher } = await import('@yomorai/reporting');
+    const { commentProblems, stringsOf } = await import('../../packages/reporting/src/testing.ts');
+    const { tidruReport, TIDRU_DASHBOARD } = await import('../acceptance/tidru-trial.ts');
+    const report = tidruReport();
+    const github = new FakeGitHub();
+    await publisher(github, { dashboardUrl: TIDRU_DASHBOARD })({ report, reviewId: report.reviewId, target: report.target, partial: false });
+    const sources = stringsOf(report);
+    const [comment] = await github.listComments(report.target.repository, report.target.prNumber);
+    expect(commentProblems(comment!.body, { dashboard: true, sources })).toEqual([]);
+    const check = github.checkRuns[0]!;
+    for (const text of [check.title, check.summary, check.text ?? '']) expect(commentProblems(text, { dashboard: true, sources })).toEqual([]);
+    expect(check.title).toBe('Looks as intended');
+  });
+});

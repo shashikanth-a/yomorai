@@ -1,9 +1,8 @@
 import type { CoordinatorFacade } from '@yomorai/api';
 import { iso, policyMayApprove, type Clock, type DeliveryResult, type GitHubPort, type MetadataStore, type OpResult, type PullRequestEvent, type PullRequestSnapshot } from '@yomorai/core';
 import { receiveWebhook, type WebhookEvent } from '@yomorai/github';
-import { CHECK_NAME, COMMENT_MARKER, parseRunActionIdentifier, tickedApproval } from '@yomorai/reporting';
+import { CHECK_NAME, COMMENT_MARKER, md, parseRunActionIdentifier, tickedApproval } from '@yomorai/reporting';
 import { hostedConfigIssues, YomoraiError, permissionAtLeast, type ConfigIssue, type Permission, type Review } from '@yomorai/schemas';
-import { escapeMarkdown } from '@yomorai/security';
 import type { Logger } from '@yomorai/telemetry';
 import {
   checkKind,
@@ -409,12 +408,7 @@ async function onPullRequest(ctx: WebhookContext, event: Extract<WebhookEvent, {
 /** Tell the commenter why a command did nothing. The text is ours; the login is escaped. */
 async function reply(p: Prepared, repository: string, prNumber: number, actor: string, message: string, log: Logger, tag = ''): Promise<void> {
   try {
-    await p.github.upsertComment(
-      repository,
-      prNumber,
-      COMMAND_MARKER,
-      'Yomorai did not act on the last command from ' + escapeMarkdown(actor, 60) + '.\n\n' + escapeMarkdown(message, 600) + (tag ? '\n' + tag : ''),
-    );
+    await p.github.upsertComment(repository, prNumber, COMMAND_MARKER, 'Yomorai did not act on the last command from ' + md(actor, 60) + '.\n\n' + md(message, 600) + (tag ? '\n' + tag : ''));
   } catch (error) {
     log.warn('command_reply_not_published', { error: error instanceof Error ? error.message : String(error) });
   }

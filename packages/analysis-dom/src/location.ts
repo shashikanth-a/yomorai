@@ -57,6 +57,15 @@ const ELEMENT_NOUNS: Record<string, string> = {
   label: 'label',
   video: 'video',
   figure: 'figure',
+  section: 'section',
+  article: 'article',
+  nav: 'navigation',
+  header: 'header',
+  footer: 'footer',
+  main: 'main content',
+  aside: 'sidebar',
+  form: 'form',
+  dialog: 'dialog',
 };
 const MAX_TEXT = 40;
 
@@ -151,11 +160,103 @@ function headingWithin(dom: DomSnapshot, ancestor: DomNode, byId: Map<number, Do
   return null;
 }
 
-function elementLabel(n: DomNode): string {
+/** Tailwind-style utility prefixes: a class starting with one of these says how an element looks, not what it is. */
+const UTILITY = new Set(
+  (
+    'flex grid items justify self place content text bg p px py pt pb pl pr ps pe m mx my mt mb ml mr ms me w h min max size gap space ' +
+    'rounded border outline ring shadow font leading tracking relative absolute fixed sticky static block inline hidden overflow z top ' +
+    'left right bottom inset order col row opacity transition duration ease delay animate transform scale rotate translate skew cursor ' +
+    'select pointer sr not container aspect object list underline uppercase lowercase capitalize truncate whitespace break align fill ' +
+    'stroke divide backdrop blur group peer prose float clear isolate mix shrink grow basis visible invisible antialiased italic ' +
+    'decoration indent table caption accent appearance resize scroll snap touch will dark sm md lg xl js is has no'
+  ).split(' '),
+);
+/** Words that already name a container, so no "block" is added after them. */
+const CONTAINER_WORDS = new Set([
+  'block',
+  'wrapper',
+  'container',
+  'box',
+  'card',
+  'panel',
+  'banner',
+  'bar',
+  'grid',
+  'list',
+  'row',
+  'column',
+  'group',
+  'area',
+  'section',
+  'menu',
+  'form',
+  'header',
+  'footer',
+  'hero',
+  'inner',
+  'body',
+  'content',
+  'actions',
+  'buttons',
+  'cta',
+  'note',
+  'notice',
+  'toolbar',
+  'tile',
+]);
+
+/**
+ * GH-011: a class name or id that says what the element is ("hero__content", "pricing-card", "heroInner"), or
+ * null for utility classes ("flex", "mt-4", "md:grid"), generated names ("css-1x2y3z", "sc-AxjAm") and
+ * modifiers. BEM modifiers (`--active`) are dropped.
+ */
+function meaningfulName(value: string): string | null {
+  const v = value.replace(/--[\w-]*$/, '');
+  if (!v || v.length > 40 || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(v) || /\d{2,}|[0-9a-f]{6,}/i.test(v)) return null;
+  if (/^(css|sc|jsx|svelte|astro|emotion|styled|tw|chakra|mui|ant)[-_]/i.test(v)) return null;
+  const first = v.split(/[-_]|(?<=[a-z])(?=[A-Z])/)[0]!.toLowerCase();
+  if (!v.includes('__') && (UTILITY.has(first) || UTILITY.has(v.toLowerCase()))) return null;
+  const words = v
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .split(/[-_\s]+/)
+    .filter(Boolean);
+  return words.length > 0 && words.every((w) => /^[A-Za-z]+\d?$/.test(w)) ? v : null;
+}
+
+/** "hero__content" → "content block (hero__content)"; "pricing-card" → "card (pricing-card)". */
+function namedBlock(name: string): string {
+  const last = name
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .at(-1)!
+    .toLowerCase();
+  return `${CONTAINER_WORDS.has(last) && last !== 'content' && last !== 'inner' && last !== 'hero' ? last : last + ' block'} (${name})`;
+}
+
+/** The first text inside an element, in document order: what a reader sees in it. */
+function firstTextWithin(dom: DomSnapshot, ancestor: DomNode, byId: Map<number, DomNode>): string | null {
+  for (const n of dom.nodes) {
+    if (n.id === ancestor.id || !n.visible) continue;
+    const text = (n.name ?? '').trim() || n.text.trim() || (n.attrs['alt'] ?? '').trim();
+    if (!text) continue;
+    for (let p = n.parent === null ? undefined : byId.get(n.parent); p; p = p.parent === null ? undefined : byId.get(p.parent)) if (p.id === ancestor.id) return text;
+  }
+  return null;
+}
+
+function elementLabel(n: DomNode, dom: DomSnapshot, byId: Map<number, DomNode>): string {
   const role = n.attrs['role'] ?? n.role;
-  const noun = role && role !== 'generic' && role !== 'none' && role !== 'presentation' ? role : (ELEMENT_NOUNS[n.tag] ?? 'element');
+  const named = role && role !== 'generic' && role !== 'none' && role !== 'presentation' ? role : ELEMENT_NOUNS[n.tag];
   const text = (n.name ?? '').trim() || n.text.trim() || (n.attrs['alt'] ?? '').trim();
-  return text ? `${noun} ${quoted(text)}` : noun;
+  if (named) return text ? `${named} ${quoted(text)}` : named;
+  if (text) return `text ${quoted(text)}`;
+  // GH-011: no role and no text of its own. Its class or id says what it is, else the text it holds; never a
+  // bare "element".
+  const name = [n.attrs['id'] ?? '', ...(n.attrs['class'] ?? '').split(/\s+/)].map(meaningfulName).find((x): x is string => x !== null);
+  if (name) return namedBlock(name);
+  const inside = firstTextWithin(dom, n, byId);
+  return inside ? `block containing ${quoted(inside)}` : 'empty block';
 }
 
 /** The breadcrumb of one observation on one page, or null when its element cannot be found in the snapshot. */
@@ -176,7 +277,7 @@ export function locationOf(dom: DomSnapshot | null, route: string, target: { sel
     parts.push(detail ? `${label} (${quoted(detail)})` : label);
     break;
   }
-  parts.push(elementLabel(node));
+  parts.push(elementLabel(node, dom, byId));
   return parts.join(' › ');
 }
 

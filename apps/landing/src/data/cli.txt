@@ -1,9 +1,9 @@
-Yomorai review rev_1m8vgj4g11kh83p5r30
+Yomorai review rev_1m8wf1wsvnm1dvs4vep
 larkspur/shop#102  commit 961b18a  base c1b843d  (production matches the base commit)
 
 ● No blocking findings - No confirmed regression or unintended change at or above the failing threshold in the 8 scenarios compared.
 
-Findings (31)
+Findings (30)
   ID     SEVERITY  CLASSIFICATION              CATEGORY  ROUTE      VIEWPORT      OBSERVED
   F-002  medium    ▲ Unintended change         visual    /checkout  desktop-1440  p "Free delivery on orders over £40." (position absolute) overlaps 1 control(s) in previe…
   F-007  medium    ▲ Unintended change         visual    /checkout  mobile-390    p "Free delivery on orders over £40." (position absolute) overlaps 1 control(s) in previe…
@@ -20,22 +20,21 @@ Findings (31)
   F-020  low       ▲ Unintended change         visual    /checkout  mobile-390    Pixels differ at 349,850 (24×12) with no structural difference accounting for it
   F-004  info      ● Intended change           visual    /checkout  desktop-1440  <footer> moved 16px up; also size change, spacing change
   F-011  info      ● Intended change           visual    /checkout  mobile-390    <footer> moved 15.69px up; also size change, spacing change
-  F-022  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1927 to 1440×1943 CSS pixels
-  F-024  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×2773 to 390×2789 CSS pixels
-  F-026  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1636 to 1440×1652 CSS pixels
-  F-028  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×2652 to 390×2668 CSS pixels
-  F-030  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1306 to 1440×1322 CSS pixels
-  F-031  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×1910 to 390×1926 CSS pixels
-  F-006  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:54:33" to "13:54:32"
-  F-013  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:54:34" to "13:54:32"
-  F-015  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:54:38" to "13:54:33"
-  F-017  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:54:38" to "13:54:34"
-  F-019  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:54:40" to "13:54:34"
-  F-021  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:54:40" to "13:54:35"
-  F-023  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:54:37" to "13:54:33"
-  F-025  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:54:38" to "13:54:35"
-  F-027  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:54:37" to "13:54:34"
-  F-029  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:54:39" to "13:54:35"
+  F-021  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1927 to 1440×1943 CSS pixels
+  F-023  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×2773 to 390×2789 CSS pixels
+  F-025  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1636 to 1440×1652 CSS pixels
+  F-027  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×2652 to 390×2668 CSS pixels
+  F-028  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1306 to 1440×1322 CSS pixels
+  F-029  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×1910 to 390×1926 CSS pixels
+  F-006  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "22:47:26" to "22:47:25"
+  F-013  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "22:47:27" to "22:47:25"
+  F-015  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "22:47:30" to "22:47:26"
+  F-017  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "22:47:31" to "22:47:27"
+  F-019  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "22:47:32" to "22:47:27"
+  F-022  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "22:47:29" to "22:47:26"
+  F-024  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "22:47:31" to "22:47:28"
+  F-026  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "22:47:30" to "22:47:27"
+  F-030  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "22:47:32" to "22:47:28"
 
 AI assessments (separate from what was observed)
   F-002  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
@@ -53,12 +52,12 @@ AI assessments (separate from what was observed)
   F-020  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-004  AI assessment (fixture-reasoning-model): The footer padding change is the stated purpose of the pull request.
   F-011  AI assessment (fixture-reasoning-model): The footer padding change is the stated purpose of the pull request.
-  F-022  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
-  F-024  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
-  F-026  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-021  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-023  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-025  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-027  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
   F-028  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
-  F-030  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
-  F-031  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
+  F-029  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
 
 Scenarios
   8 scenarios compared in both environments; 2 not fully compared.

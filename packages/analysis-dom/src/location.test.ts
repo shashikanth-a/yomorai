@@ -88,4 +88,35 @@ describe('element location', () => {
     expect(placeObservation(sampleObservation({ selector: 'x', facts: { elementNames: { id: 'kept' } } }), '/', dom, dom, null).facts['elementNames']).toEqual({ id: 'kept' });
     expect(placeObservation(sampleObservation({ selector: 'body/gone', location: 'L', facts: {} }), '/', null, dom, { x: 110, y: 185, width: 50, height: 10 }).facts['elementNames']).toEqual(names);
   });
+
+  it('[GH-011] names an element without text or role by its class or id, else by the text it holds, never as a bare "element"', () => {
+    const at = (attrs: Record<string, string>, children: { tag: string; text?: string; role?: string }[] = [], tag = 'div') => {
+      const dom = page();
+      const hero = dom.nodes.find((n) => n.attrs['id'] === 'hero')!;
+      const box = { x: 100, y: 250, width: 600, height: 100 };
+      const el = node({ tag, parent: hero.id, depth: 3, attrs, path: 'body/main/section[1]/div[1]', box });
+      dom.nodes.push(
+        el,
+        ...children.map((c, i) =>
+          node({ tag: c.tag, parent: el.id, depth: 4, text: c.text ?? '', role: c.role ?? null, path: `body/main/section[1]/div[1]/${c.tag}[${i + 1}]`, box: { ...box, height: 20 } }),
+        ),
+      );
+      return locationOf(dom, '/', { selector: 'body/main/section[1]/div[1]' })!.split(' › ').at(-1);
+    };
+    expect(at({ class: 'hero__content flex flex-col' })).toBe('content block (hero__content)');
+    expect(at({ class: 'mt-4 flex md:grid pricing-card--active' })).toBe('card (pricing-card)');
+    expect(at({ class: 'heroActions' })).toBe('actions (heroActions)');
+    expect(at({ id: 'signup-panel' })).toBe('panel (signup-panel)');
+    // Utility and generated class names say nothing: the first text inside names it.
+    expect(
+      at({ class: 'flex items-center gap-4 css-1x2y3z sc-AxjAm' }, [
+        { tag: 'a', text: 'Start mapping', role: 'link' },
+        { tag: 'a', text: 'How it works' },
+      ]),
+    ).toBe('block containing "Start mapping"');
+    expect(at({ class: 'px-2 text-center' })).toBe('empty block');
+    // A tag that names what it is, and an element with text of its own, keep their nouns.
+    expect(at({}, [], 'nav')).toBe('navigation');
+    for (const attrs of [{ class: 'hero__content' }, { class: 'flex' }, {}] as Record<string, string>[]) expect(at(attrs, [{ tag: 'span', text: 'x' }])).not.toBe('element');
+  });
 });

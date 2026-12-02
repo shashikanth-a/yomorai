@@ -47,7 +47,7 @@ describe('breadcrumbs and anchors from the engine (GH-009)', () => {
     const shown = visible(comment);
     const fragment = '#:~:text=Everything%20you%20need%20to%20understand%20a%20codebase';
     expect(shown).toContain(`](https://preview.example.com/${fragment}) · [production](https://app.example.com/${fragment})`);
-    expect(shown).toMatch(/\[Home › Main content \\\("Map your codebase"\\\) › element "Everything you need to understand a…"\]\(https:\/\/preview\.example\.com\//);
+    expect(shown).toMatch(/\[Home › Main content \\\("Map your codebase"\\\) › section "Everything you need to understand a…"\]\(https:\/\/preview\.example\.com\//);
     expect(shown).toContain('](https://preview.example.com/#:~:text=Free%20while%20in%20beta%20%C2%B7%20No%20credit%20card)');
     for (const f of report.findings) if (f.observation.selector) expect(shown, f.id).not.toContain(f.observation.selector);
     expect(shown).not.toContain('/html[1]');

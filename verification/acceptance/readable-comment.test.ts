@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { commentImageCandidates, MAX_COMMENT_IMAGE_FINDINGS } from '@yomorai/engine';
 import { elementUrl, fragmentText, renderCheck, renderComment } from '@yomorai/reporting';
 import { ReviewReport, type Finding, type Scenario } from '@yomorai/schemas';
+import { commentProblems, stringsOf } from '../../packages/reporting/src/testing.ts';
 
 const FIXTURE = join(import.meta.dirname, 'fixtures', 'trial-comment.md');
 const DASHBOARD = 'https://yomorai.example.dev';
@@ -255,8 +256,12 @@ describe('a readable pull-request comment', () => {
     const seen = visible(body);
     expect(seen).not.toMatch(/quote not found|intent ref|intent_ref/i);
     expect(seen).toContain("but Yomorai couldn't confirm it: the description doesn't mention it.");
-    expect(seen).not.toMatch(/`I-\d+`|`F-\d+`/);
-    expect(body).toContain('`F-003`, `F-007`');
+    expect(seen).not.toMatch(/`I-\d+`|`F-\d+`|\bI-\d+/);
+    // GH-011: finding ids appear only as the labels of their evidence links, one per viewport.
+    expect(body).toContain(
+      `[desktop F-003](${DASHBOARD}/maker/offer-compass/reviews/rev_trial01/findings/F-003) · [mobile F-007](${DASHBOARD}/maker/offer-compass/reviews/rev_trial01/findings/F-007)`,
+    );
+    expect(body).not.toMatch(/`F-\d+`/);
     expect(body).toContain('`intent_ref_quote_not_found`');
     // Every ellipsis follows a whole word of the original text.
     expect(seen).not.toContain('no c…');
@@ -293,6 +298,13 @@ describe('a readable pull-request comment', () => {
     expect(note).toContain(`(${PREVIEW}/#:~:text=Free%20while%20in%20beta,no%20card)`);
     expect(note).not.toContain('[production]');
     expect(note).toContain(`[dashboard](${DASHBOARD}/maker/offer-compass/reviews/rev_trial01/findings/F-001)`);
+  });
+
+  it('[GH-011] passes the comment hygiene check, as does its check run', () => {
+    const sources = stringsOf(trialReport());
+    expect(commentProblems(body, { dashboard: true, sources })).toEqual([]);
+    const check = renderCheck(trialReport(), { state: 'succeeded' }, { dashboardUrl: DASHBOARD });
+    for (const text of [check.title, check.summary, check.text ?? '']) expect(commentProblems(text, { dashboard: true, sources })).toEqual([]);
   });
 
   it('[GH-008] shows production and preview crops side by side under the finding', () => {

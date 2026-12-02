@@ -9,7 +9,7 @@ import { conclude } from '@yomorai/core';
 import { FakeGitHub } from '@yomorai/github';
 import { publisher, renderCheck, renderComment, renderHtml, renderPendingCheck, renderText } from '@yomorai/reporting';
 import { ReviewReport } from '@yomorai/schemas';
-import { activeMarkup, BASE_SHA, HEAD_SHA, sampleFinding, sampleReport, sampleScenario } from '../../packages/reporting/src/testing.ts';
+import { activeMarkup, BASE_SHA, HEAD_SHA, sampleFinding, sampleReport, sampleScenario, withoutCode } from '../../packages/reporting/src/testing.ts';
 
 const DASHBOARD = 'https://yomorai.example.com';
 const REPO = 'acme/shop';
@@ -93,7 +93,7 @@ describe('github-reporting', () => {
       'Cart opens',
       'Test candidates: 1',
       'Cost: $0.0123',
-      `[Evidence in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-002)`,
+      `- Evidence in the dashboard: [desktop F-002](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-002)`,
     ])
       expect(body).toContain(part);
   });
@@ -121,7 +121,9 @@ describe('github-reporting', () => {
       expect(activeMarkup(text, DASHBOARD)).toEqual([]);
       expect(text).not.toMatch(/@org/);
     }
-    expect(comment).toContain('&lt;img src=x onerror=alert\\(1\\)&gt;');
+    // GH-011: `<` and `>` are escaped with a backslash, which renders as the character and opens no tag.
+    expect(comment).toContain('\\<img src=x onerror=alert\\(1\\)\\>');
+    expect(withoutCode(comment)).not.toMatch(/(?<!\\)<img/);
     expect(renderHtml(report)).not.toContain('<img');
     expect(renderHtml(report)).toContain('&lt;img src=x onerror=alert(1)&gt;');
   });
@@ -161,8 +163,10 @@ describe('finding-classification in reports', () => {
     const line = renderComment(report)
       .split('\n')
       .find((l) => l.includes('Wishlist'))!;
-    expect(line).toContain('**Skipped (left out by the scenario limit)**');
+    // GH-011: the reason is said once: the recorded note replaces the label's own words for it.
+    expect(line).toContain('**Skipped**: Wishlist');
     expect(line).toContain('left out by the scenario limit of 1');
+    expect(line.split('left out by the scenario limit')).toHaveLength(2);
     expect(check.conclusion).toBe('neutral');
   });
 });

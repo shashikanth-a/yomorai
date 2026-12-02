@@ -7,14 +7,28 @@
 const ZERO_WIDTH = '​';
 const TICK = '`';
 
+export interface EscapeMarkdownOptions {
+  /**
+   * How `&`, `<` and `>` are made inert. `entity` (the default) writes character references (`&amp;`); `backslash`
+   * writes Markdown backslash escapes (`\&`), which GitHub renders as the character itself, so the raw Markdown
+   * carries no entity a reader of the source would see (GH-011). Either way no tag or entity survives.
+   */
+  html?: 'entity' | 'backslash';
+}
+
 /** Escape for inline use in GitHub-flavoured Markdown. */
-export function escapeMarkdown(input: string, maxLength = 500): string {
+export function escapeMarkdown(input: string, maxLength = 500, opts: EscapeMarkdownOptions = {}): string {
   let s = input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/\r?\n/g, ' ');
   if (s.length > maxLength) s = s.slice(0, maxLength - 1) + '…';
-  // HTML first, so no tag or entity survives.
-  s = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  // Markdown control characters.
-  s = s.replace(/([\\`*_{}[\]()#+\-!|~])/g, '\\$1');
+  if (opts.html === 'backslash') {
+    // One pass: Markdown control characters and the HTML ones, each escaped by a backslash.
+    s = s.replace(/([\\`*_{}[\]()#+\-!|~&<>])/g, '\\$1');
+  } else {
+    // HTML first, so no tag or entity survives.
+    s = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    // Markdown control characters.
+    s = s.replace(/([\\`*_{}[\]()#+\-!|~])/g, '\\$1');
+  }
   // Mentions and issue references must not notify or link.
   s = s.replace(/@/g, '@' + ZERO_WIDTH).replace(/\\#(?=\d)/g, '\\#' + ZERO_WIDTH);
   // Bare URLs must not auto-link.

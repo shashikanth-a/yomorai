@@ -8,3 +8,4 @@ export * from './text.ts';
 export * from './html.ts';
 export * from './status.ts';
 export * from './onboarding.ts';
+export * from './wording.ts';

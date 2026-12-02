@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 241
+count: 242
 critical: 85
 requirements:
   - id: AUDIT-001
@@ -1701,6 +1701,8 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[GH-003]"
     tasks:
+      - "1.1"
+      - "1.3"
       - "14.2"
       - "17.3"
   - id: GH-004
@@ -1876,6 +1878,49 @@ requirements:
       - "5.3"
       - "5.4"
       - "5.5"
+  - id: GH-011
+    title: Comment and check texts read cleanly
+    capability: github-reporting
+    critical: false
+    statement: "Text Yomorai writes to GitHub (the comment, every check run's title, summary and text, and the status comment) SHALL read as plain prose: author and model text without its markup, character references decoded once and no escape shown; finding ids only as links to their evidence when a dashboard URL is known, and no intent id or internal rule name in sight; elements named by what they are; a verdict nothing below contradicts; each reason said once. GH-003 SHALL still hold."
+    spec: openspec/changes/comment-polish/specs/github-reporting/spec.md
+    acceptance:
+      - Author Markdown in a quote
+      - A character reference in model text
+      - Hostile text
+      - Finding ids
+      - An element without text or role
+      - The verdict and what the pull request does not describe
+      - An informational difference under a green verdict
+      - Routes not checked
+      - The analysis's own questions
+      - The live trial
+      - Every check text
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[GH-011]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[GH-011]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "2.1"
+      - "2.2"
+      - "2.3"
+      - "2.4"
+      - "2.5"
+      - "2.6"
+      - "2.7"
+      - "3.1"
+      - "3.2"
+      - "3.3"
+      - "3.4"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis

@@ -2,8 +2,11 @@ import type { GitHubDeploymentInfo, GitHubPort, MetadataStore } from '@yomorai/c
 import {
   CHECK_NAME,
   checkExternalId,
+  code,
   COMMENT_MARKER,
   hasStatusComment,
+  md,
+  plainAuthorText,
   renderNotReviewedCheck,
   renderCheck,
   renderPendingCheck,
@@ -16,7 +19,6 @@ import {
   UNCONFIGURED_EXTERNAL_ID,
 } from '@yomorai/reporting';
 import type { ConfigIssue, Review } from '@yomorai/schemas';
-import { escapeMarkdown } from '@yomorai/security';
 
 /**
  * The check run of a review that has no report yet (GH-001): waiting for
@@ -255,7 +257,8 @@ export const CONFIG_CHECK_ID = 'yomorai:config';
  * pull request arrives: no review is created, nothing waits for approval and nothing is spent.
  */
 export async function publishConfigCheck(github: GitHubPort, input: { repository: string; headSha: string; issues: ConfigIssue[] }): Promise<number> {
-  const lines = input.issues.map((i) => '- `' + escapeMarkdown(i.path, 120) + '`: ' + escapeMarkdown(i.message, 600));
+  // GH-011: the path in a code span (shown as written: escapes inside one would show), the message as plain words.
+  const lines = input.issues.map((i) => '- ' + code(i.path, 120) + ': ' + md(plainAuthorText(i.message), 600));
   return github.upsertCheckRun({
     repository: input.repository,
     headSha: input.headSha,

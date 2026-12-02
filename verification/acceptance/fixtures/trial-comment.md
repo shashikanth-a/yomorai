@@ -8,11 +8,11 @@ Commit `3f9c2a1` compared with production (base `9e8d7c6`)
 
 **▲ Unintended change · Low** · visual — [Home › Section \("How it works"\) › list "Paste a role Compare offers Decide"](https://3f9c2a1.offer-compass.pages.dev/#how-it-works) · [production](https://offercompass.app/#how-it-works)
 
-**Observed:** Spacing of section element changed: margin\-top 48 px → about 65 px. Seen on desktop and mobile.
+**Observed:** Spacing of the list “Paste a role Compare offers Decide” changed: margin\-top 48 px → about 65 px. Seen on desktop and mobile.
 - **AI assessment:** The extra space probably follows from the new note above it.
 - The AI thinks this matches the pull request's intent, but Yomorai couldn't confirm it: the description doesn't mention it.
 - **AI suggested action:** Confirm the larger gap above "How it works" is wanted; it is outside what the description covers.
-- [Evidence in the dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-003)
+- Evidence in the dashboard: [desktop F-003](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-003) · [mobile F-007](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-007)
 
 | Production | Preview |
 | --- | --- |
@@ -21,19 +21,20 @@ Commit `3f9c2a1` compared with production (base `9e8d7c6`)
 <details>
 <summary>Technical details</summary>
 
-Findings `F-003`, `F-007` · confidence 80% · rules `intent_ref_quote_not_found` · Selector: `body/div[1]/main/section[3]`
+Confidence 80% · rules `intent_ref_quote_not_found` · Selector: `body/div[1]/main/section[3]`
 
 </details>
 
 ### ● As intended
 
-- ● [Home › Hero \("Find the role worth moving for."\) › note "Free while in beta — every feature, no card…"](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Free%20while%20in%20beta,no%20card) · [dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-001) — Note "Free while in beta — every feature, no card…" is visible in preview and absent in production. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
-- ● [Home › Hero \("Find the role worth moving for."\) › heading "Find the role worth moving for."](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [production](https://offercompass.app/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-002) — Heading "Find the role worth moving for." moved about 38 px down. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
+- ● [Home › Hero \("Find the role worth moving for."\) › note "Free while in beta — every feature, no card…"](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Free%20while%20in%20beta,no%20card) · [dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-001) — The note “Free while in beta — every feature, no card…” appears in preview and not in production. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
+- ● [Home › Hero \("Find the role worth moving for."\) › heading "Find the role worth moving for."](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [production](https://offercompass.app/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-002) — The heading “Find the role worth moving for.” moved down about 38 px. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
 
 <details>
-<summary>Technical details</summary>
+<summary>Evidence for each viewport</summary>
 
-Findings, in order: `F-001`, `F-005` · `F-002`, `F-006`
+- Note “Free while in beta — every…”: [desktop F-001](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-001) · [mobile F-005](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-005)
+- Heading “Find the role worth moving…”: [desktop F-002](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-002) · [mobile F-006](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-006)
 
 </details>
 
@@ -52,19 +53,22 @@ Counts, each viewport separately: 0 confirmed regressions · 2 unintended change
 
 Production's commit is unknown, so differences in parts this pull request doesn't touch may come from production being older than the base. Add `readiness.buildIdPath` to production to tell them apart.
 
-- **Not planned (the pull request does not affect this route)**: `/about`, `/pricing`, `/jobs`, `/jobs/[id]`, `/blog`, `/contact`
+- **Not checked, because this pull request doesn't touch them**: `/about`, `/pricing`, `/jobs`, `/jobs/[id]`, `/blog`, `/contact`
 
 #### What this PR intends
 
 Adds a "Free while in beta" note under the hero heading.
 
-- `I-1` (expected visual change) A note "Free while in beta — every feature, no card" appears under the hero heading.
-- `I-2` (intended change) Adds scripts/build\-id.mjs, which writes the commit SHA to /build\-id at build time.
+- Expected visual change: A note "Free while in beta — every feature, no card" appears under the hero heading.
+- Intended change: Adds scripts/build\-id.mjs, which writes the commit SHA to /build\-id at build time.
 
 **◌ Uncertainty: medium**
 - Application files changed but no route could be linked to them.
 - No route is reached by the changed files.
-- Open question: Is the build\-id script meant to ship with this change?
+
+What Yomorai couldn't determine from the pull request:
+
+- Is the build\-id script meant to ship with this change?
 
 #### Run details
 
@@ -77,4 +81,4 @@ Adds a "Free while in beta" note under the hero heading.
 
 </details>
 
-[Open the review and its evidence in the dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01) · Review `rev_trial01` · generated 2026\-11\-28T16:04:11.000Z
+[Open the review and its evidence in the dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01) · Review `rev_trial01` · generated 28 Nov 2026, 16:04 UTC
