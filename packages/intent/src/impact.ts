@@ -49,7 +49,7 @@ export interface ImpactAnalysis {
    * SCEN-011: routes with a changed file in their transitive import graph; `allRoutes` says why every route
    * counts as changed (a global, configuration or unplaceable change), or is null.
    */
-  changeScope?: { allRoutes: string | null; routes: string[] };
+  changeScope?: { allRoutes: string | null; routes: string[]; global?: boolean };
 }
 
 /** Shared application state (stores, contexts): conservatively, a change there changes every route. */
@@ -298,7 +298,12 @@ export function analyzeImpact(input: ImpactInput): ImpactAnalysis {
   // changes every route. Only routes no changed file can reach are left out.
   const scopeRoutes = new Set<string>();
   let allRoutes: string | null = null;
-  const everywhere = (reason: string) => void (allRoutes ??= reason);
+  // CLASS-019: whether any of the reasons reaches every route's appearance, not only "cannot be placed".
+  let global = false;
+  const everywhere = (reason: string, reachesAll = true) => {
+    allRoutes ??= reason;
+    if (reachesAll) global = true;
+  };
   for (const change of changed) {
     const path = normalizePath(change.path);
     if (!isAppModule(path) && !isStylePath(path)) {
@@ -306,7 +311,7 @@ export function analyzeImpact(input: ImpactInput): ImpactAnalysis {
       continue;
     }
     if (!graph.has(path)) {
-      everywhere('the pull request changes ' + path + ', which the import graph cannot place');
+      everywhere('the pull request changes ' + path + ', which the import graph cannot place', false);
       continue;
     }
     if (tables.has(path)) {
@@ -326,7 +331,7 @@ export function analyzeImpact(input: ImpactInput): ImpactAnalysis {
     // Imported by a route table outside every route's own modules: part of the shell around every route.
     const shell = !owners.has(path) && [...tables].some((t) => reverse(path, true).has(t));
     if (shell) everywhere('the pull request changes ' + path + ', part of the application shell rendered around every route');
-    else if (reachedHere.length === 0) everywhere('the pull request changes ' + path + ', which no route can be traced to');
+    else if (reachedHere.length === 0) everywhere('the pull request changes ' + path + ', which no route can be traced to', false);
     else if (routes.length > 1 && reachedHere.length === routes.length && isStylePath(path)) everywhere('the pull request changes the global stylesheet ' + path);
     else for (const r of reachedHere) scopeRoutes.add(r.path);
   }
@@ -336,7 +341,7 @@ export function analyzeImpact(input: ImpactInput): ImpactAnalysis {
     (a: T, b: T): number =>
       key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
   return {
-    changeScope: { allRoutes, routes: [...scopeRoutes].sort() },
+    changeScope: { allRoutes, routes: [...scopeRoutes].sort(), global },
     affectedComponents: [...components.values()].sort(byKey((c) => c.file)),
     affectedRoutes: [...affected.values()].sort(byKey((r) => r.path)),
     dataDependencies: dataDependencies.length === 0 && unresolvedModules.size > 0 ? 'undiscoverable' : dataDependencies,

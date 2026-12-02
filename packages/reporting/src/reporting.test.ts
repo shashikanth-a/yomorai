@@ -78,6 +78,33 @@ describe('consolidated comment', () => {
     expect(body).toContain('**AI suggested action (reasoning-model-1):**');
   });
 
+  it('[CLASS-017, CLASS-018, CLASS-020] names how an intended change was linked: the verbatim text, the cause of a move, or the model and its verified quote', () => {
+    const base = sampleReport();
+    const f = base.findings[0]!;
+    const intended = (id: string, intentLink: NonNullable<(typeof f)['intentLink']>) => ({
+      ...f,
+      id,
+      classification: 'intended_change' as const,
+      severity: 'info' as const,
+      intentRef: intentLink.intentItemId,
+      intentLink,
+    });
+    const report = ReviewReport.parse({
+      ...base,
+      findings: [
+        intended('F-101', { method: 'text', intentItemId: 'I-3', quote: 'Free while in beta · No credit card', proposer: null, cause: null }),
+        intended('F-102', { method: 'consequence', intentItemId: 'I-3', quote: null, proposer: null, cause: 'O-7' }),
+        intended('F-103', { method: 'model', intentItemId: 'I-4', quote: 'one small line of muted text', proposer: '@cf/google/gemma-4-26b-a4b-it', cause: null }),
+      ],
+    });
+    const body = renderComment(report);
+    expect(body).toContain('its text appears verbatim in the pull request');
+    expect(body).toContain('Free while in beta · No credit card');
+    expect(body).toMatch(/consequence of the intended element in `O-7`/);
+    expect(body).toMatch(/link proposed by .*gemma.*, verified quote/);
+    expect(activeMarkup(body)).toEqual([]);
+  });
+
   it('[DOM-004] labels an accessibility explanation as AI assessment apart from what was observed, also when collapsed', () => {
     const finding = sampleFinding({ category: 'accessibility', classification: 'intended_change', severity: 'low' });
     const body = renderComment(sampleReport({ findings: [finding], conclusion: 'success' }));

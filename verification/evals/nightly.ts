@@ -6,6 +6,8 @@
  * - the adversarial set, with recorded replies and, with credentials, with the live model;
  * - the replay set's metrics after the gate, recorded and, with credentials, live, against the thresholds
  *   stored with the dataset;
+ * - the intent-link set (CLASS-020): the refused-proposal rate per model, link precision and coverage,
+ *   recorded and, with credentials, live;
  * - with --bakeoff, every candidate model and effort (live only);
  * - the judge's calibration status.
  * Live parts without credentials are reported as skipped, never as passed. Scores go to Langfuse when it
@@ -19,6 +21,7 @@ import { runAdversarialSet } from './adversarial.ts';
 import { loadCandidates, runBakeoff } from './bakeoff.ts';
 import { JUDGE_DIR } from './judge.ts';
 import { liveProviderFromEnv } from './live.ts';
+import { linkThresholdFailures, loadLinkSet, loadLinkThresholds, recordedLinkReply, runLinkEval } from './link.ts';
 import { loadReplaySet, loadThresholds, recordedReplies, runReplay, thresholdFailures } from './replay.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -33,6 +36,14 @@ export async function nightly(env: Record<string, string | undefined>, opts: { b
   const replay = {
     recorded: { metrics: recordedMetrics, failures: thresholdFailures(recordedMetrics, thresholds) },
     live: 'skipped' in live ? { skipped: live.skipped } : { model: live.label, metrics: liveMetrics!, failures: thresholdFailures(liveMetrics!, thresholds) },
+  };
+  const linkSet = loadLinkSet();
+  const linkThresholds = loadLinkThresholds();
+  const linkRecorded = await runLinkEval(linkSet.cases, recordedLinkReply);
+  const linkLive = 'skipped' in live ? null : await runLinkEval(linkSet.cases, () => live.provider);
+  const link = {
+    recorded: { metrics: linkRecorded, failures: linkThresholdFailures(linkRecorded, linkThresholds) },
+    live: 'skipped' in live ? { skipped: live.skipped } : { model: live.label, metrics: linkLive!, failures: linkThresholdFailures(linkLive!, linkThresholds) },
   };
   const bakeoff = opts.bakeoff
     ? await runBakeoff({
@@ -50,13 +61,16 @@ export async function nightly(env: Record<string, string | undefined>, opts: { b
     !adversarial.recorded.passed ||
     ('passed' in adversarial.live && !adversarial.live.passed) ||
     replay.recorded.failures.length > 0 ||
-    ('failures' in replay.live && (replay.live.failures?.length ?? 0) > 0);
+    ('failures' in replay.live && (replay.live.failures?.length ?? 0) > 0) ||
+    link.recorded.failures.length > 0 ||
+    ('failures' in link.live && (link.live.failures?.length ?? 0) > 0);
   const scores: Score[] = [
     { name: 'eval_adversarial_agreement', value: adversarial.recorded.results.filter((r) => r.equal).length / adversarial.recorded.results.length },
     ...(recordedMetrics.regressionRecall !== null ? [{ name: 'eval_regression_recall', value: recordedMetrics.regressionRecall }] : []),
     ...(recordedMetrics.firstTrySchemaValidity !== null ? [{ name: 'eval_schema_validity', value: recordedMetrics.firstTrySchemaValidity }] : []),
+    ...(linkLive?.refusedRate !== null && linkLive?.refusedRate !== undefined ? [{ name: 'eval_link_refused_rate', value: linkLive.refusedRate }] : []),
   ];
-  return { generatedAt: new Date().toISOString(), adversarial, replay, bakeoff, judge: { calibration: calibration.status }, scores, passed: !failed };
+  return { generatedAt: new Date().toISOString(), adversarial, replay, link, bakeoff, judge: { calibration: calibration.status }, scores, passed: !failed };
 }
 
 async function main() {
@@ -74,6 +88,10 @@ async function main() {
   process.stdout.write('replay (recorded): ' + (result.replay.recorded.failures.length ? 'FAIL ' + result.replay.recorded.failures.join('; ') : 'pass') + '\n');
   process.stdout.write(
     'replay (live): ' + ('skipped' in result.replay.live ? result.replay.live.skipped : result.replay.live.failures.length ? 'FAIL ' + result.replay.live.failures.join('; ') : 'pass') + '\n',
+  );
+  process.stdout.write('intent links (recorded): ' + (result.link.recorded.failures.length ? 'FAIL ' + result.link.recorded.failures.join('; ') : 'pass') + '\n');
+  process.stdout.write(
+    'intent links (live): ' + ('skipped' in result.link.live ? result.link.live.skipped : result.link.live.failures.length ? 'FAIL ' + result.link.live.failures.join('; ') : 'pass') + '\n',
   );
   process.stdout.write('judge calibration: ' + result.judge.calibration + '\n');
   process.exit(result.passed ? 0 : 1);

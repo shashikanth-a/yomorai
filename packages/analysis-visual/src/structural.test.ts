@@ -27,6 +27,32 @@ describe('structuralSignals', () => {
     expect(drafts[0]!.facts).toMatchObject({ dx: 0, dy: 40, affectedDescendants: 2 });
   });
 
+  it('[CLASS-017, CLASS-018] an added element records its whole text, where it sits and its vertical space; a moved one where it sits in both documents', () => {
+    const hero = (note: boolean, up: number): NodeSpec[] => [
+      { tag: 'div', path: 'body/div[1]', box: { x: 20, y: 200 - up, width: 300, height: 100 + up } },
+      { tag: 'a', parent: 1, depth: 2, role: 'link', name: 'Start', text: 'Start', interactive: true, path: 'body/div[1]/a[1]', box: { x: 20, y: 200 - up, width: 100, height: 40 } },
+      ...(note
+        ? [
+            {
+              tag: 'p',
+              parent: 1,
+              depth: 2,
+              path: 'body/div[1]/p[1]',
+              text: 'Free while',
+              styles: { 'margin-top': '16px', 'margin-bottom': '0px' },
+              box: { x: 20, y: 256, width: 300, height: 21.69 },
+            },
+            { tag: 'span', parent: 3, depth: 3, path: 'body/div[1]/p[1]/span[1]', text: 'in beta', box: { x: 100, y: 256, width: 60, height: 21.69 } },
+          ]
+        : []),
+    ];
+    const drafts = signals(hero(false, 0), hero(true, 37.69));
+    const added = drafts.find((d) => d.kind === 'added_element')!;
+    expect(added.facts).toMatchObject({ text: 'Free while', subtreeText: 'Free while in beta', path: 'body/div[1]/p[1]', index: 3, marginTop: 16, marginBottom: 0, previewBox: { height: 21.69 } });
+    const moved = drafts.find((d) => d.kind === 'layout_shift')!;
+    expect(moved.facts).toMatchObject({ dy: -37.69, previewPath: 'body/div[1]', productionPath: 'body/div[1]', previewIndex: 1, productionIndex: 1 });
+  });
+
   it('[VISUAL-003] reports a descendant that moved differently from its ancestor on its own', () => {
     const preview = card(140);
     preview[2] = { ...preview[2]!, box: { x: 150, y: 200, width: 100, height: 40 } };

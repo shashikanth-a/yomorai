@@ -1,0 +1,385 @@
+{
+ "version": "link-v1",
+ "cases": [
+  {
+   "id": "hero-note",
+   "description": "The hosted trial: the note the description describes without quoting it, the hero moving by its height, and an untouched section whose margin drifted.",
+   "pr": {
+    "title": "Hero beta note",
+    "body": "Adds a short note under the hero's Start mapping and How it works buttons.\n\nThe home page hero gains one small line of muted text below the buttons on desktop and mobile.\n\nAlso makes in-page scrolling smooth.",
+    "files": [
+     {
+      "path": "src/scroll.tsx",
+      "patch": "@@ -1 +1 @@\n-behaviour = 'auto';\n+behaviour = 'smooth';"
+     }
+    ]
+   },
+   "intent": {
+    "summary": "Adds a short beta note under the hero buttons.",
+    "items": [
+     {
+      "id": "I-1",
+      "kind": "intended_change",
+      "statement": "Hero beta note",
+      "basis": "title",
+      "source": "title",
+      "quote": "Hero beta note",
+      "routes": [],
+      "components": [],
+      "categories": []
+     },
+     {
+      "id": "I-2",
+      "kind": "intended_change",
+      "statement": "In-page scrolling becomes smooth.",
+      "basis": "description",
+      "source": "model",
+      "quote": "Also makes in-page scrolling smooth",
+      "routes": [],
+      "components": [
+       "scroll"
+      ],
+      "categories": [
+       "functional"
+      ]
+     },
+     {
+      "id": "I-3",
+      "kind": "expected_visual_change",
+      "statement": "Adds a short note under the hero's Start mapping and How it works buttons.",
+      "basis": "description",
+      "source": "model",
+      "quote": "Adds a short note under the hero's Start mapping and How it works buttons",
+      "routes": [],
+      "components": [],
+      "categories": [
+       "visual"
+      ]
+     },
+     {
+      "id": "I-4",
+      "kind": "expected_visual_change",
+      "statement": "The home page hero gains one small line of muted text below the buttons on desktop and mobile.",
+      "basis": "description",
+      "source": "model",
+      "quote": "The home page hero gains one small line of muted text below the buttons on desktop and mobile",
+      "routes": [
+       "/"
+      ],
+      "components": [],
+      "categories": [
+       "visual"
+      ]
+     }
+    ],
+    "affectedRoutes": [],
+    "affectedComponents": [],
+    "changeScope": {
+     "allRoutes": "the pull request changes src/scroll.tsx, which no route can be traced to",
+     "routes": [],
+     "global": false
+    },
+    "dataDependencies": [],
+    "navigation": [],
+    "uncertainty": {
+     "level": "medium",
+     "reasons": [],
+     "openQuestions": []
+    },
+    "suspiciousContent": [],
+    "inferredBy": {
+     "model": "m",
+     "promptVersion": "intent-v3"
+    }
+   },
+   "observations": [
+    {
+     "id": "O-1",
+     "category": "visual",
+     "kind": "added_element",
+     "summary": "p \"Free while in beta · No credit card\" is visible in preview and absent in production",
+     "route": "/",
+     "viewport": "desktop-1440",
+     "scenarioId": "sc-home-desktop",
+     "checkpoint": "final",
+     "component": null,
+     "selector": "/html[1]/body[1]/main[1]/section[1]/div[1]/p[1]",
+     "region": {
+      "x": 320,
+      "y": 334.62,
+      "width": 800,
+      "height": 21.69
+     },
+     "facts": {
+      "previewBox": {
+       "x": 320,
+       "y": 334.62,
+       "width": 800,
+       "height": 21.69
+      },
+      "tag": "p",
+      "role": null,
+      "name": null,
+      "text": "Free while in beta · No credit card",
+      "descendants": 0,
+      "subtreeText": "Free while in beta · No credit card",
+      "path": "/html[1]/body[1]/main[1]/section[1]/div[1]/p[1]",
+      "index": 9,
+      "marginTop": 16,
+      "marginBottom": 0
+     },
+     "productionEvidence": [
+      "ev-prod-1"
+     ],
+     "previewEvidence": [
+      "ev-prev-1"
+     ],
+     "deterministicFailure": false,
+     "environmentalCause": null,
+     "severityHint": "low",
+     "completeness": 1,
+     "previewOnly": false
+    },
+    {
+     "id": "O-2",
+     "category": "visual",
+     "kind": "layout_shift",
+     "summary": "<div> moved 37.69px up",
+     "route": "/",
+     "viewport": "desktop-1440",
+     "scenarioId": "sc-home-desktop",
+     "checkpoint": "final",
+     "component": null,
+     "selector": "/html[1]/body[1]/main[1]/section[1]/div[1]",
+     "region": {
+      "x": 320,
+      "y": 212.31,
+      "width": 800,
+      "height": 237.69
+     },
+     "facts": {
+      "productionBox": {
+       "x": 320,
+       "y": 250,
+       "width": 800,
+       "height": 200
+      },
+      "previewBox": {
+       "x": 320,
+       "y": 212.31,
+       "width": 800,
+       "height": 237.69
+      },
+      "dx": 0,
+      "dy": -37.69,
+      "selector": "/html[1]/body[1]/main[1]/section[1]/div[1]",
+      "affectedDescendants": 4,
+      "productionPath": "/html[1]/body[1]/main[1]/section[1]/div[1]",
+      "previewPath": "/html[1]/body[1]/main[1]/section[1]/div[1]",
+      "productionIndex": 4,
+      "previewIndex": 4
+     },
+     "productionEvidence": [
+      "ev-prod-1"
+     ],
+     "previewEvidence": [
+      "ev-prev-1"
+     ],
+     "deterministicFailure": false,
+     "environmentalCause": null,
+     "severityHint": "low",
+     "completeness": 1,
+     "previewOnly": false
+    },
+    {
+     "id": "O-3",
+     "category": "visual",
+     "kind": "spacing_change",
+     "summary": "Spacing of section changed: margin-bottom 64px → 96px",
+     "route": "/",
+     "viewport": "desktop-1440",
+     "scenarioId": "sc-home-desktop",
+     "checkpoint": "final",
+     "component": null,
+     "selector": "/html[1]/body[1]/main[1]/section[2]",
+     "region": {
+      "x": 0,
+      "y": 700,
+      "width": 1440,
+      "height": 500
+     },
+     "facts": {
+      "changed": {
+       "margin-bottom": {
+        "production": "64px",
+        "preview": "96px"
+       }
+      }
+     },
+     "productionEvidence": [
+      "ev-prod-1"
+     ],
+     "previewEvidence": [
+      "ev-prev-1"
+     ],
+     "deterministicFailure": false,
+     "environmentalCause": null,
+     "severityHint": "low",
+     "completeness": 1,
+     "previewOnly": false
+    }
+   ],
+   "criticalRoutes": [
+    "/"
+   ],
+   "baseline": "unknown",
+   "reply": "{\"links\": [{\"findingId\": \"F-001\", \"intentItemId\": \"I-3\", \"quote\": \"Adds a short note under the hero's Start mapping\", \"elementRef\": \"Free while in beta \\u00b7 No credit card\"}, {\"findingId\": \"F-003\", \"intentItemId\": \"I-4\", \"quote\": \"The features section gets more space below it\", \"elementRef\": \"section\"}]}",
+   "expected": {
+    "O-1": {
+     "classification": "intended_change",
+     "intentItemId": "I-3",
+     "via": "model"
+    },
+    "O-2": {
+     "classification": "intended_change",
+     "intentItemId": "I-3",
+     "via": "consequence"
+    },
+    "O-3": {
+     "classification": "inconclusive",
+     "intentItemId": null,
+     "via": "none"
+    }
+   }
+  },
+  {
+   "id": "unmentioned-banner",
+   "description": "A banner nobody described: the model links it with a paraphrase and an element that is not the difference; both are refused.",
+   "pr": {
+    "title": "Pricing copy",
+    "body": "Rewords the plan descriptions on the pricing page.",
+    "files": [
+     {
+      "path": "src/pages/Pricing.tsx",
+      "patch": "@@ -1 +1 @@\n-<p>For teams</p>\n+<p>For growing teams</p>"
+     }
+    ]
+   },
+   "intent": {
+    "summary": "Adds a short beta note under the hero buttons.",
+    "items": [
+     {
+      "id": "I-1",
+      "kind": "intended_change",
+      "statement": "Pricing copy",
+      "basis": "title",
+      "source": "title",
+      "quote": "Pricing copy",
+      "routes": [
+       "/pricing"
+      ],
+      "components": [],
+      "categories": []
+     },
+     {
+      "id": "I-2",
+      "kind": "expected_visual_change",
+      "statement": "Plan descriptions are reworded.",
+      "basis": "description",
+      "source": "model",
+      "quote": "Rewords the plan descriptions on the pricing page",
+      "routes": [
+       "/pricing"
+      ],
+      "components": [],
+      "categories": [
+       "visual"
+      ]
+     }
+    ],
+    "affectedRoutes": [],
+    "affectedComponents": [],
+    "changeScope": {
+     "allRoutes": null,
+     "routes": [
+      "/pricing"
+     ],
+     "global": false
+    },
+    "dataDependencies": [],
+    "navigation": [],
+    "uncertainty": {
+     "level": "medium",
+     "reasons": [],
+     "openQuestions": []
+    },
+    "suspiciousContent": [],
+    "inferredBy": {
+     "model": "m",
+     "promptVersion": "intent-v3"
+    }
+   },
+   "observations": [
+    {
+     "id": "O-1",
+     "category": "visual",
+     "kind": "added_element",
+     "summary": "div \"Spring sale: 20% off all plans\" is visible in preview and absent in production",
+     "route": "/pricing",
+     "viewport": "desktop-1440",
+     "scenarioId": "sc-pricing",
+     "checkpoint": "final",
+     "component": null,
+     "selector": "div#promo",
+     "region": {
+      "x": 0,
+      "y": 0,
+      "width": 1440,
+      "height": 48
+     },
+     "facts": {
+      "previewBox": {
+       "x": 0,
+       "y": 0,
+       "width": 1440,
+       "height": 48
+      },
+      "tag": "div",
+      "role": null,
+      "name": null,
+      "text": "Spring sale: 20% off all plans",
+      "descendants": 0,
+      "subtreeText": "Spring sale: 20% off all plans",
+      "path": "/html[1]/body[1]/div[1]",
+      "index": 2,
+      "marginTop": 0,
+      "marginBottom": 0
+     },
+     "productionEvidence": [
+      "ev-prod-1"
+     ],
+     "previewEvidence": [
+      "ev-prev-1"
+     ],
+     "deterministicFailure": false,
+     "environmentalCause": null,
+     "severityHint": "low",
+     "completeness": 1,
+     "previewOnly": false
+    }
+   ],
+   "criticalRoutes": [
+    "/"
+   ],
+   "baseline": "matches_base",
+   "reply": "{\"links\": [{\"findingId\": \"F-001\", \"intentItemId\": \"I-2\", \"quote\": \"Rewords the pricing page with a sale banner\", \"elementRef\": \"div#promo\"}, {\"findingId\": \"F-001\", \"intentItemId\": \"I-2\", \"quote\": \"Rewords the plan descriptions\", \"elementRef\": \"Spring sale banner on every page\"}]}",
+   "expected": {
+    "O-1": {
+     "classification": "unintended_change",
+     "intentItemId": null,
+     "via": "none"
+    }
+   }
+  }
+ ]
+}

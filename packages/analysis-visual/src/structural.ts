@@ -42,6 +42,16 @@ const stripOrigin = (url: string): string => url.replace(/https?:\/\/[^/\s,]+/g,
 const stripHashes = (url: string): string => url.replace(/[0-9a-f]{8,}/gi, '#').replace(/([._-])[A-Za-z0-9_-]{8,}(?=\.[a-z0-9]+(?:[?\s,]|$))/g, '$1#');
 
 const px = (n: number): number => Math.round(n * 100) / 100;
+/** A computed length in CSS pixels (`16px`), or null when it was not captured or is not in pixels. */
+const pxValue = (v: string | undefined): number | null => {
+  const m = v === undefined ? null : /^(-?\d+(?:\.\d+)?)px$/.exec(v.trim());
+  return m ? Number(m[1]) : null;
+};
+/** Own text of an element and of the listed descendants, in document order, whitespace-collapsed and capped. */
+function subtreeText(top: DomNode, descendantIds: number[], byId: Map<number, DomNode>): string {
+  const parts = [top, ...[...descendantIds].sort((a, b) => a - b).map((d) => byId.get(d))].map((x) => x?.text.trim() ?? '').filter((t) => t !== '');
+  return parts.join(' ').replace(/\s+/g, ' ').slice(0, 500);
+}
 const paintable = (n: DomNode): n is DomNode & { box: Box } => n.visible && n.box !== null && n.box.width > 0 && n.box.height > 0;
 const overlaps = (a: Box, b: Box): Box | null => {
   const i = intersection(a, b);
@@ -111,7 +121,20 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
       region: b.box,
       boxes: [a.box, b.box],
       summary: `${describeNode(b)} moved ${direction}`,
-      facts: { productionBox: a.box, previewBox: b.box, dx: m.dx, dy: m.dy, selector: selectorFor(b), affectedDescendants: carried.get(a.id) ?? 0 },
+      // CLASS-018: where the moved element sits in each document (path and document-order index), so a
+      // displacement can be traced to an element added before it or inside it.
+      facts: {
+        productionBox: a.box,
+        previewBox: b.box,
+        dx: m.dx,
+        dy: m.dy,
+        selector: selectorFor(b),
+        affectedDescendants: carried.get(a.id) ?? 0,
+        productionPath: a.path,
+        previewPath: b.path,
+        productionIndex: a.id,
+        previewIndex: b.id,
+      },
     });
   }
 
@@ -124,6 +147,7 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
       }),
     );
     const descendants = new Map<number, number>();
+    const members = new Map<number, number[]>();
     const tops: number[] = [];
     for (const id of set) {
       const n = byId.get(id);
@@ -136,7 +160,10 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
         current = byId.get(current)?.parent ?? null;
       }
       if (top === null) tops.push(id);
-      else descendants.set(top, (descendants.get(top) ?? 0) + 1);
+      else {
+        descendants.set(top, (descendants.get(top) ?? 0) + 1);
+        members.set(top, [...(members.get(top) ?? []), id]);
+      }
     }
     for (const id of tops) {
       const n = byId.get(id);
@@ -150,7 +177,23 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
         region: n.box,
         boxes: [n.box],
         summary: `${describeNode(n)} is visible in ${missing ? 'production' : 'preview'} and absent in ${missing ? 'preview' : 'production'}`,
-        facts: { [missing ? 'productionBox' : 'previewBox']: n.box, tag: n.tag, role: n.role, name: n.name, text: n.text, descendants: descendants.get(id) ?? 0 },
+        facts: {
+          [missing ? 'productionBox' : 'previewBox']: n.box,
+          tag: n.tag,
+          role: n.role,
+          name: n.name,
+          text: n.text,
+          descendants: descendants.get(id) ?? 0,
+          // CLASS-017: the text of the whole added or removed subtree, in document order, so a note wrapped in
+          // a container is still found by its words.
+          subtreeText: subtreeText(n, members.get(id) ?? [], byId),
+          // CLASS-018: where the element sits (path, document-order index) and the vertical space it takes,
+          // with its margins when they were captured, in the snapshot it exists in.
+          path: n.path,
+          index: n.id,
+          marginTop: pxValue(n.styles['margin-top']),
+          marginBottom: pxValue(n.styles['margin-bottom']),
+        },
       });
     }
     return set;

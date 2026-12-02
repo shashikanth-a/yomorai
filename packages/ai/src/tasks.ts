@@ -1,9 +1,11 @@
 import { MIN_MODEL_QUOTE_CHARS, quoteLength, quoteOrigin, type ModelProvider, type ModelRequest } from '@yomorai/core';
 import {
   ClassificationModelOutput,
+  IntentLinkModelOutput,
   IntentModelOutput,
   VisualModelOutput,
   type ClassificationProposal,
+  type IntentLinkProposal,
   type IntentRecord,
   type Observation,
   type PullRequestInfo,
@@ -11,7 +13,7 @@ import {
 } from '@yomorai/schemas';
 import type { Redactor } from '@yomorai/security';
 import type { Span } from '@yomorai/telemetry';
-import { delimit, projectIntent, projectObservation, projectPullRequest, UNTRUSTED_PREAMBLE } from './privacy.ts';
+import { delimit, projectIntent, projectIntentForLink, projectLinkCandidate, projectObservation, projectPullRequest, UNTRUSTED_PREAMBLE } from './privacy.ts';
 import type { CallProfileRecord, CallSite } from '@yomorai/schemas';
 import { completeJson, type CallHooks, type CallTarget, type CompleteJsonOptions, type ModelIoRecord, type Retention } from './structured.ts';
 
@@ -22,7 +24,7 @@ import { completeJson, type CallHooks, type CallTarget, type CompleteJsonOptions
  */
 
 /** `classify-v2`: the classifier no longer receives visual descriptions (VISUAL-008). */
-export const PROMPT_VERSIONS = { intent: 'intent-v3', visual: 'visual-v1', classify: 'classify-v2' } as const;
+export const PROMPT_VERSIONS = { intent: 'intent-v3', visual: 'visual-v1', classify: 'classify-v2', intent_link: 'intent-link-v1' } as const;
 
 export interface TaskContext {
   provider: ModelProvider;
@@ -323,3 +325,61 @@ export async function proposeClassifications(
 
 /** Why a batch's observations were decided without an assessment. */
 export type FailedReason = 'invalid_model_output' | 'model_output_truncated' | 'model_refused';
+
+/* ------------------------------------------------------------ intent link */
+
+/** CLASS-020: one difference the deterministic steps left unlinked, with the finding id the model answers with. */
+export interface LinkCandidate {
+  findingId: string;
+  observation: Observation;
+}
+
+/**
+ * CLASS-020: ask for links from the differences of ONE scenario to intent items. The model sees the
+ * allowlisted projections only (`projectLinkCandidate`, `projectIntentForLink`), as delimited data, and the
+ * whole request passes the redactor in `completeJson` (MODEL-004). What it returns is a proposal: code
+ * verifies every quote and element before a link counts.
+ */
+export function linkRequest(input: { candidates: LinkCandidate[]; intent: IntentRecord }, maxOutputTokens: number): ModelRequest {
+  const task = [
+    'TASK: for each observed difference, say whether one intent item of the pull request calls for exactly this difference.',
+    'Return a JSON object: {"links": [{"findingId": string, "intentItemId": string, "quote": string, "elementRef": string}]}.',
+    'Rules:',
+    '- Link a difference only when an item clearly describes this element changing. Leave every other difference out; an empty list is a valid answer.',
+    '- "quote" is copied character for character from that item\'s "quote" (at least three words). Never paraphrase, never join separate passages, never quote the statement.',
+    '- "elementRef" is the difference\'s "selector" exactly as given, or words copied exactly from the element\'s own text in its facts.',
+    '- Your links are checked by fixed rules: a quote or element that is not found verbatim is discarded.',
+  ].join('\n');
+  return {
+    system: system(task),
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: delimit('stated_intent', projectIntentForLink(input.intent)) },
+          {
+            type: 'text',
+            text: delimit(
+              'observed_differences',
+              input.candidates.map((c) => projectLinkCandidate(c.findingId, c.observation)),
+            ),
+          },
+        ],
+      },
+    ],
+    json: true,
+    maxOutputTokens,
+  };
+}
+
+/** CLASS-020: one call for one scenario's unlinked differences. The result is a proposal and nothing more. */
+export async function proposeIntentLinks(ctx: TaskContext, input: { candidates: LinkCandidate[]; intent: IntentRecord }): Promise<TaskResult<IntentLinkProposal[]>> {
+  const r = await completeJson({
+    ...callOptions(ctx, 'intent_link'),
+    task: 'propose intent links',
+    promptVersion: PROMPT_VERSIONS.intent_link,
+    request: linkRequest(input, contextProfile(ctx, 'intent_link').maxOutputTokens),
+    schema: IntentLinkModelOutput,
+  });
+  return { value: r.value.links, io: r.io };
+}

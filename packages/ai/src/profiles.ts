@@ -17,7 +17,8 @@ import { DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor, type Ca
  * so the counts include any reasoning. The earlier limits, sized from the golden variants' recorded fixture
  * replies (intent 256, classification 1,088), cut off every live intent reply. A reply cut off by a limit
  * is repaired once with double the limit (MODEL-009). Drafting and judging are not measured yet and keep
- * a conservative limit.
+ * a conservative limit. The intent linker (CLASS-020) is not measured yet: its reply is a short list of
+ * links with quotes, so it keeps a small limit.
  */
 export const MEASURED_OUTPUT_TOKENS: Record<CallSite, { p95: number | null; limit: number }> = {
   intent: { p95: 773, limit: 1216 },
@@ -28,14 +29,15 @@ export const MEASURED_OUTPUT_TOKENS: Record<CallSite, { p95: number | null; limi
   visual: { p95: 2495, limit: 3776 },
   draft: { p95: null, limit: 2000 },
   judge: { p95: null, limit: 1024 },
+  intent_link: { p95: null, limit: 512 },
 };
 
 /** Generous per-call timeouts: a call that hangs is cut off, a slow one is not. */
-const TIMEOUT_MS: Record<CallSite, number> = { intent: 90_000, visual: 120_000, classify: 120_000, draft: 90_000, judge: 120_000, repair: 120_000, fallback: 120_000 };
+const TIMEOUT_MS: Record<CallSite, number> = { intent: 90_000, visual: 120_000, classify: 120_000, draft: 90_000, judge: 120_000, repair: 120_000, fallback: 120_000, intent_link: 60_000 };
 
 /** The role whose model a call site uses. */
-export function roleFor(site: CallSite): 'visual' | 'reasoning' | 'judge' {
-  return site === 'visual' ? 'visual' : site === 'judge' ? 'judge' : 'reasoning';
+export function roleFor(site: CallSite): 'visual' | 'reasoning' | 'judge' | 'linker' {
+  return site === 'visual' ? 'visual' : site === 'judge' ? 'judge' : site === 'intent_link' ? 'linker' : 'reasoning';
 }
 
 /** The resolved profile of a call site for a model (MODEL-014). */
@@ -64,10 +66,12 @@ const role = (model: string): ModelRole => ({ provider: 'workers-ai', model });
  * MODEL-015: the Workers AI models used when a repository configures none. To be confirmed or replaced by
  * the bake-off (VERIFY-015); `confirmedBy` names the bake-off report that confirmed them, null until then.
  */
-export const PLAN_DEFAULTS: Record<AccountPlan, { visual: ModelRole; reasoning: ModelRole; judge: { provider: 'workers-ai'; model: string }; confirmedBy: string | null }> = {
+export const PLAN_DEFAULTS: Record<AccountPlan, { visual: ModelRole; reasoning: ModelRole; linker: ModelRole; judge: { provider: 'workers-ai'; model: string }; confirmedBy: string | null }> = {
   free: {
     visual: role('@cf/google/gemma-4-26b-a4b-it'),
     reasoning: role('@cf/qwen/qwen3.8-27b'),
+    // CLASS-020: a fast, cheap model ($0.10 / $0.30 per million tokens, about $0.0004 a call); it only proposes.
+    linker: role('@cf/google/gemma-4-26b-a4b-it'),
     // Temporary: shares the describer's family, so its scores on visual descriptions are advisory (VERIFY-012).
     judge: { provider: 'workers-ai', model: '@cf/google/gemma-4-26b-a4b-it' },
     confirmedBy: null,
@@ -75,6 +79,7 @@ export const PLAN_DEFAULTS: Record<AccountPlan, { visual: ModelRole; reasoning: 
   paid: {
     visual: role('@cf/qwen/qwen3.8-27b'),
     reasoning: role('@cf/zai-org/glm-5.3'),
+    linker: role('@cf/google/gemma-4-26b-a4b-it'),
     judge: { provider: 'workers-ai', model: '@cf/deepseek-ai/deepseek-v4.1-flash-1017' },
     confirmedBy: null,
   },
@@ -84,7 +89,7 @@ export const PLAN_DEFAULTS: Record<AccountPlan, { visual: ModelRole; reasoning: 
 export function withPlanDefaults(models: RepoConfig['models'], plan: AccountPlan | null): RepoConfig['models'] {
   if (!plan || models.visual || models.reasoning) return models;
   const d = PLAN_DEFAULTS[plan];
-  return { ...models, visual: d.visual, reasoning: d.reasoning, judge: models.judge ?? d.judge };
+  return { ...models, visual: d.visual, reasoning: d.reasoning, linker: models.linker ?? d.linker, judge: models.judge ?? d.judge };
 }
 
 /** Facts the defaults rely on, for `doctor` and the documentation. */

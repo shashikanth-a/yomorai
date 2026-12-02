@@ -331,13 +331,14 @@ export async function modelsFromConfig(
   config: RepoConfig,
   io: Pick<Io, 'env' | 'fetch'>,
   notes: string[],
-): Promise<{ models: { visual: ModelProvider | null; reasoning: ModelProvider | null }; secretValues: string[] }> {
-  const models: { visual: ModelProvider | null; reasoning: ModelProvider | null } = { visual: null, reasoning: null };
+): Promise<{ models: { visual: ModelProvider | null; reasoning: ModelProvider | null; linker: ModelProvider | null }; secretValues: string[] }> {
+  const models: { visual: ModelProvider | null; reasoning: ModelProvider | null; linker: ModelProvider | null } = { visual: null, reasoning: null, linker: null };
   const secretValues: string[] = [];
-  for (const name of ['visual', 'reasoning'] as const) {
+  for (const name of ['visual', 'reasoning', 'linker'] as const) {
     const role = config.models[name];
     if (!role) {
-      notes.push('No ' + name + ' model is configured.');
+      // CLASS-020: the linker is optional; its absence only means no model proposes intent links.
+      if (name !== 'linker') notes.push('No ' + name + ' model is configured.');
       continue;
     }
     const key = MODEL_KEY(role);

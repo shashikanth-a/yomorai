@@ -90,6 +90,25 @@ export function projectIntent(intent: IntentRecord) {
   };
 }
 
+/**
+ * CLASS-020: what the linker may see of an intent: each item's id, kind, statement, routes and its quote
+ * (text of the pull request itself, which the linker must copy from). Nothing else of the record.
+ */
+export function projectIntentForLink(intent: IntentRecord) {
+  return {
+    items: intent.items.map((i) => ({ id: i.id, kind: i.kind, statement: clip(i.statement, 300), quote: i.quote === null ? null : clip(i.quote, 500), routes: i.routes })),
+  };
+}
+
+/**
+ * CLASS-020: what the linker may see of a difference: the finding id it answers with, and the allowlisted
+ * observation projection (kind, summary, route, selector, measured facts), never evidence contents.
+ */
+export function projectLinkCandidate(findingId: string, o: Observation) {
+  const { id: _id, productionEvidence: _p, previewEvidence: _v, ...rest } = projectObservation(o);
+  return { findingId, ...rest };
+}
+
 /* ------------------------------------------------------------- delimiting */
 
 const nonce = (): string => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('');

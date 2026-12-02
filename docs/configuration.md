@@ -108,7 +108,7 @@ Everything else has a default, shown in the tables below.
 
 _Generated from `packages/schemas/src/config.ts`. Do not edit this block by hand; run `tsx docs/scripts/generate-config-reference.ts`._
 
-Notation: `[]` is an item of a list, `<name>` an entry of a map, `<env>` is `production` or `preview`, `<role>` is `visual` or `reasoning`. A key marked **required** has no default; every other key may be left out. Unknown top-level keys are rejected.
+Notation: `[]` is an item of a list, `<name>` an entry of a map, `<env>` is `production` or `preview`, `<role>` is `visual`, `reasoning` or `linker`. A key marked **required** has no default; every other key may be left out. Unknown top-level keys are rejected.
 
 Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-Z a-z 0-9 _ . : -`; `date` is `YYYY-MM-DD`; `URL` is an absolute URL.
 
@@ -281,13 +281,13 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `models` | object |  | Optional models. Without any, findings rest on deterministic analysis only. |
-| `models.<role>` | object |  | One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications. |
+| `models.<role>` | object |  | One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications; `linker` proposes links from differences still unlinked after the deterministic steps to intent items, each with a verbatim quote that code verifies before the link counts (call site `intent_link`, at most one call per scenario, reserved against `budgets.perReviewUsd`). With a plan default, `linker` is `@cf/google/gemma-4-26b-a4b-it` on Workers AI. |
 | `models.<role>.provider` | `"workers-ai"` \| `"deepseek"` \| `"openai-compatible"` | required | Which adapter talks to the model. |
 | `models.<role>.model` | string | required | The provider's model identifier. There is no default: `yomorai doctor` checks that it exists. |
 | `models.<role>.endpoint` | URL |  | Base URL of the API. Required for `openai-compatible`; optional for the others. |
 | `models.<role>.apiKeySecret` | string matching `^[A-Z][A-Z0-9_]*$` |  | Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`. |
 | `models.<role>.maxOutputTokens` | integer 64–32000 |  | Upper limit of generated tokens per call of this role; a call profile's limit (`models.profiles`) takes precedence. |
-| `models.<role>.fallback` | object |  | A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it. |
+| `models.<role>.fallback` | object |  | A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it. Not used for `linker`: a link it cannot propose is an evidence gap. |
 | `models.<role>.fallback.provider` | `"workers-ai"` \| `"deepseek"` \| `"openai-compatible"` | required | Which adapter talks to the fallback model. |
 | `models.<role>.fallback.model` | string | required | The fallback model's identifier. It needs a price (`budgets.prices`) like any other. |
 | `models.<role>.fallback.endpoint` | URL |  | Base URL of the fallback model's API. |
@@ -300,7 +300,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `models.retention` | `"full"` \| `"metadata_only"` \| `"none"` | `"metadata_only"` | What is kept of each model call: prompts and responses (`full`), only model, token counts and outcome (`metadata_only`), or nothing (`none`). |
 | `models.maxRetries` | integer 0–3 | `1` | How often a model call is repeated after output that fails validation. After that the output is discarded and the review continues without it. |
 | `models.maxConcurrentCalls` | integer 1–8 | `3` | Independent model calls of one role (classification batches) in flight at once. Results are the same as one after another; each call is reserved and recorded on its own. |
-| `models.profiles` | map | `{}` | How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output) and `fallback`. Anything left out uses the defaults, which favour speed. |
+| `models.profiles` | map | `{}` | How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output), `fallback` and `intent_link` (the linker; default output limit 512 tokens). Anything left out uses the defaults, which favour speed. |
 | `models.profiles.<name>` | object |  | The settings of one call site. |
 | `models.profiles.<name>.effort` | string matching `^[a-z]+$` |  | Reasoning effort as the model documents it, e.g. `low` for `@cf/qwen/qwen3.8-27b` or `none` for `@cf/google/gemma-4-26b-a4b-it`; `none` for a model without reasoning control. A value the model does not document is a configuration error. Default: the lowest documented effort. |
 | `models.profiles.<name>.maxOutputTokens` | integer 64–32000 |  | Output limit of the call. Default: about 1.5 times the measured 95th percentile for the call site. A reply cut off by it is repaired once with double the limit. |

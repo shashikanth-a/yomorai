@@ -3,6 +3,7 @@ import { PLAN_DEFAULTS } from '@yomorai/ai';
 import { loadAdversarialSet } from '../evals/adversarial.ts';
 import { assertMayBecomeDefault, candidateListProblems, entryOf, loadCandidates, runBakeoff } from '../evals/bakeoff.ts';
 import { calibrate, cohensKappa, judgeAdmission, loadLabels, loadRubric, recordJudgeScore } from '../evals/judge.ts';
+import { linkThresholdFailures, loadLinkSet, loadLinkThresholds, recordedLinkReply, runLinkEval } from '../evals/link.ts';
 import { liveProviderFromEnv } from '../evals/live.ts';
 import { nightly } from '../evals/nightly.ts';
 import { loadReplaySet, loadThresholds, recordedReplies, runReplay, thresholdFailures } from '../evals/replay.ts';
@@ -57,10 +58,28 @@ describe('evaluations', () => {
     expect(thresholdFailures(m, { ...t, lastRelease: { regressionRecall: 1.01 } }).join()).toContain('last release');
   });
 
+  it('[CLASS-020, VERIFY-011] the intent-link set measures the refused-proposal rate per model; every accepted link is an expected one', async () => {
+    const set = loadLinkSet();
+    expect(set.version).toBe('link-v1');
+    expect(set.cases.map((c) => c.id)).toEqual(['hero-note', 'unmentioned-banner']);
+    const m = await runLinkEval(set.cases, recordedLinkReply);
+    expect(m.calls).toBe(2);
+    expect(m).toMatchObject({ proposals: 4, refused: 3, refusedRate: 0.75, linkPrecision: 1, intentCoverage: 1, mismatches: [] });
+    expect(m.perModel).toEqual({ 'recorded-link-replies': { proposals: 4, refused: 3, refusedRate: 0.75 } });
+    expect(m.reasons).toEqual({ quote_not_in_intent_item: 2, element_not_in_finding: 1 });
+    const t = loadLinkThresholds();
+    expect(linkThresholdFailures(m, t)).toEqual([]);
+    // A single accepted link that was not expected fails the run, whatever else improves.
+    expect(linkThresholdFailures({ ...m, linkPrecision: 0.99 }, t)).toEqual(['linkPrecision 0.990 < 1']);
+    expect(linkThresholdFailures({ ...m, refusedRate: 0.9 }, t)).toEqual(['refusedRate 0.900 > 0.8']);
+  });
+
   it('[VERIFY-011] without model credentials the nightly live part is reported as skipped, never passed, and the replay metrics still run', async () => {
     const r = await nightly({});
     expect(r.replay.live).toEqual({ skipped: expect.stringMatching(/^skipped: no model credentials/) });
     expect(r.adversarial.live).toEqual({ skipped: expect.stringMatching(/^skipped/) });
+    expect(r.link.live).toEqual({ skipped: expect.stringMatching(/^skipped/) });
+    expect(r.link.recorded.failures).toEqual([]);
     expect(r.replay.recorded.metrics.calls).toBeGreaterThan(0);
     expect(r.passed).toBe(true);
     expect(liveProviderFromEnv({ YOMORAI_EVAL_BASE_URL: 'https://models.example.com/v1', YOMORAI_EVAL_API_KEY: 'k', YOMORAI_EVAL_MODEL: 'm' })).toMatchObject({ label: 'openai-compatible m' });

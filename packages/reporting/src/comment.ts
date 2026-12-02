@@ -155,12 +155,24 @@ function assessmentLines(f: Finding, caps: Caps, indent: string, withAction: boo
   return lines;
 }
 
+/**
+ * CLASS-017, CLASS-018, CLASS-020: how the intent link was established, with its evidence: the verbatim text,
+ * the intended element whose height explains a move, or the model that proposed a link and the quote code verified.
+ */
+function linkText(f: Finding, caps: Caps): string {
+  const l = f.intentLink;
+  if (!l) return '';
+  if (l.method === 'text') return ` (its text appears verbatim in the pull request${l.quote ? `: ${md('"' + l.quote + '"', caps.text)}` : ''})`;
+  if (l.method === 'consequence') return ` (a consequence of the intended element in ${code(l.cause ?? 'unknown', 64)}: the move equals its height)`;
+  return ` (link proposed by ${modelName(l.proposer ?? 'a model')}, verified quote ${md('"' + (l.quote ?? '') + '"', caps.text)})`;
+}
+
 function findingBlock(f: Finding, report: ReviewReport, opts: LinkOptions, caps: Caps): string {
   const lines = [`- ${code(f.id, 64)} · ${categoryText(f.category)} · ${where(f)} · confidence ${Math.round(f.confidence * 100)}%`];
   lines.push(`  - **Observed:** ${observed(f, caps)}`);
   lines.push(...assessmentLines(f, caps, '  ', true));
   if (!f.assessment?.explanation.trim() && f.recommendedAction.trim()) lines.push(`  - **Suggested action:** ${md(f.recommendedAction, caps.text)}`);
-  if (f.intentRef !== 'none') lines.push(`  - Related intent: ${code(f.intentRef, 64)}`);
+  if (f.intentRef !== 'none') lines.push(`  - Related intent: ${code(f.intentRef, 64)}${linkText(f, caps)}`);
   if (f.evidenceCompleteness < 1) lines.push(`  - Evidence completeness: ${Math.round(f.evidenceCompleteness * 100)}%`);
   const url = findingLink(report.reviewId, f.id, opts);
   if (url) lines.push(`  - ${link('Evidence in the dashboard', url)}`);
@@ -171,6 +183,8 @@ function collapsedBlock(f: Finding, caps: Caps): string {
   const c = classificationLabel(f.classification);
   const lines = [`- ${c.glyph} ${c.label} · ${severityLabel(f.severity)} · ${categoryText(f.category)} · ${code(f.id, 64)} · ${where(f)} — **Observed:** ${observed(f, caps)}`];
   lines.push(...assessmentLines(f, caps, '  ', false));
+  // An intended change linked without the classifier's citation says by what (CLASS-017, CLASS-018, CLASS-020).
+  if (f.intentLink && f.intentRef !== 'none') lines.push(`  - Related intent: ${code(f.intentRef, 64)}${linkText(f, caps)}`);
   return lines.join('\n');
 }
 
