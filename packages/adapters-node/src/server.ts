@@ -19,7 +19,7 @@ import {
   type TestExportResponse,
 } from '@yomorai/schemas';
 import { exportCandidates } from '@yomorai/testgen';
-import type { LocalEngine } from './local.ts';
+import { readLocalSource, type LocalEngine } from './local.ts';
 
 /**
  * The HTTP API on this machine, over a `LocalEngine` (`yomorai serve`). It
@@ -46,6 +46,12 @@ export interface LocalServerOptions {
   api?: ApiOptions;
   /** How often the coordinator is polled for changes while someone is listening. Default 250 ms. */
   pollMs?: number;
+  /**
+   * CLI-010: repositories whose reviews this data directory holds from before local reviews were named after
+   * the repository (`local/review`). Those that have stored reviews are listed beside the served repository,
+   * read-only: their reviews stay readable, nothing new runs under them.
+   */
+  readOnlyRepositories?: string[];
 }
 
 export interface LocalServer {
@@ -138,6 +144,30 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
   };
   const only = (name: string): void => {
     if (name !== repository) throw new YomoraiError('not_found', 'This server serves ' + repository + ' only.');
+  };
+
+  // CLI-010: earlier repositories with stored reviews, served read-only from the store.
+  const archived: string[] = [];
+  for (const name of o.readOnlyRepositories ?? []) {
+    if (name !== repository && !archived.includes(name) && (await engine.store.listReviews({ repository: name, limit: 1 })).items.length > 0) archived.push(name);
+  }
+  const readOnly = (name: string): CoordinatorFacade => {
+    const refused = { ok: false as const, reason: 'read_only' };
+    return {
+      getReview: async (id) => {
+        const review = await engine.store.getReview(id);
+        return review && review.target.repository === name ? review : null;
+      },
+      listReviews: async (prNumber) => (await engine.store.listReviews({ repository: name, ...(prNumber === undefined ? {} : { prNumber }), limit: 100 })).items,
+      currentReview: async () => null,
+      getPr: async () => null,
+      minApproverPermission: async () => 'admin',
+      approve: async () => ({ ok: false, reason: 'insufficient_permission', message: name + ' is kept read-only on this server.' }),
+      revoke: async () => refused,
+      cancel: async () => refused,
+      requestReview: async () => refused,
+      resumeFromHumanAuth: async () => refused,
+    };
   };
 
   async function pullRequestFor(prNumber: number): Promise<PullRequestInfo | null> {
@@ -282,9 +312,10 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
       const presented = header.startsWith('Bearer ') ? header.slice(7).trim() : cookieOf(request, COOKIE);
       return presented && same(presented, token) ? { login: actor, avatarUrl: null, via: 'local' } : null;
     },
-    permissionFor: async (_identity, name) => (name === repository ? 'admin' : 'none'),
-    repositories: async () => [repository],
+    permissionFor: async (_identity, name) => (name === repository ? 'admin' : archived.includes(name) ? 'read' : 'none'),
+    repositories: async () => [repository, ...archived],
     coordinator: (name) => {
+      if (archived.includes(name)) return readOnly(name);
       only(name);
       return facade;
     },
@@ -317,7 +348,7 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
       ];
     },
     repositoryInfo: async () => ({ isOrgRepo: engine.coordinator.snapshot().isOrgRepo, defaultBranch: null }),
-    loadConfig: (name) => (name === repository ? engine.store.getConfig(repository) : Promise.resolve(null)),
+    loadConfig: (name) => (name === repository || archived.includes(name) ? engine.store.getConfig(name) : Promise.resolve(null)),
     async saveConfig(name, loaded, author) {
       only(name);
       await engine.store.saveConfig(repository, loaded.version, loaded.config, author);
@@ -329,6 +360,7 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
       return keyHex ? { keyHex, keyVersion: (await engine.deps.secrets.get('YOMORAI_PROFILE_KEY_VERSION')) ?? 'v1' } : null;
     },
     pullRequest: (name, prNumber) => (name === repository ? pullRequestFor(prNumber) : Promise.resolve(null)),
+    reviewSource: (review) => readLocalSource(engine.store, review.id),
   };
 
   const api = createApi(host, o.api);

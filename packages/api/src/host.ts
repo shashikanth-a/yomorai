@@ -1,6 +1,7 @@
 import type { ApproveResult, BlobStore, Clock, IdGenerator, LoadedConfig, MetadataStore, OpResult, PrState, PullRequestSnapshot } from '@yomorai/core';
 import type {
   Approval,
+  LocalSource,
   Permission,
   PullRequestInfo,
   RepoConfig,
@@ -115,6 +116,8 @@ export interface ApiHost {
 
   /** Title, description and changed files of a pull request, when the host can reach GitHub. */
   pullRequest?(repository: string, prNumber: number): Promise<PullRequestInfo | null>;
+  /** CLI-010: the branch and commit subject a review without a pull request was run on (local reviews). */
+  reviewSource?(review: Review): Promise<LocalSource | null>;
   /** Details of a pending human login (AUTH-002). */
   humanAuth?(repository: string, reviewId: string): Promise<ReviewDetail['humanAuth']>;
   /** GitHub webhook intake. The body is passed exactly as received; the host verifies the signature first (LIFE-009). */

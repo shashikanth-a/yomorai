@@ -58,7 +58,7 @@ export function renderText(report: ReviewReport, opts: TextOptions = {}): string
 
   out.push(paint(`Yomorai review ${plain(report.reviewId, 64)}`, 'bold'));
   out.push(
-    `${plain(target.repository, 100)}#${target.prNumber}  commit ${shortSha(plain(target.headSha, 40))}  base ${shortSha(plain(target.baseSha, 40))}  (${BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown})`,
+    `${plain(target.repository, 100)}${target.prNumber > 0 ? `#${target.prNumber}` : ''}  commit ${shortSha(plain(target.headSha, 40))}  base ${shortSha(plain(target.baseSha, 40))}  (${BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown})`,
   );
   out.push('');
   out.push(paint(`${verdict.glyph} ${verdict.headline}`, 'bold', report.conclusion === 'failure' ? 'red' : report.conclusion === 'neutral' ? 'yellow' : 'green') + ` - ${verdict.detail}`);

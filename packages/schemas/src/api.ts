@@ -102,6 +102,8 @@ export interface ReviewSummary {
   repository: string;
   prNumber: number;
   prTitle: string | null;
+  /** CLI-010: the branch a local review was run on; null for pull-request reviews. */
+  branch: string | null;
   author: string;
   headSha: string;
   baseSha: string;

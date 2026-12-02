@@ -6,7 +6,8 @@ import { createLocalEngine } from '@yomorai/adapters-node';
 import { YomoraiError } from '@yomorai/schemas';
 import { envSecrets, LOCAL_REPOSITORY, modelsFromConfig } from '../local.ts';
 import { loadLighthouse, loadLocalServer } from '../optional.ts';
-import { dataDirFor, findConfigFile, readConfigFile, readProject } from '../project.ts';
+import { localRepository } from '../git.ts';
+import { dataDirFor, findConfigFile, readConfigFile } from '../project.ts';
 import type { Ctx } from './context.ts';
 
 /**
@@ -60,7 +61,8 @@ export function registerServe(program: Command, ctx: Ctx): void {
       const notes: string[] = [];
       const picked = await modelsFromConfig(loaded.config, io, notes);
       const engine = await createLocalEngine({
-        repository: readProject(io).repository ?? LOCAL_REPOSITORY,
+        // CLI-010: the repository local reviews are recorded under (the linked project's, else the one git names).
+        repository: await localRepository(io),
         config: loaded.config,
         configVersion: loaded.version,
         dataDir: dataDirFor(io, flags.dataDir),
@@ -70,7 +72,8 @@ export function registerServe(program: Command, ctx: Ctx): void {
         secrets: envSecrets(io.env),
       });
       const staticDir = dashboardDir();
-      const server = await start({ engine, ...(port === undefined ? {} : { port }), host: flags.host, ...(staticDir ? { staticDir } : {}) });
+      // Reviews recorded as `local/review` before CLI-010 stay listed, read-only.
+      const server = await start({ engine, ...(port === undefined ? {} : { port }), host: flags.host, ...(staticDir ? { staticDir } : {}), readOnlyRepositories: [LOCAL_REPOSITORY] });
       // The token is generated for this run and shown once, to the person who started the server.
       const dashboard = staticDir ? dashboardLink(server.url, server.token) : null;
       if (!staticDir) out.err('note: The dashboard is not built in this installation; the API is available. In a clone: pnpm --filter @yomorai/web build.');

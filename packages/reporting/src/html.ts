@@ -69,7 +69,7 @@ export function renderHtml(report: ReviewReport): string {
 
   body.push(`<h1>Yomorai review</h1>`);
   body.push(
-    `<p class="muted">${e(target.repository, 200)} #${e(target.prNumber)} · commit <code>${e(shortSha(target.headSha))}</code> compared with base <code>${e(shortSha(target.baseSha))}</code> · ${e(BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown)}</p>`,
+    `<p class="muted">${e(target.repository, 200)}${target.prNumber > 0 ? ` #${e(target.prNumber)}` : ''} · commit <code>${e(shortSha(target.headSha))}</code> compared with base <code>${e(shortSha(target.baseSha))}</code> · ${e(BASELINE_TEXT[report.baseline] ?? BASELINE_TEXT.unknown)}</p>`,
   );
   body.push(`<div class="banner"><span class="label">${e(verdict.glyph)} ${e(verdict.headline)}</span> — ${e(verdict.detail)}</div>`);
   if (report.partial) {

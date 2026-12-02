@@ -5,7 +5,7 @@
  */
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import { createLogger, memorySink } from '@yomorai/telemetry';
 import { SqlMetadataStore } from '@yomorai/storage';
 import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/index.ts';
@@ -68,6 +68,42 @@ describe('the setup page in a browser (DEPLOYOPS-008)', () => {
     await page.click('button[type=submit]');
     await expect.poll(() => posts.find((p) => p.url === '/setup/app')?.status).toBe(200);
     expect(await page.content()).not.toContain('must be sent from this page');
+    await page.close();
+  }, 60_000);
+});
+
+describe('the setup token field (CLI-010)', () => {
+  /** The field's border and focus ring colours, and the page's error colour, as the browser computes them. */
+  const look = (page: Page) =>
+    page.evaluate(() => {
+      const input = document.querySelector<HTMLInputElement>('#token')!;
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--signal)';
+      document.body.append(probe);
+      const signal = getComputedStyle(probe).color;
+      probe.remove();
+      const style = getComputedStyle(input);
+      return { border: style.borderTopColor, outline: style.outlineColor, signal, focused: document.activeElement === input, invalid: input.getAttribute('aria-invalid') };
+    });
+
+  it('[CLI-010] shows no error before anything is typed, even focused; after a refused token it does', async () => {
+    const page = await browser.newPage();
+    await page.goto(base + '/setup');
+    const first = await look(page);
+    expect(first.focused).toBe(true);
+    expect(first.invalid).toBeNull();
+    expect(first.border).not.toBe(first.signal);
+    expect(first.outline).not.toBe(first.signal);
+    expect(await page.locator('[role=alert]').count()).toBe(0);
+
+    // A wrong token of the right length passes the browser's own checks and is refused by the server.
+    await page.fill('#token', 'f'.repeat(64));
+    await page.click('button[type=submit]');
+    await expect.poll(() => page.locator('[role=alert]').count()).toBe(1);
+    const refused = await look(page);
+    expect(refused.invalid).toBe('true');
+    expect(refused.border).toBe(refused.signal);
+    expect(await page.locator('#token').getAttribute('aria-describedby')).toBe('token-error');
     await page.close();
   }, 60_000);
 });

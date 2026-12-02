@@ -51,6 +51,19 @@ export const ReviewTarget = z.strictObject({
 });
 export type ReviewTarget = z.infer<typeof ReviewTarget>;
 
+/** An `owner/name` repository as GitHub spells it; also what local reviews record (CLI-010). */
+export const RepositoryName = z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/);
+
+/**
+ * CLI-010: what a local review was run on, read from git: the branch (null on a detached HEAD) and the head
+ * commit's subject (null without commits). It names the review where a pull request would; it is not intent.
+ */
+export const LocalSource = z.strictObject({
+  branch: z.string().min(1).max(255).nullable(),
+  subject: z.string().min(1).max(500).nullable(),
+});
+export type LocalSource = z.infer<typeof LocalSource>;
+
 export const Approval = z.strictObject({
   id: Id,
   headSha: Sha,

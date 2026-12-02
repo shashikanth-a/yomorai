@@ -1,5 +1,15 @@
 import type { Classification, Permission, Severity } from '@yomorai/schemas';
 
+/**
+ * CLI-010: how a review is labelled. A pull request is `#7`; a local review has no pull request (number 0)
+ * and is labelled with its branch, or `local` on a detached HEAD.
+ */
+export const prLabel = (s: { prNumber: number; branch?: string | null }): string => (s.prNumber > 0 ? '#' + s.prNumber : s.branch || 'local');
+
+/** CLI-010: the title of a review: the pull request's, or a local review's commit subject, else a plain name. */
+export const prHeading = (s: { prNumber: number; prTitle: string | null; branch?: string | null }): string =>
+  s.prTitle || (s.prNumber > 0 ? 'Pull request #' + s.prNumber : s.branch ? 'Branch ' + s.branch : 'Local review');
+
 export const sha7 = (sha: string | null | undefined): string => (sha ? sha.slice(0, 7) : '—');
 
 /** US dollars; small amounts keep enough digits to be meaningful. */

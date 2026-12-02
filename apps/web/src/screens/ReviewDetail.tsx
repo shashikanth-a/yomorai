@@ -7,7 +7,26 @@ import { subscribeReviewEvents } from '../api/events.ts';
 import { keys, useEvidenceImage, useFindings, useRepo, useReview, useReviewEvidence, useReviewSpend } from '../api/queries.ts';
 import { Amount, Breakdown, ModelCalls, SPEND_CATEGORIES, SpendNotice } from '../components/Spend.tsx';
 import { Cls, Dialog, ErrorPanel, Notice, ReviewState, Sha, SkeletonRows, severityTone, useAnnouncer, useNow } from '../components/ui.tsx';
-import { CATEGORY_LABEL, CLASSIFICATIONS, CLASS_META, SEVERITIES, STAGE_LABEL, TERMINAL, age, dateOnly, dateTime, downloadBlob, duration, pct, sentence, sha7, usd, usdMicros } from '../lib/format.ts';
+import {
+  CATEGORY_LABEL,
+  CLASSIFICATIONS,
+  CLASS_META,
+  SEVERITIES,
+  STAGE_LABEL,
+  TERMINAL,
+  age,
+  dateOnly,
+  dateTime,
+  downloadBlob,
+  duration,
+  pct,
+  prHeading,
+  prLabel,
+  sentence,
+  sha7,
+  usd,
+  usdMicros,
+} from '../lib/format.ts';
 import { pick, supportedBy, viewportWidth } from '../lib/evidence.ts';
 import { useRepoName, useRights } from '../lib/repo.ts';
 import { ApproveButton } from './ReviewList.tsx';
@@ -612,8 +631,14 @@ function Actions({ detail, repository }: { detail: ReviewDetail; repository: str
           <button
             type="button"
             className="btn"
-            disabled={!rights.write || rerun.isPending}
-            title={rights.write ? 'Review the current head of #' + r.target.prNumber + ' again' : 'Needs write permission.'}
+            disabled={!rights.write || rerun.isPending || r.target.prNumber === 0}
+            title={
+              r.target.prNumber === 0
+                ? 'A local review has no pull request to re-run; run `yomorai review` again.'
+                : rights.write
+                  ? 'Review the current head of #' + r.target.prNumber + ' again'
+                  : 'Needs write permission.'
+            }
             onClick={() => rerun.mutate()}
           >
             Re-run
@@ -702,9 +727,9 @@ function Header({ detail, repository }: { detail: ReviewDetail; repository: stri
       <div className="rh-top">
         <div className="rh-title">
           <div className="rh-crumbs mono">
-            <Link to={'/' + repository + '/reviews'}>{repository}</Link> · PR #{r.target.prNumber} · {r.id}
+            <Link to={'/' + repository + '/reviews'}>{repository}</Link> · {r.target.prNumber > 0 ? 'PR #' + r.target.prNumber : 'branch ' + prLabel(s)} · {r.id}
           </div>
-          <h1 className="serif rh-h1">{s.prTitle || 'Pull request #' + r.target.prNumber}</h1>
+          <h1 className="serif rh-h1">{prHeading(s)}</h1>
           <div className="rh-meta">
             <ReviewState summary={s} />
             <span className="mono small">

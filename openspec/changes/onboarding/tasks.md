@@ -55,9 +55,9 @@
 
 ## 9. Local reviews and setup page (CLI-010)
 
-- [ ] 9.1 Repository, branch, author and subject from git for local reviews (CLI-010).
-- [ ] 9.2 The setup page's token field shows no error before input.
-- [ ] 9.3 Tests (CLI-010).
+- [x] 9.1 Repository, branch, author and subject from git for local reviews (CLI-010).
+- [x] 9.2 The setup page's token field shows no error before input.
+- [x] 9.3 Tests (CLI-010).
 
 ## 10. Docs
 

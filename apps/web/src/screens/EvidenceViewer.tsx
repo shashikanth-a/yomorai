@@ -6,7 +6,7 @@ import { useEvidenceImage, useEvidenceJson, useFinding, useFindings, useReview, 
 import { MODES, Stage, type MaskedBox, type StageHandle, type StageMode } from '../components/Stage.tsx';
 import { Cls, ErrorPanel, SkeletonRows, Tabs, severityTone, tabPanelProps } from '../components/ui.tsx';
 import { pick, regionsOf, viewportWidth, type Box, type Checkpoint } from '../lib/evidence.ts';
-import { dateTime, pct, sha7 } from '../lib/format.ts';
+import { dateTime, pct, prHeading, prLabel, sha7 } from '../lib/format.ts';
 import { useRepoName } from '../lib/repo.ts';
 import { MemoryMatch, RememberFinding } from './Memory.tsx';
 import { AccessibilityTab, DomTab } from './viewer/Trees.tsx';
@@ -281,9 +281,7 @@ export function EvidenceViewer() {
       <header className="viewer-head">
         <div className="vh-main">
           <div className="vh-crumbs mono small">
-            <Link to={base}>
-              ← #{review.data?.review.target.prNumber ?? ''} {review.data?.summary.prTitle ?? 'review'}
-            </Link>
+            <Link to={base}>← {review.data ? prLabel(review.data.summary) + ' ' + prHeading(review.data.summary) : 'review'}</Link>
           </div>
           <h1 className="vh-title">
             <span className="mono vh-id">{f.id}</span>

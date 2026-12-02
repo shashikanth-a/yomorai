@@ -1,7 +1,7 @@
 import { Link } from 'react-router';
 import { useRepos } from '../api/queries.ts';
 import { BudgetBar, Counts, Empty, ErrorPanel, PageHead, ReviewState, Sha, SkeletonRows } from '../components/ui.tsx';
-import { age, usd } from '../lib/format.ts';
+import { age, prHeading, prLabel, usd } from '../lib/format.ts';
 
 /** §3.1: every repository the caller can read, as a ruled list. */
 export function Repositories() {
@@ -52,9 +52,9 @@ export function Repositories() {
                     <>
                       <Link to={'/' + r.repository + '/reviews/' + last.id} className="pr-title" style={{ textDecoration: 'none' }}>
                         <span className="mono muted" style={{ fontFamily: 'var(--mono)', fontSize: 12.5, marginRight: 8 }}>
-                          #{last.prNumber}
+                          {prLabel(last)}
                         </span>
-                        {last.prTitle || 'Pull request #' + last.prNumber}
+                        {prHeading(last)}
                       </Link>
                       <div className="line">
                         <ReviewState summary={last} />

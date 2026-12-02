@@ -45,6 +45,7 @@ import { loadLighthouse, loadTestGen } from './optional.ts';
  */
 
 export const DATABASE_FILE = 'yomorai.sqlite';
+/** Where local reviews were recorded before CLI-010 named them after the repository; still read, never written. */
 export const LOCAL_REPOSITORY = 'local/review';
 
 export interface LocalState {
@@ -248,6 +249,11 @@ export interface LocalReviewParams {
   /** The repository's configuration, or null to use the minimal built-in one. */
   loaded: LoadedConfig | null;
   repository?: string;
+  /**
+   * CLI-010: what git reports in the working directory. Its repository names the review when `repository` is
+   * not given; the branch, head commit subject and author name a review that has no pull request.
+   */
+  git?: { repository: string; branch: string | null; subject: string | null; author: string | null };
   /** Omit to keep everything in memory. */
   dataDir?: string;
   prNumber?: number;
@@ -372,7 +378,7 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
 
   const result: LocalReviewResult = {
     reviewId: null,
-    repository: p.repository ?? LOCAL_REPOSITORY,
+    repository: p.repository ?? p.git?.repository ?? LOCAL_REPOSITORY,
     status: 'failed',
     reason: null,
     failedStage: null,
@@ -423,8 +429,9 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
       title: '',
       body: '',
       labels: [],
-      // Unknown, and deliberately not the person running the review: the coordinator refuses self-approval.
-      author: 'unknown',
+      // The head commit's author when git names one (CLI-010), else unknown; never the person running the
+      // review (`local:<user>`), since the coordinator refuses self-approval.
+      author: p.git?.author && !p.git.author.startsWith('local:') ? p.git.author : 'unknown',
       baseRef: 'unknown',
       baseSha: deployments.production.sha ?? (await pseudoSha('base:' + production.href + ':' + nonce)),
       headSha: deployments.preview.sha ?? (await pseudoSha('head:' + preview.href + ':' + nonce)),
@@ -504,7 +511,8 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
       };
       engine.deps.coordinator = observed;
     }
-    const outcome = await engine.review({ pr, deployments, files, ...(Object.keys(scope).length ? { only: scope } : {}) });
+    const source = p.git && (p.git.branch || p.git.subject) ? { branch: p.git.branch, subject: p.git.subject } : null;
+    const outcome = await engine.review({ pr, deployments, files, ...(Object.keys(scope).length ? { only: scope } : {}), ...(source ? { source } : {}) });
     const review = engine.coordinator.getReview(outcome.reviewId);
     const failedStage = review?.failure?.stage ?? review?.stages.find((s) => s.status === 'failed')?.stage ?? null;
     if (p.withEngine) await p.withEngine(engine, outcome.reviewId);
