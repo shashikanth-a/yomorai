@@ -2,10 +2,10 @@ import type { CoordinatorFacade } from '@yomorai/api';
 import { iso, type Clock, type DeliveryResult, type GitHubPort, type MetadataStore, type OpResult, type PullRequestEvent, type PullRequestSnapshot } from '@yomorai/core';
 import { receiveWebhook, type WebhookEvent } from '@yomorai/github';
 import { COMMENT_MARKER, tickedApproval } from '@yomorai/reporting';
-import { YomoraiError, permissionAtLeast, type AuditInput, type Permission, type Review } from '@yomorai/schemas';
+import { hostedConfigIssues, YomoraiError, permissionAtLeast, type AuditInput, type ConfigIssue, type Permission, type Review } from '@yomorai/schemas';
 import { escapeMarkdown } from '@yomorai/security';
 import type { Logger } from '@yomorai/telemetry';
-import { publishReviewCheck, publishStatusComment, reviewIdOfCheck } from './checks.ts';
+import { publishConfigCheck, publishReviewCheck, publishStatusComment, reviewIdOfCheck } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { RepoSetup } from './repo-core.ts';
 
@@ -169,6 +169,8 @@ interface Prepared {
   agent: RepoAgentPort;
   setup: RepoSetup;
   pathTriggers: boolean;
+  /** DEPLOY-008: why this deployment cannot run the configuration in force, if it cannot. */
+  configIssues: ConfigIssue[];
 }
 
 /** Resolve the installation, read the configuration in force and make sure the agent has it. */
@@ -182,7 +184,7 @@ async function prepare(ctx: WebhookContext, repository: string, installationId: 
   const setup = setupFrom(repository, effective, known);
   const agent = ctx.agent(repository);
   await agent.configure(setup);
-  return { github, agent, setup, pathTriggers: effective.config.triggers.paths.length > 0 };
+  return { github, agent, setup, pathTriggers: effective.config.triggers.paths.length > 0, configIssues: hostedConfigIssues(effective.config) };
 }
 
 async function publish(ctx: WebhookContext, p: Prepared, reviewId: string | null, log: Logger, reason?: string, opts: { comment?: boolean } = {}): Promise<Review | null> {
@@ -228,6 +230,16 @@ async function onPullRequest(ctx: WebhookContext, event: Extract<WebhookEvent, {
   const p = await prepare(ctx, event.repository, event.installationId);
   if (!p) return ok('not_configured');
   let delivery = event.event;
+  // DEPLOY-008: a configuration that can never verify the preview is reported at once, before any approval.
+  if (p.configIssues.length > 0 && delivery.action !== 'closed' && (!delivery.pr.isDraft || p.setup.policy.triggers.includeDrafts)) {
+    try {
+      await publishConfigCheck(p.github, { repository: event.repository, headSha: delivery.pr.headSha, issues: p.configIssues });
+    } catch (error) {
+      log.warn('config_check_not_published', { error: error instanceof Error ? error.message : String(error) });
+    }
+    log.info('pull_request_event', { repository: event.repository, prNumber: delivery.pr.number, action: delivery.action, outcome: 'invalid_config' });
+    return ok('invalid_config', { reason: p.configIssues.map((i) => i.path).join(', ') });
+  }
   // LIFE-010: path triggers need the changed paths, which the event does not carry.
   if (p.pathTriggers && delivery.action !== 'closed') {
     const files = await p.github.listChangedFiles(event.repository, delivery.pr.number);

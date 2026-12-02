@@ -2,6 +2,7 @@ import { Command, CommanderError } from 'commander';
 import { CliExit, createOutput, errorBody, EXIT, exitCodeFor, type Io } from './io.ts';
 import { registerInstallBrowser, registerMcp } from './commands/agents.ts';
 import { registerConnect } from './commands/connect.ts';
+import { registerDeployConfig } from './commands/deploy-config.ts';
 import type { Ctx } from './commands/context.ts';
 import { registerDoctor } from './commands/doctor.ts';
 import { registerInit } from './commands/init.ts';
@@ -29,6 +30,7 @@ export function buildProgram(io: Io): Command {
   registerInit(program, ctx);
   registerConnect(program, ctx);
   registerDoctor(program, ctx);
+  registerDeployConfig(program, ctx);
   registerReview(program, ctx);
   registerStatus(program, ctx);
   registerFindings(program, ctx);

@@ -20,6 +20,7 @@ import {
   BUILTIN_VIEWPORTS,
   Category,
   Origin,
+  originAllowed,
   Sha,
   YomoraiError,
   type Deployment,
@@ -141,7 +142,7 @@ export async function configForRun(input: {
       ['production', input.production],
       ['preview', input.preview],
     ] as const) {
-      if (!config.environments[environment].origins.includes(url.origin)) {
+      if (!originAllowed(url.origin, config.environments[environment].origins)) {
         config.environments[environment].origins.push(url.origin);
         allowlisted.push({ environment, origin: url.origin });
       }
@@ -399,6 +400,15 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
     if (!(error instanceof YomoraiError) || error.code !== 'deployment_not_ready') throw error;
     p.onStage?.({ stage: 'discover_deployments', status: 'failed', errorCode: error.code, message: error.message });
     return { ...result, reason: error.code + ': ' + error.message, failedStage: 'discover_deployments', errorCode: error.code };
+  }
+  // DEPLOY-008: a local review accepts the preview URL it is given, but says when nothing confirms its commit.
+  if (deployments.preview.sha === null) {
+    const buildIdPath = config.environments.preview.readiness.buildIdPath;
+    notes.push(
+      buildIdPath === undefined
+        ? "The preview's commit is unverified: environments.preview.readiness.buildIdPath is not set, so nothing confirms which commit the preview serves. A hosted deployment refuses a static preview without it."
+        : "The preview's commit is unverified: " + buildIdPath + ' did not return a commit SHA.',
+    );
   }
 
   // Intent: from GitHub when a pull request and a token are given; otherwise it is unknown and said to be.

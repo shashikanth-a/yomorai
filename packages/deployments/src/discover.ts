@@ -5,12 +5,12 @@
  * All waiting goes through the injected clock and sleep, so a durable host
  * can replace them and tests run without timers.
  */
-import { YomoraiError, type Deployment } from '@yomorai/schemas';
+import { hostedConfigIssues, originAllowed, YomoraiError, type Deployment } from '@yomorai/schemas';
 import type { Clock, DeploymentCandidate, DeploymentProvider, DiscoveryContext } from '@yomorai/core';
 import { defaultProviders } from './providers.ts';
 
 export type RejectionReason =
-  /** DEPLOY-006: the URL's origin is not in the environment's allowlist. */
+  /** DEPLOY-006, DEPLOY-007: the URL's origin is neither an allowlisted origin nor matched by a preview pattern. */
   | 'origin_not_allowed'
   | 'invalid_url'
   /** DEPLOY-002: the provider says the deployment was built from another commit. */
@@ -72,9 +72,16 @@ export async function discoverDeployment(ctx: DiscoveryContext, opts: DiscoverOp
   const { clock, sleep } = opts;
   const providers = opts.providers ?? defaultProviders;
   const readiness = ctx.config.readiness;
-  const allowed = new Set(ctx.config.origins);
+  const allowed = (origin: string): boolean => originAllowed(origin, ctx.config.origins);
   const preview = ctx.environment === 'preview';
   if (!FULL_SHA.test(ctx.headSha) || !FULL_SHA.test(ctx.baseSha)) throw new YomoraiError('invalid_input', 'head and base must be full 40-character commit SHAs');
+  // DEPLOY-008: a preview that can never be bound to the head SHA is a configuration error now, not after the deadline.
+  const unverifiable = preview ? hostedConfigIssues({ environments: { preview: ctx.config } }) : [];
+  if (unverifiable.length > 0) {
+    throw new YomoraiError('invalid_config', 'Configuration cannot verify the preview: ' + unverifiable.map((i) => i.path + ': ' + i.message).join('; '), {
+      details: { issues: unverifiable },
+    });
+  }
 
   const timeoutMs = readiness.timeoutSeconds * 1000;
   const pollMs = Math.max(1, opts.pollIntervalMs ?? 5000);
@@ -122,7 +129,7 @@ export async function discoverDeployment(ctx: DiscoveryContext, opts: DiscoverOp
         return new Response(null, { status: 502 });
       }
       if (!location) return new Response(null, { status: 502 });
-      if (!allowed.has(next.origin)) {
+      if (!allowed(next.origin)) {
         throw new YomoraiError('origin_not_allowed', `the deployment redirects to ${next.origin}, which is outside the ${ctx.environment} origin allowlist; the redirect was not followed`, {
           details: { from: url.origin, to: next.origin, environment: ctx.environment },
         });
@@ -211,7 +218,7 @@ export async function discoverDeployment(ctx: DiscoveryContext, opts: DiscoverOp
         reject(c, 'invalid_url');
         continue;
       }
-      if (!allowed.has(base.origin)) {
+      if (!allowed(base.origin)) {
         reject(c, 'origin_not_allowed');
         continue;
       }

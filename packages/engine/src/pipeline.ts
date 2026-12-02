@@ -48,6 +48,7 @@ import {
   RuntimeEvents,
   StepOutcomes,
   YomoraiError,
+  concreteOrigins,
   type ClassificationProposal,
   type Deployment,
   type Environment,
@@ -476,7 +477,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           scenario,
           viewport: profiles[scenario.viewport]!,
           viewportName: scenario.viewport,
-          allowedOrigins: env.origins,
+          // DEPLOY-007: exact origins only; a preview pattern contributes the discovered deployment's own origin.
+          allowedOrigins: concreteOrigins(env.origins, deployment.url),
           safeRequests: env.safeRequests,
           ignoredRequests: env.ignoredRequests,
           analysis: config.analysis,
@@ -1511,7 +1513,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       if (config.routes.discover.includes('sitemap')) {
         try {
           const res = await deps.fetch(d.preview.url.replace(/\/+$/, '') + '/sitemap.xml', { redirect: 'manual' });
-          if (res.ok) sitemapPaths = routesFromSitemap(await res.text(), config.environments.preview.origins);
+          if (res.ok) sitemapPaths = routesFromSitemap(await res.text(), concreteOrigins(config.environments.preview.origins, d.preview.url));
         } catch {
           sitemapPaths = undefined;
         }

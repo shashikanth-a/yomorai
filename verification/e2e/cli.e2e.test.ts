@@ -307,9 +307,10 @@ describe('yomorai init and doctor', () => {
       '"hook_attributes"',
       'wrangler d1 create yomorai',
       'wrangler r2 bucket create yomorai-evidence',
-      'wrangler secret put GITHUB_APP_PRIVATE_KEY',
-      'wrangler secret put GITHUB_WEBHOOK_SECRET',
-      'wrangler secret put YOMORAI_PROFILE_KEY',
+      'wrangler secret put SETUP_TOKEN',
+      'wrangler secret put SESSION_SECRET',
+      'wrangler secret put YOMORAI_CREDENTIALS_KEY',
+      '/setup and paste SETUP_TOKEN',
       'wrangler d1 migrations apply yomorai --remote',
       'wrangler deploy',
       'Workflows, Durable Objects, Browser Run and Workers AI',
@@ -324,7 +325,8 @@ describe('yomorai init and doctor', () => {
     const asked: string[] = [];
     const declined = await cli(['init', '--cloudflare', '--worker-url', 'https://yomorai.example.workers.dev'], { cwd, confirm: async (q) => (asked.push(q), false) });
     expect(declined.code).toBe(0);
-    expect(asked.length).toBeGreaterThanOrEqual(10);
+    // d1, r2, the three generated secrets, migrations and deploy.
+    expect(asked.length).toBe(7);
     expect(declined.commands).toEqual(['yomorai doctor --url https://yomorai.example.workers.dev']);
     expect(JSON.parse(readFileSync(join(cwd, '.yomorai', 'github-app-manifest.json'), 'utf8')).hook_attributes.url).toBe('https://yomorai.example.workers.dev/webhooks/github');
   });

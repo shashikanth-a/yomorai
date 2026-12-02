@@ -62,16 +62,17 @@ export const DESCRIPTIONS: Record<string, string> = {
 
   trust: 'Who may approve a review. Only `autoApproveAuthors` runs a review without a maintainer approving it, and never for a fork.',
   'trust.minApproverPermission': 'Lowest repository permission that may approve. When omitted: `maintain` on organization repositories, `admin` on user-owned ones.',
-  'trust.allowSelfApproval': 'Let the author of a pull request approve its review.',
   'trust.autoApproveAuthors':
-    'Approve by policy the review of a pull request whose head branch is in this repository (never a fork) when its author holds at least this permission (`write`, `maintain` or `admin`), read live from GitHub for each new head commit. Recorded and audited as an approval by policy for that one commit. When omitted, every review waits for a maintainer.',
+    'A pull request from a branch of the repository itself, whose author holds at least this permission (read live from GitHub), starts without a separate approval; the run is recorded as an approval by policy. Never for forks. Unset: every review waits for an approval. `yomorai init` writes `write`.',
+  'trust.allowSelfApproval': 'Let the author of a pull request approve its review.',
   'trust.forks': 'Policy for pull requests from forks.',
   'trust.forks.allow': 'Allow reviews of fork pull requests (they still need approval). `false` refuses the approval.',
   'trust.forks.allowAuthenticatedProfiles': 'Let scenarios of a fork pull request use authentication profiles. `false` marks those scenarios `not_authorized`.',
 
   environments: 'The two environments a review compares. Both are required.',
   'environments.<env>': "One environment: `production` (the baseline, read-only) or `preview` (the pull request's deployment).",
-  'environments.<env>.origins': 'Origin allowlist: `https://host[:port]` with no path (`http` only for `localhost` and `127.0.0.1`). A deployment URL or top-level navigation outside it is refused.',
+  'environments.<env>.origins':
+    "Origin allowlist: `https://host[:port]` with no path (`http` only for `localhost` and `127.0.0.1`). A deployment URL or top-level navigation outside it is refused. Under `preview` an entry may also be a pattern `https://*.<host>` (`<host>` of at least two labels), for hosts that change with every deployment such as Cloudflare Pages: `*` matches exactly one DNS label, and the review then allows only the discovered deployment's own origin. A pattern directly on a shared hosting domain (`*.pages.dev`, `*.vercel.app`, `*.github.io`; the list is `SHARED_HOSTING_SUFFIXES` in packages/schemas) or on a country registry suffix (`*.co.uk`) is refused: use `https://*.<project>.pages.dev`. Other public suffixes are not recognised, since the full Public Suffix List is not used. Production origins must be exact.",
   'environments.<env>.discovery': 'How the deployment is found. Sources are tried in order.',
   'environments.<env>.discovery[].type': 'The discovery source.',
   'environments.<env>.discovery[].environment': 'Glob over the GitHub deployment environment name. Omitted: any environment.',
@@ -84,7 +85,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'environments.<env>.readiness': 'How a discovered deployment is checked before it is used.',
   'environments.<env>.readiness.paths': 'Paths that must respond before the review starts.',
   'environments.<env>.readiness.timeoutSeconds': 'How long to wait for the deployment to become ready.',
-  'environments.<env>.readiness.buildIdPath': 'Path returning the deployed commit SHA as text or as JSON `{"sha": "..."}`. Lets a review confirm that the preview is the pull request\'s head commit.',
+  'environments.<env>.readiness.buildIdPath':
+    'Path returning the deployed commit SHA as text or as JSON `{"sha": "..."}`. Lets a review confirm that the preview is the pull request\'s head commit. Required with `static` preview discovery on a deployment, which refuses the configuration without it; a local review warns.',
   'environments.<env>.safeRequests':
     'State-changing requests that are known to change nothing and may be sent in production. Every other non-GET/HEAD/OPTIONS request to production is blocked. Has no effect in preview.',
   'environments.<env>.safeRequests[].method': 'HTTP method of the allowed request.',

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Id, Origin, Permission, Severity } from './common.ts';
+import { Id, isOriginPattern, Origin, OriginEntry, originAllowed, originPatternHost, Permission, Severity, sharedPatternHost } from './common.ts';
 import { ScenarioStep, ViewportProfile, BUILTIN_VIEWPORTS } from './scenario.ts';
 import { DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor } from './models.ts';
 
@@ -59,7 +59,8 @@ export const Readiness = z.object({
 });
 
 export const EnvironmentConfig = z.object({
-  origins: z.array(Origin).min(1),
+  /** Exact origins; under `preview` also patterns `https://*.<host>` (DEPLOY-007). */
+  origins: z.array(OriginEntry).min(1),
   discovery: z.array(DiscoverySource).min(1),
   readiness: Readiness.default({ paths: ['/'], timeoutSeconds: 300 }),
   safeRequests: z.array(SafeRequest).default([]),
@@ -385,8 +386,8 @@ export const RepoConfig = z
         else if (other.environment === p.environment) issue(['authProfiles', name, 'counterpart'], 'the counterpart must be a profile for the other environment');
         else if (other.counterpart !== undefined && other.counterpart !== name) issue(['authProfiles', name, 'counterpart'], 'profile "' + p.counterpart + '" names a different counterpart');
       }
-      const allowed = new Set(cfg.environments[p.environment].origins);
-      p.origins.forEach((o, i) => allowed.has(o) || issue(['authProfiles', name, 'origins', i], `origin ${o} is not in the ${p.environment} allowlist`));
+      const allowed = cfg.environments[p.environment].origins;
+      p.origins.forEach((o, i) => originAllowed(o, allowed) || issue(['authProfiles', name, 'origins', i], `origin ${o} is not in the ${p.environment} allowlist`));
     }
     const checkRef = (path: (string | number)[], ref: string | undefined) => {
       if (ref !== undefined && !(ref in cfg.authProfiles)) issue(path, `unknown authentication profile "${ref}"`);
@@ -403,9 +404,24 @@ export const RepoConfig = z
       s.viewports?.forEach((v, j) => viewports.has(v) || issue(['scenarios', i, 'viewports', j], `unknown viewport profile "${v}"`));
     });
     for (const issueOf of modelProfileIssues(cfg.models)) issue(issueOf.path, issueOf.message);
+    // DEPLOY-007: the production guard and the navigation allowlist compare production origins exactly.
+    cfg.environments.production.origins.forEach(
+      (o, i) =>
+        isOriginPattern(o) &&
+        issue(
+          ['environments', 'production', 'origins', i],
+          `production origins must be exact; the pattern ${o} is allowed for preview only. List each production origin, e.g. https://www.example.com`,
+        ),
+    );
+    // DEPLOY-007: a pattern on a shared hosting domain would admit every other customer's site.
+    cfg.environments.preview.origins.forEach((o, i) => {
+      const host = originPatternHost(o);
+      const why = host === null ? null : sharedPatternHost(host);
+      if (why !== null) issue(['environments', 'preview', 'origins', i], `the pattern ${o} is too broad: ${why}. Use your project's own subdomain, https://*.<project>.${host}`);
+    });
     for (const env of ['production', 'preview'] as const) {
       cfg.environments[env].discovery.forEach((d, i) => {
-        if (d.type === 'static' && !cfg.environments[env].origins.includes(new URL(d.url).origin)) {
+        if (d.type === 'static' && !originAllowed(new URL(d.url).origin, cfg.environments[env].origins)) {
           issue(['environments', env, 'discovery', i, 'url'], `configured URL is outside the ${env} origin allowlist`);
         }
       });
@@ -490,4 +506,27 @@ export function parseRepoConfig(input: unknown): { ok: true; config: RepoConfig 
   const r = RepoConfig.safeParse(input);
   if (r.success) return { ok: true, config: r.data };
   return { ok: false, issues: r.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) };
+}
+
+/**
+ * DEPLOY-008: where discovery runs (a hosted deployment), a preview source that reports no commit (`static`)
+ * can only be bound to the head SHA through `readiness.buildIdPath`. Without it every candidate would be
+ * refused as unverified until the readiness deadline, so the configuration is rejected at once instead.
+ * Local reviews take the preview URL from the command line and warn instead (`yomorai review`).
+ */
+export function hostedConfigIssues(cfg: { environments: { preview: Pick<EnvironmentConfig, 'discovery' | 'readiness'> } }): ConfigIssue[] {
+  const preview = cfg.environments.preview;
+  if (preview.readiness.buildIdPath !== undefined) return [];
+  return preview.discovery.flatMap((d, i) =>
+    d.type === 'static'
+      ? [
+          {
+            path: 'environments.preview.discovery.' + i,
+            message:
+              'a static preview URL reports no commit, so the preview cannot be verified as built from the pull request head. ' +
+              'Set environments.preview.readiness.buildIdPath to a path that serves the deployed commit SHA, or use a discovery source that reports the commit (github-deployments, cloudflare-pages).',
+          },
+        ]
+      : [],
+  );
 }

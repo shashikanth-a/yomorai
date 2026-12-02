@@ -172,15 +172,24 @@ yomorai init
 ```
 
 ```
+No Cloudflare Pages project was detected (package.json scripts, wrangler.toml); the origins are placeholders to edit.
 Wrote .../yomorai.config.yaml
 Wrote .../.yomorai/project.json
 Edit the origins in yomorai.config.yaml, then run `yomorai doctor`.
 ```
 
+In a Cloudflare Pages repository (`wrangler pages deploy ... --project-name shop`
+in `package.json`, or `pages_build_output_dir` in `wrangler.toml`) it writes
+`cloudflare-pages` discovery and the preview origin `https://*.shop.pages.dev`
+instead, and the production origin when `wrangler pages project list` shows
+the custom domain; it says what it found and where.
+
 The starter file, shortened:
 
 ```yaml
 version: 1
+trust:
+  autoApproveAuthors: write                # your own pull requests start without /yomorai approve
 environments:
   production:
     origins: [https://app.example.com]     # the only origins a review may open

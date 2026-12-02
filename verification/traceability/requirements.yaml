@@ -749,11 +749,12 @@ requirements:
     title: Preview origin patterns
     capability: deployment-discovery
     critical: true
-    statement: A preview origin in the allowlist MAY be `https://*.<host>`, where `*` matches exactly one DNS label (no dot) and `<host>` has at least two labels. A discovered preview URL SHALL be accepted only if its origin equals an exact allowlisted origin or matches a pattern, and only if it is bound to the head SHA (DEPLOY-002). Production origins SHALL be exact; a pattern in production SHALL be a configuration error.
+    statement: A preview origin in the allowlist MAY be `https://*.<host>`, where `*` matches exactly one DNS label (no dot) and `<host>` has at least two labels. A discovered preview URL SHALL be accepted only if its origin equals an exact allowlisted origin or matches a pattern, and only if it is bound to the head SHA (DEPLOY-002). Production origins SHALL be exact; a pattern in production SHALL be a configuration error. A pattern whose `<host>` is a shared hosting domain on which anyone can publish (such as `pages.dev`, `vercel.app`, `github.io`), or a two-label registry suffix under a country code (such as `co.uk`), SHALL be a configuration error, and SHALL match nothing.
     spec: openspec/changes/onboarding/specs/deployment-discovery/spec.md
     acceptance:
       - A Cloudflare Pages deployment
       - Deeper or foreign hosts
+      - A pattern on a shared hosting domain
       - A pattern in production
     methods:
       - acceptance

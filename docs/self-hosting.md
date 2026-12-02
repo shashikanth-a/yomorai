@@ -124,22 +124,28 @@ elsewhere and set `PERF_RUNNER_URL` and `PERF_RUNNER_TOKEN`
 node apps/cli/src/bin.ts init --cloudflare --dry-run
 ```
 
-prints the GitHub App manifest and every step without running anything (this
-was run for this page). Without `--dry-run`, pass `--worker-url
+prints the GitHub App manifest and every step without running anything.
+With `--run` (the default without `--dry-run`), pass `--worker-url
 https://yomorai.<your-subdomain>.workers.dev`; each step that creates a cloud
 resource asks first (`--yes` skips the questions). The steps, in order:
 
-1. Create the GitHub App from the manifest (manual; see below).
-2. `wrangler d1 create yomorai` — copy the printed `database_id` into
-   `apps/worker/wrangler.jsonc`.
-3. `wrangler r2 bucket create yomorai-evidence`.
-4. `wrangler secret put` for `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`,
-   `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
-   `YOMORAI_PROFILE_KEY`.
-5. Model API keys, if you configure models (manual).
-6. `wrangler d1 migrations apply yomorai --remote` — **see the warning in
+1. `wrangler d1 create yomorai` — copy the printed `database_id` into
+   `apps/worker/wrangler.jsonc`, or into the values file of
+   [`yomorai deploy-config`](#generated-deploy-configuration).
+2. `wrangler r2 bucket create yomorai-evidence`.
+3. `wrangler secret put` for `SETUP_TOKEN`, `SESSION_SECRET` and
+   `YOMORAI_CREDENTIALS_KEY`. Each value is generated (32 random bytes, hex)
+   and given to wrangler on stdin; none is printed. Copies of the setup token
+   and the credentials key are kept in `~/.config/yomorai/<name>/` (mode
+   0600), and a second run reuses them.
+4. Model API keys, if you configure models (manual).
+5. `wrangler d1 migrations apply yomorai --remote` — **see the warning in
    [Database schema](#4-database-schema)**.
-7. `wrangler deploy`.
+6. `wrangler deploy`.
+7. The setup page: open `https://<worker>/setup` and paste the token (the
+   command prints the copy command, for example
+   `pbcopy < ~/.config/yomorai/yomorai/setup-token`); create the GitHub App
+   there, as in [One-click deploy](#one-click-deploy).
 8. `yomorai doctor --url <worker url>`.
 
 All `wrangler` commands run in `apps/worker`. The manual equivalent follows.
@@ -228,7 +234,7 @@ file. The Worker reads them only from its environment.
 | `CLOUDFLARE_API_TOKEN` | optional | Workers AI over REST, and required for `cloudflare-pages` / `cloudflare-workers` discovery |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `OTEL_EXPORTER_OTLP_HEADERS` | optional | [Trace export](observability.md) |
 | `PERF_RUNNER_TOKEN` | for performance analysis | At least 16 characters; passed to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. |
-| `SETUP_TOKEN`, `YOMORAI_CREDENTIALS_KEY` | [one-click deploy](#one-click-deploy) | The setup page's token (exactly 64 lower-case hex characters, `openssl rand -hex 32`), and the key of the GitHub App credentials it stores |
+| `SETUP_TOKEN`, `YOMORAI_CREDENTIALS_KEY` | for the [setup page](#one-click-deploy) | The setup page's token (exactly 64 lower-case hex characters, `openssl rand -hex 32`), and the key of the GitHub App credentials it stores. `init --cloudflare` generates both and `SESSION_SECRET`. |
 | `SELFTEST_TOKEN` | optional | Enables the [operator self-test](#operator-self-test) routes. Unset: they answer 404. |
 
 <a id="secrets"></a>Generate random values locally, for example
@@ -275,6 +281,27 @@ wrangler deploy --dry-run --outdir /tmp/yomorai-worker --containers-rollout=none
 
 Then install the GitHub App on the repositories to review and add a
 `yomorai.config.yaml` to their default branch ([reference](configuration.md)).
+
+### Generated deploy configuration
+
+A hand-deployed Worker usually needs its own Wrangler configuration: the real
+`database_id`, the plan's variables and, for a deployment created before a
+Durable Object class existed, its own migration history. Keep those values in
+`apps/worker/wrangler.values.jsonc` (not committed) and generate
+`apps/worker/wrangler.deploy.jsonc` from it and the committed template:
+
+```sh
+node apps/cli/src/bin.ts deploy-config      # writes apps/worker/wrangler.deploy.jsonc
+cd apps/worker && wrangler deploy --config wrangler.deploy.jsonc
+```
+
+Run it after every upgrade: a release that routes a new path to the Worker
+(`run_worker_first`), adds a binding or a Durable Object class is then in the
+deployed configuration. An existing hand-made `wrangler.deploy.jsonc` is read
+once into a values file, its migrations included. `yomorai doctor` (check
+`deploy-config`) names every difference in routing, bindings and Durable
+Object migrations between the deployed file and the template. See
+[`yomorai deploy-config`](cli.md#yomorai-deploy-config).
 
 ## 6. Check the installation
 

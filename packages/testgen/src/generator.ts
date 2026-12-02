@@ -5,7 +5,7 @@
  */
 import type { BlobStore, BrowserProvider, Clock, IdGenerator, MetadataStore } from '@yomorai/core';
 import type { AuthResolver, EngineDeps } from '@yomorai/engine';
-import { BUILTIN_VIEWPORTS, StepOutcomes, type TestCandidate } from '@yomorai/schemas';
+import { BUILTIN_VIEWPORTS, concreteOrigins, StepOutcomes, type TestCandidate } from '@yomorai/schemas';
 import { sha256Hex } from '@yomorai/security';
 import { candidateFrom } from './candidate.ts';
 import { validateCandidate, type Typecheck } from './selfcheck.ts';
@@ -108,7 +108,7 @@ export function createTestGenerator(opts: TestGeneratorOptions): NonNullable<Eng
           browser: opts.browser,
           baseUrl: deployments.preview.url,
           viewport,
-          allowedOrigins: env.origins,
+          allowedOrigins: concreteOrigins(env.origins, deployments.preview.url),
           safeRequests: env.safeRequests,
           analysis: config.analysis,
           executionId,

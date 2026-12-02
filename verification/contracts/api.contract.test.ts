@@ -684,6 +684,20 @@ describe('API contract: settings', () => {
     expect((await auditOf(w)).some((r) => r.action === 'config_changed')).toBe(false);
   });
 
+  it('[DEPLOY-008] a static preview without a build identifier path is refused by the deployment, naming the field and the fix', async () => {
+    const blind = sampleConfig();
+    blind.environments.preview.discovery = [{ type: 'static', url: 'https://preview.example.com' }];
+    const validated = await json<{ ok: false; issues: { path: string; message: string }[] }>(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/config/validate', { config: blind }));
+    expect(validated).toEqual({ ok: false, issues: [{ path: 'environments.preview.discovery.0', message: expect.stringContaining('readiness.buildIdPath') }] });
+    const res = await w.call('maint-mia', 'PUT', '/api/repos/acme/shop/config', { config: blind });
+    expect(res.status).toBe(422);
+    expect((await errorOf(res)).details!.issues).toEqual(validated.issues);
+    expect((await w.store.getConfig(REPO))!.version).toBe('cfg-1');
+    // With the build identifier path the same discovery is accepted.
+    blind.environments.preview.readiness = { buildIdPath: '/build-id' };
+    expect(await json(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/config/validate', { config: blind }))).toEqual({ ok: true });
+  });
+
   it('[AUTH-004] configuration that carries secret material is refused, naming the field', async () => {
     const withSecret = { ...sampleConfig(), models: { reasoning: { provider: 'deepseek', model: 'deepseek-flash', apiKey: 'sk-live-123456' } } };
     const res = await w.call('maint-mia', 'PUT', '/api/repos/acme/shop/config', { config: withSecret });
