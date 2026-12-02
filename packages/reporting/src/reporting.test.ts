@@ -395,8 +395,35 @@ describe('injection', () => {
   });
 });
 
+describe('changes the description does not mention', () => {
+  it('[GH-009] lists changes found only in the diff, never "must remain unchanged" items or invariants', () => {
+    const base = sampleReport();
+    const item = (id: string, kind: 'intended_change' | 'must_remain_unchanged' | 'invariant', statement: string) => ({
+      ...base.intent!.items[0]!,
+      id,
+      kind,
+      statement,
+      basis: 'diff' as const,
+      source: 'diff' as const,
+      quote: null,
+    });
+    const report = ReviewReport.parse({
+      ...base,
+      intent: {
+        ...base.intent!,
+        items: [item('I-7', 'intended_change', 'Adds tools/build-id.mjs'), item('I-8', 'must_remain_unchanged', 'The footer stays as it is'), item('I-9', 'invariant', 'Checkout keeps working')],
+      },
+    });
+    const body = renderComment(report);
+    const section = body.split('### Also in this PR, not in the description')[1]?.split('\n#')[0] ?? '';
+    expect(section).toContain('Adds tools/build\\-id.mjs');
+    expect(section).not.toContain('footer stays');
+    expect(section).not.toContain('Checkout keeps working');
+  });
+});
+
 describe('check run', () => {
-  it('[GH-001] a finished review maps the conclusion and links to the dashboard', () => {
+  it('[GH-001, GH-009] a finished review maps the conclusion and links to the dashboard', () => {
     const failure = renderCheck(sampleReport(), { state: 'succeeded' }, { dashboardUrl: DASHBOARD });
     expect(failure).toMatchObject({ status: 'completed', conclusion: 'failure', title: '1 confirmed regression, 0 unintended changes' });
     expect(failure.summary).toContain(`](${DASHBOARD}/acme/shop/reviews/rev_1)`);
@@ -405,7 +432,12 @@ describe('check run', () => {
     expect(failure.actions).toBeUndefined();
 
     const success = renderCheck(sampleReport({ findings: [], conclusion: 'success' }), { state: 'succeeded' });
-    expect(success).toMatchObject({ status: 'completed', conclusion: 'success', title: 'No blocking findings' });
+    expect(success).toMatchObject({ status: 'completed', conclusion: 'success', title: 'No differences' });
+    // GH-009: a passing title agrees with the comment's verdict.
+    const minor = (classification: 'unintended_change' | 'intended_change') =>
+      renderCheck(sampleReport({ findings: [sampleFinding({ classification, severity: 'low' })], conclusion: 'success' }), { state: 'succeeded' }).title;
+    expect(minor('unintended_change')).toBe('Worth a look: 1 change not in the description');
+    expect(minor('intended_change')).toBe('Looks as intended');
 
     const neutral = renderCheck(sampleReport({ findings: [sampleFinding({ classification: 'inconclusive' })], conclusion: 'neutral' }), { state: 'succeeded' });
     expect(neutral).toMatchObject({ conclusion: 'neutral', title: 'No verdict: 1 inconclusive' });

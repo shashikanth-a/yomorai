@@ -154,7 +154,11 @@ function finishedTitle(report: ReviewReport, conclusion: ReviewReport['conclusio
   if (budgetExhausted) return 'Partial review: budget exhausted';
   if (conclusion === 'failure') return `${plural(view.counts.confirmed_regression, 'confirmed regression')}, ${plural(view.counts.unintended_change, 'unintended change')}`;
   if (conclusion === 'neutral') return report.partial ? 'No verdict: partial review' : `No verdict: ${view.counts.inconclusive} inconclusive`;
-  return 'No blocking findings';
+  // GH-009: the title agrees with the comment's verdict sentence.
+  const undescribed = view.counts.unintended_change + view.counts.inconclusive;
+  if (undescribed > 0) return `Worth a look: ${plural(undescribed, 'change')} not in the description`;
+  if (view.counts.intended_change > 0) return 'Looks as intended';
+  return 'No differences';
 }
 
 /**

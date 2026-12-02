@@ -271,7 +271,9 @@ async function main() {
     shas: await shasFor(MAIN.variant),
     models: { reasoning: fixtureModel(MAIN.variant) },
     only: { routes: [MAIN.route] },
-    config: { defaultViewports: ['desktop-1440', 'mobile-390'] },
+    // The showcase compares every scenario it derives for the page (the default caps derived scenarios at 2 per
+    // route and viewport to keep reviews fast).
+    config: { defaultViewports: ['desktop-1440', 'mobile-390'], budgets: { limits: { maxDerivedPerRoute: 4 } } },
     ...(performance ? { performance: performance as never } : {}),
   });
   const wallMs = Date.now() - t0;

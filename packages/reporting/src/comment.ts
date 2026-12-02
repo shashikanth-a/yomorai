@@ -445,7 +445,8 @@ function intendedSection(groups: readonly Group[], count: number, report: Review
 
 /** What the intent analysis found only in the diff: changes the title and description do not mention. */
 function undeclaredSection(report: ReviewReport, caps: Caps): string {
-  const items = (report.intent?.items ?? []).filter((i) => i.basis === 'diff');
+  // Changes only: "must remain unchanged" items and invariants are constraints the diff implies, not changes.
+  const items = (report.intent?.items ?? []).filter((i) => i.basis === 'diff' && i.kind !== 'must_remain_unchanged' && i.kind !== 'invariant');
   if (items.length === 0) return '';
   // The quoted file or text is set in code where the statement names it, so a path reads as a path.
   const row = (i: (typeof items)[number]) => {
