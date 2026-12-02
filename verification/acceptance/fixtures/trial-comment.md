@@ -1,8 +1,8 @@
 ## Yomorai review
 
-Commit `3f9c2a1` compared with base `9e8d7c6` · the commit production was built from is unknown
+Commit `3f9c2a1` compared with production (base `9e8d7c6`)
 
-**⚠️ Needs a look:** 1 change the pull request does not describe, below the failing threshold. The 2 changes it describes look as intended.
+**⚠️ Worth a look:** 1 change the pull request doesn't describe (not serious enough to fail the check). The 2 changes it describes look as intended.
 
 ### Needs your attention
 
@@ -10,7 +10,7 @@ Commit `3f9c2a1` compared with base `9e8d7c6` · the commit production was built
 
 **Observed:** Spacing of section element changed: margin\-top 48 px → about 65 px. Seen on desktop and mobile.
 - **AI assessment:** The extra space probably follows from the new note above it.
-- The AI thinks this matches the pull request's intent, but Yomorai could not confirm it: intent quote not found.
+- The AI thinks this matches the pull request's intent, but Yomorai couldn't confirm it: the description doesn't mention it.
 - **AI suggested action:** Confirm the larger gap above "How it works" is wanted; it is outside what the description covers.
 - [Evidence in the dashboard](https://yomorai.example.dev/reviews/rev_trial01#finding-F-003)
 
@@ -21,15 +21,21 @@ Commit `3f9c2a1` compared with base `9e8d7c6` · the commit production was built
 <details>
 <summary>Technical details</summary>
 
-Findings `F-003`, `F-007` · confidence 80% · Selector: `body/div[1]/main/section[3]`
+Findings `F-003`, `F-007` · confidence 80% · rules `intent_ref_quote_not_found` · Selector: `body/div[1]/main/section[3]`
 
 </details>
 
-### As intended
+### ● As intended
 
-- ● Intended change: [Home › Hero \("Find the role worth moving for."\) › note "Free while in beta — every feature, no c…"](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Free%20while%20in%20beta,no%20card) · [dashboard](https://yomorai.example.dev/reviews/rev_trial01#finding-F-001) — on desktop and mobile: Note "Free while in beta — every feature, no c" is visible in preview and absent in production. Matches `I-1`. (`F-001`, `F-005`)
-  - **AI assessment:** The note announces the free beta, which the description asks for.
-- ● Intended change: [Home › Hero \("Find the role worth moving for."\) › heading "Find the role worth moving for."](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [production](https://offercompass.app/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [dashboard](https://yomorai.example.dev/reviews/rev_trial01#finding-F-002) — on desktop and mobile: Heading "Find the role worth moving for." moved about 38 px down. Matches `I-1`. (`F-002`, `F-006`)
+- ● [Home › Hero \("Find the role worth moving for."\) › note "Free while in beta — every feature, no card…"](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Free%20while%20in%20beta,no%20card) · [dashboard](https://yomorai.example.dev/reviews/rev_trial01#finding-F-001) — Note "Free while in beta — every feature, no card…" is visible in preview and absent in production. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
+- ● [Home › Hero \("Find the role worth moving for."\) › heading "Find the role worth moving for."](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [production](https://offercompass.app/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [dashboard](https://yomorai.example.dev/reviews/rev_trial01#finding-F-002) — Heading "Find the role worth moving for." moved about 38 px down. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
+
+<details>
+<summary>Technical details</summary>
+
+Findings, in order: `F-001`, `F-005` · `F-002`, `F-006`
+
+</details>
 
 ### Also in this PR, not in the description
 
@@ -43,6 +49,8 @@ Counts, each viewport separately: 0 confirmed regressions · 2 unintended change
 #### Pages and scenarios
 
 2 scenarios compared in both environments; 6 not fully compared. Viewports: desktop and mobile.
+
+Production's commit is unknown, so differences in parts this pull request doesn't touch may come from production being older than the base. Add `readiness.buildIdPath` to production to tell them apart.
 
 - **Not planned (the pull request does not affect this route)**: `/about`, `/pricing`, `/jobs`, `/jobs/[id]`, `/blog`, `/contact`
 

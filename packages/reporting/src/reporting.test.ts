@@ -50,7 +50,7 @@ describe('consolidated comment', () => {
       '### Needs your attention',
       '▲ Unintended change · Critical',
       '■ Confirmed regression · High',
-      '### As intended',
+      '### ● As intended',
       '<summary>Details</summary>',
       '#### Pages and scenarios',
       '#### Evidence gaps (1)',
@@ -62,10 +62,11 @@ describe('consolidated comment', () => {
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(body).toContain('`bbbbbbb`');
     expect(body).toContain('`aaaaaaa`');
-    expect(body).toContain('**❌ Regression:** 1 confirmed regression and 1 unintended change, at or above the failing threshold.');
+    expect(body).toContain('**❌ Regression:** 1 confirmed regression and 1 unintended change, serious enough to fail the check.');
     expect(body).toContain('**▲ Unintended change · Critical**');
     expect(body).toContain('**■ Confirmed regression · High**');
-    expect(body).toMatch(/^- ● Intended change: .*The Pay button is missing in preview\..*\(`F-003`\)$/m);
+    expect(body).toMatch(/^- ● .*The Pay button is missing in preview\. Seen on desktop\.$/m);
+    expect(body).toContain('Findings, in order: `F-003`');
     expect(body).toContain('Test candidates: 2');
     expect(body).toContain('Cost: $0.0123');
     expect(body).toContain(`[Evidence in the dashboard](${DASHBOARD}/reviews/rev_1#finding-F-001)`);
@@ -109,7 +110,8 @@ describe('consolidated comment', () => {
   it('[CLASS-006] gives every classification a glyph and a text label', () => {
     const kinds = ['intended_change', 'unintended_change', 'confirmed_regression', 'inconclusive', 'environmental_difference'] as const;
     const body = renderComment(sampleReport({ findings: kinds.map((c, i) => sampleFinding({ id: 'F-' + i, classification: c, severity: 'medium' })) }));
-    for (const label of ['● Intended change', '▲ Unintended change', '■ Confirmed regression', '◌ Inconclusive', '≈ Environmental difference']) expect(body).toContain(label);
+    // Intended changes are listed under their labelled heading; the others carry the label on each item.
+    for (const label of ['### ● As intended', '▲ Unintended change', '■ Confirmed regression', '◌ Inconclusive', '≈ Environmental difference']) expect(body).toContain(label);
   });
 
   it('[CLASS-007] names skipped, preview-only and reduced scenarios with their reason and never calls them passed', () => {

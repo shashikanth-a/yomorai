@@ -261,7 +261,7 @@ A partial review is never `success`.
 ## The pull-request comment
 
 One comment per pull request, edited in place. It opens with one sentence that
-agrees with the check: **❌ Regression**, **❌ Needs changes**, **⚠️ Needs a
+agrees with the check: **❌ Regression**, **❌ Needs changes**, **⚠️ Worth a
 look**, **◌ No verdict**, **✅ Looks as intended** or **✅ No visible change**.
 Then:
 
@@ -269,7 +269,8 @@ Then:
   each with what was observed, the AI's assessment where it adds something,
   a link to its evidence and, for visual findings, production and preview
   crops.
-- **As intended**: changes linked to the pull request's intent.
+- **As intended**: one line per change linked to the pull request's intent,
+  quoting the words of the description it matches.
 - **Also in this PR, not in the description**: what intent analysis found
   only in the diff.
 - **Details** (folded): counts, other differences, pages not checked (one
@@ -281,8 +282,9 @@ location reads like a path through the page, built from the DOM snapshot:
 The location links to the element on the reviewed preview (and production)
 deployment: a text fragment when the element's text is unique on the page,
 otherwise the nearest `id`, otherwise the page. Links are made only to
-deployment origins the configuration allows. Selectors and finding ids are in
-each item's folded technical details. Each model is named once, under Details.
+deployment origins the configuration allows. Selectors, rule names, intent and
+finding ids are in folded technical details; what production was built from is
+explained under Details. Each model is named once, under Details.
 When the AI proposed a different label than the rules decided, the comment
 says so.
 

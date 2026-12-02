@@ -18,7 +18,8 @@ const DASHBOARD = 'https://yomorai.example.dev';
 const HEAD = '3f9c2a1' + '0'.repeat(33);
 const BASE = '9e8d7c6' + '0'.repeat(33);
 const MODEL = '@cf/google/gemma-3-12b-it';
-const NOTE = 'Home › Hero ("Find the role worth moving for.") › note "Free while in beta — every feature, no c…"';
+// As the analysis words it: the note's text (50 characters) is shortened at a word.
+const NOTE = 'Home › Hero ("Find the role worth moving for.") › note "Free while in beta — every feature, no card…"';
 const HEADING = 'Home › Hero ("Find the role worth moving for.") › heading "Find the role worth moving for."';
 const STEPS = 'Home › Section ("How it works") › list "Paste a role Compare offers Decide"';
 const GENERIC = 'Check whether this change was meant; if so, describe it in the pull request.';
@@ -94,7 +95,7 @@ const scenario = (route: string, viewport = 'desktop-1440', status: Scenario['st
 const noteFinding = (id: string, viewport: string) =>
   finding(id, viewport, {
     kind: 'added_element',
-    summary: 'note "Free while in beta — every feature, no c" is visible in preview and absent in production',
+    summary: 'note "Free while in beta — every feature, no card…" is visible in preview and absent in production',
     location: NOTE,
     selector: 'body/div[1]/main/section[1]/p[2]',
     anchors: { preview: { text: 'Free while in beta', textEnd: 'no card', id: 'hero' } },
@@ -119,7 +120,7 @@ const marginFinding = (id: string, viewport: string) =>
     anchors: { production: { text: null, textEnd: null, id: 'how-it-works' }, preview: { text: null, textEnd: null, id: 'how-it-works' } },
     assessment: { explanation: 'The extra space probably follows from the new note above it.', model: MODEL, promptVersion: 'classify-v4', visualDescription: null },
     recommendedAction: 'Confirm the larger gap above "How it works" is wanted; it is outside what the description covers.',
-    gate: { proposed: 'intended_change', proposedSeverity: 'low', decided: 'unintended_change', decidedSeverity: 'low', rules: ['intent_quote_not_found'] },
+    gate: { proposed: 'intended_change', proposedSeverity: 'low', decided: 'unintended_change', decidedSeverity: 'low', rules: ['intent_ref_quote_not_found'] },
   });
 
 export function trialReport(): ReviewReport {
@@ -142,7 +143,7 @@ export function trialReport(): ReviewReport {
           statement: 'A note "Free while in beta — every feature, no card" appears under the hero heading',
           basis: 'description',
           source: 'description',
-          quote: 'Free while in beta',
+          quote: 'Add a "Free while in beta — every feature, no card" note under the hero heading',
           routes: ['/'],
           components: ['hero'],
           categories: ['visual'],
@@ -211,7 +212,12 @@ describe('a readable pull-request comment', () => {
 
   it('[GH-009] opens with one verdict sentence that agrees with the counts', () => {
     const lines = body.split('\n').filter((l) => l.startsWith('**'));
-    expect(lines[0]).toBe('**⚠️ Needs a look:** 1 change the pull request does not describe, below the failing threshold. The 2 changes it describes look as intended.');
+    expect(lines[0]).toBe("**⚠️ Worth a look:** 1 change the pull request doesn't describe (not serious enough to fail the check). The 2 changes it describes look as intended.");
+    expect(body).not.toContain('threshold');
+    // The header names the comparison; what production runs is explained where it matters.
+    expect(body).toContain('Commit `3f9c2a1` compared with production (base `9e8d7c6`)\n');
+    expect(visible(body)).not.toMatch(/built from|unknown/);
+    expect(body).toContain("Production's commit is unknown, so differences in parts this pull request doesn't touch may come from production being older than the base.");
     // No green verdict next to an unintended change, and no symbol tally at the top.
     expect(body).not.toContain('✅');
     expect(visible(body)).not.toMatch(/■ \d|▲ \d|◌ \d+ inconclusive/);
@@ -220,7 +226,12 @@ describe('a readable pull-request comment', () => {
 
   it('[GH-009] merges viewports, locates by breadcrumb and keeps selectors and markup out of sight', () => {
     expect(visible(body)).toContain('on desktop and mobile');
-    expect(body.match(/Free while in beta — every feature/g)!.length).toBeLessThanOrEqual(3);
+    // The note is one item: its link, what was observed and the description's words, once each.
+    const noteLines = visible(body)
+      .split('\n')
+      .filter((l) => l.includes('› note "Free while in beta'));
+    expect(noteLines).toHaveLength(1);
+    expect(noteLines[0]!.match(/Free while in beta — every feature/g)).toHaveLength(3);
     expect(visible(body)).toContain('Home › Section \\("How it works"\\)');
     expect(visible(body)).toContain('about 65 px');
     expect(visible(body)).not.toMatch(/\d+\.\d+ ?px/);
@@ -239,6 +250,28 @@ describe('a readable pull-request comment', () => {
     expect(body).not.toContain('.;');
   });
 
+  it('[GH-009] keeps rule names, intent ids and finding ids out of sight, and never cuts a word', () => {
+    const seen = visible(body);
+    expect(seen).not.toMatch(/quote not found|intent ref|intent_ref/i);
+    expect(seen).toContain("but Yomorai couldn't confirm it: the description doesn't mention it.");
+    expect(seen).not.toMatch(/`I-\d+`|`F-\d+`/);
+    expect(body).toContain('`F-003`, `F-007`');
+    expect(body).toContain('`intent_ref_quote_not_found`');
+    // Every ellipsis follows a whole word of the original text.
+    expect(seen).not.toContain('no c…');
+    for (const m of seen.matchAll(/(\S+)…/g)) expect(['card', 'card"', 'card\\"', 'beta']).toContain(m[1]!.replace(/^.*?([A-Za-z\\"]+)$/, '$1'));
+  });
+
+  it('[GH-009] lists each intended change on one line, quoting the description instead of an id', () => {
+    const intended = visible(body).split('### ● As intended')[1]!.split('###')[0]!;
+    const items = intended.split('\n').filter((l) => l.trim().length > 0);
+    expect(items).toHaveLength(2);
+    expect(items.every((l) => l.startsWith('- ● ['))).toBe(true);
+    expect(items[0]).toContain('Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”');
+    // "Matches the description" adds nothing, so that AI line is not shown.
+    expect(intended).not.toContain('AI assessment');
+  });
+
   it('[GH-009] shows no generic suggestion on intent-linked findings, and says when the AI and the decision differ', () => {
     expect(body).not.toContain(GENERIC.slice(0, 40));
     // An undecided change that is linked to an intent item gets no suggestion either.
@@ -247,7 +280,7 @@ describe('a readable pull-request comment', () => {
     const linkedBody = renderComment(linked, { dashboardUrl: DASHBOARD });
     expect(linkedBody).toContain('◌ Inconclusive');
     expect(linkedBody).not.toContain(GENERIC.slice(0, 40));
-    expect(body).toContain("The AI thinks this matches the pull request's intent, but Yomorai could not confirm it");
+    expect(body).toContain("The AI thinks this matches the pull request's intent, but Yomorai couldn't confirm it");
     expect(body).toContain('### Also in this PR, not in the description');
     expect(body).toContain('- Adds `scripts/build-id.mjs`, which writes');
   });

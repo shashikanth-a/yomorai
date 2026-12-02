@@ -36,7 +36,7 @@ ID GH-009. The comment SHALL open with one verdict sentence that agrees with the
 
 #### Scenario: The trial's report
 - **WHEN** an intended note and the content it pushed down are seen on desktop and mobile, an untouched section's spacing changed, and six routes were not planned
-- **THEN** the comment says "Needs a look" once, lists the spacing change with its location and crops, lists the note and the shift as intended on desktop and mobile, and names the six routes on one line in the folded details
+- **THEN** the comment says "Worth a look" once, lists the spacing change with its location and crops, lists the note and the shift as intended on desktop and mobile, and names the six routes on one line in the folded details
 
 #### Scenario: Linking to the element
 - **WHEN** a finding's element has text that occurs once on the captured page

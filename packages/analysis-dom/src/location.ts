@@ -1,4 +1,5 @@
 import type { Box, DomNode, DomSnapshot, ElementAnchor } from '@yomorai/schemas';
+import { clip as clipText } from './observation.ts';
 
 /**
  * GH-009: where on the page an observation is, in words a person recognises:
@@ -59,10 +60,7 @@ const ELEMENT_NOUNS: Record<string, string> = {
 };
 const MAX_TEXT = 40;
 
-const clip = (s: string, n = MAX_TEXT): string => {
-  const t = s.replace(/\s+/g, ' ').trim();
-  return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t;
-};
+const clip = (s: string, n = MAX_TEXT): string => clipText(s.replace(/\s+/g, ' ').trim(), n);
 const quoted = (s: string): string => '"' + clip(s).replace(/"/g, "'") + '"';
 
 /** "Home" for the root, otherwise the route itself. */
