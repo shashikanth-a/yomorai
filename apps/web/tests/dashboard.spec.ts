@@ -185,11 +185,13 @@ test.describe('repositories and reviews', () => {
       const header = res.headers.get('server-timing') ?? '';
       return Object.fromEntries([...header.matchAll(/([a-z]+);desc="(\d+) calls?"/g)].map((m) => [m[1]!, Number(m[2])]));
     };
+    // The first request also checks the schema, which is then cached (DASH-012); compare steady-state requests.
+    await timing('/api/repos/larkspur/shop/reviews?limit=1');
     const one = await timing('/api/repos/larkspur/shop/reviews?limit=1');
     const all = await timing('/api/repos/larkspur/shop/reviews?limit=100');
     expect(all.store).toBe(one.store);
-    // The schema check, the reviews, their report summaries and their local sources.
-    expect(all.store).toBeLessThanOrEqual(4);
+    // The reviews, their report summaries and their local sources.
+    expect(all.store).toBeLessThanOrEqual(3);
     expect(all.github).toBe(0);
 
     const { body } = await api<ApiPage<ReviewSummary>>('visual', '/api/repos/larkspur/shop/reviews');
