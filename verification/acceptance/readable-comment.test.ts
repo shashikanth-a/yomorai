@@ -317,7 +317,8 @@ describe('a readable pull-request comment', () => {
       finding('F-091', 'desktop-1440', { summary: 'Environment', kind: 'spacing_change', location: 'Home › b', selector: 'div', classification: 'environmental_difference', severity: 'low' }),
       finding('F-092', 'desktop-1440', { summary: 'Info', kind: 'spacing_change', location: 'Home › c', selector: 'span', classification: 'unintended_change', severity: 'info' }),
     ];
-    const picked = commentImageCandidates([...left, ...many]);
+    // No scenario here ran signed in (GH-008 excludes those; tested in comment-images.test.ts).
+    const picked = commentImageCandidates([...left, ...many], () => false);
     expect(MAX_COMMENT_IMAGE_FINDINGS).toBe(10);
     expect(picked).toHaveLength(10);
     expect(picked[0]!.id).toBe('F-010');
