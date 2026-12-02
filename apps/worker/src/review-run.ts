@@ -215,16 +215,48 @@ export async function withResolvedGithub<P, T>(
   }
 }
 
-/** The client for the final check of `finish`: best effort, after the cleanup; any failure is logged and is no client. */
-export async function finishGithub(resolve: () => Promise<GitHubPort | null>, logger: Logger): Promise<GitHubPort | null> {
-  try {
-    const resolved = await stepGithub(resolve);
-    if ('failure' in resolved) logger.warn('check_without_client', { code: resolved.failure.code });
-    return 'failure' in resolved ? null : resolved.github;
-  } catch (error) {
-    logger.warn('check_without_client', { code: error instanceof YomoraiError ? error.code : 'error' });
-    return null;
-  }
+/** The resolver a step is given: `githubClient` over the deployment's credentials, or no client for a self-test. */
+export type ResolveGithub = () => Promise<GitHubPort | null>;
+
+/** What main answers when the App's credentials are not set. */
+export const CREDENTIALS_NOT_SET = 'The GitHub App credentials are not set.';
+
+/**
+ * `prepare`: missing credentials and a permanent credential problem are answered `invalid_config`, so `fail` and
+ * `finish` run; a transient problem is thrown, so the step retries. `run` gets the resolved client.
+ */
+export async function prepareStep(resolve: ResolveGithub, run: (github: GitHubPort) => Promise<Prepared>): Promise<Prepared> {
+  const resolved = await stepGithub(resolve);
+  if ('failure' in resolved) return { ok: false, code: 'invalid_config', message: resolved.failure.message };
+  if (!resolved.github) return { ok: false, code: 'invalid_config', message: CREDENTIALS_NOT_SET };
+  return run(resolved.github);
+}
+
+/**
+ * `precapture`: missing credentials and a permanent credential problem fail the pre-capture with their reason; a
+ * transient problem is thrown, so the step retries. `run` gets the client, resolved once for the whole step.
+ */
+export async function precaptureStep<R>(resolve: ResolveGithub, run: (github: GitHubPort) => Promise<R>): Promise<R | { status: 'failed'; reason: string }> {
+  const resolved = await stepGithub(resolve);
+  if ('failure' in resolved) return { status: 'failed', reason: resolved.failure.message };
+  if (!resolved.github) return { status: 'failed', reason: CREDENTIALS_NOT_SET };
+  return run(resolved.github);
+}
+
+/** The deployment probe: a permanent credential problem runs it without a client, as main runs it without credentials. */
+export async function probeStep<R>(resolve: ResolveGithub, run: (github: GitHubPort | null) => Promise<R>): Promise<R> {
+  const resolved = await stepGithub(resolve);
+  return run('failure' in resolved ? null : resolved.github);
+}
+
+/**
+ * The final check of `finish`, after its cleanup: a permanent credential problem is logged and leaves the check as
+ * it is; a transient one is thrown, so `finish` retries (its cleanup is idempotent).
+ */
+export async function finishStep(resolve: ResolveGithub, logger: Logger, publish: (github: GitHubPort) => Promise<unknown>): Promise<void> {
+  const resolved = await stepGithub(resolve);
+  if ('failure' in resolved) return void logger.warn('check_without_client', { code: resolved.failure.code });
+  if (resolved.github) await publish(resolved.github);
 }
 
 export interface EnginePorts {

@@ -102,6 +102,10 @@ ID DEPLOYOPS-010 (critical). Stored App credentials SHALL be encrypted with AES-
 - **WHEN** a step of a review's Workflow or batch needs the App's credentials and reading them fails
 - **THEN** the step resolves them at its start; a database that cannot be read is a retryable `provider_unavailable` and the step is retried; a record that does not decrypt is a permanent `invalid_config`, answered by `prepare` as missing credentials are (`invalid_config`, then `fail` and `finish` run); the final check of `finish` is best effort; a self-test review never reads them
 
+#### Scenario: Permanent credential failure after prepare (known gap)
+- **WHEN** the stored record stops decrypting while a stage after `prepare` runs
+- **THEN** that step fails permanently and the Workflow ends without `fail` or `finish`, as any permanent stage error does today (accepted, design D8; addressed by the parked `review-failure-semantics` change)
+
 #### Scenario: Malformed record
 - **WHEN** the stored row's IV, ciphertext or key version is not of the expected form
 - **THEN** it is rejected by its schema as `invalid_config` before any decryption

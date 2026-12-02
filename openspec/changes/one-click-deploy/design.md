@@ -13,7 +13,7 @@ GitHub ends the manifest flow with a redirect to `/setup/github/callback`. That 
 - the callback's CSRF defence is the `state` parameter, an HMAC under `SETUP_TOKEN` of the nonce in this browser's cookie. A forged callback cannot produce it, and a callback for another browser's session does not match.
 - browsers do not send a Lax cookie with a cross-site POST, and the two form posts are also refused by their headers: an `Origin` other than the Worker's, or a `Sec-Fetch-Site` other than `same-origin` or `none`.
 
-The cookie lives an hour and is issued again, for a fresh hour with the same nonce (so the same `state`), when the owner continues to GitHub (`POST /setup/app`). The owner then has an hour from creating the App on GitHub, which covers the code GitHub issues (valid for an hour), however long the first page took.
+The cookie lives an hour and is issued again, for a fresh hour with the same nonce (so the same `state`), when the owner continues to GitHub (`POST /setup/app`). The owner then has an hour from creating the App on GitHub, which covers the code GitHub issues (valid for an hour). Renewal is capped: the cookie carries, under its MAC, when the token was entered, and never lives past two hours from then.
 
 ## D3. The recovery page shows no credential
 
@@ -50,9 +50,13 @@ No unauthenticated answer of the Worker (`/healthz`, the API's 503) names `/setu
 The credentials may now come from D1, and a read there can fail, so a review run has one resolver of the GitHub client (`githubClient` in `review-run.ts`). It maps every failure to a `YomoraiError` with the mapping the API already uses (`configurationFailure`): a database that cannot be read is `provider_unavailable`, retryable; a record that does not decrypt is `invalid_config`, permanent; a schema behind the release keeps `schema_out_of_date`. Missing credentials are no client, as on main. Every step resolves the client eagerly, once, at its start, as main did:
 
 - engine steps and batches (`withEnginePorts`, the `BatchRunner`) resolve it before the ports are built, so the ports' `secretValues` include stored values read by that resolution, in an isolate that had read nothing before. A retryable failure is thrown and the step is retried; a permanent one is main's permanent failure of the step.
-- `prepare`: a permanent credential problem answers `{ ok: false, code: 'invalid_config' }`, exactly as main answers missing credentials, so `fail` and `finish` run; a transient one is thrown and retried.
-- `precapture` and the deployment probe: a permanent problem gives main's answer for missing credentials (the precapture fails with its reason; the probe runs without a client); a transient one is retried.
-- `finish`: the client for the final check is best effort after the cleanup; any failure is logged and leaves the check as it is, never an error.
+- `prepare` (`prepareStep`): a permanent credential problem answers `{ ok: false, code: 'invalid_config' }`, exactly as main answers missing credentials, so `fail` and `finish` run; a transient one is thrown and retried.
+- `precapture` (`precaptureStep`) and the deployment probe (`probeStep`): a permanent problem gives main's answer for missing credentials (the precapture fails with its reason; the probe runs without a client); a transient one is retried. The precapture resolves the client once and hands it to its ports.
+- `finish` (`finishStep`): after the cleanup, a permanent problem is logged and leaves the check as it is; a transient one is thrown, so `finish` is retried, its cleanup being idempotent.
+
+Each of these is a small function in `review-run.ts` that `workflow.ts` calls without credential branching of its own, and the tests exercise those functions.
+
+**Known gap, accepted.** A permanent credential failure in a stage after `prepare` (the record stops decrypting mid-review, say) fails that step as `NonRetryableError`, which ends the Workflow without `fail` or `finish`: the review is not marked failed and no final check is published. This is what main does today for any permanent error in a stage; this change does not alter it. The parked `review-failure-semantics` change, on its own branch, addresses it for every permanent stage error.
 
 An earlier version of this branch resolved the client lazily, on its first call; that let a database blip surface mid-stage as an internal error and left the ports' redaction list without the stored values, so it was dropped. Main's handling of other errors has known gaps of its own, described in the parked `review-failure-semantics` change on its own branch. A self-test review never reads the credentials.
 

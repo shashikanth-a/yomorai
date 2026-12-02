@@ -34,14 +34,27 @@ import {
   writeSealed,
   type SealedRecord,
 } from '../../apps/worker/src/app-credentials.ts';
-import { finishGithub, githubClient, isPermanent, SECRET_NAMES, stepGithub, withResolvedGithub } from '../../apps/worker/src/review-run.ts';
+import {
+  CREDENTIALS_NOT_SET,
+  finishStep,
+  githubClient,
+  isPermanent,
+  precaptureStep,
+  prepareStep,
+  probeStep,
+  SECRET_NAMES,
+  withResolvedGithub,
+  type Prepared,
+} from '../../apps/worker/src/review-run.ts';
 import { runReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import {
   handleSetup,
   issueSetupCookie,
   openSetupCookie,
+  openSetupSession,
   SETUP_COOKIE,
   SETUP_COOKIE_TTL_MS,
+  SETUP_SESSION_MAX_MS,
   setupManifest,
   setupState,
   setupTokenProblem,
@@ -151,7 +164,8 @@ async function harness(opts: HarnessOptions = {}): Promise<Harness> {
     onStored: () => resolve.forget(deps.settings),
     driver: opts.wrap ? opts.wrap(driver) : driver,
     retryDelayMs: 0,
-    schemaUpToDate: async () => (await store.schemaStatus()).upToDate,
+    // Over the database the page sees, as production's store over D1.
+    schemaUpToDate: async () => (await new SqlMetadataStore(deps.driver, { clock: { now: () => NOW } }).schemaStatus()).upToDate,
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       calls.push({ url, method: init?.method ?? 'GET' });
@@ -419,8 +433,12 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
     const res = await h.get('/setup/github/callback?code=abc&state=' + (await setupState(TOKEN, await nonceOf(value))), value);
     expect(res.status).toBe(500);
     expect(inserts).toBe(1);
-    // The page states the attempts actually made.
-    expect(await res.text()).toContain('after 1 attempts');
+    // The page says what failed: the record, not the database.
+    const text = await res.text();
+    expect(text).toContain('the record GitHub returned for it could not be stored');
+    expect(text).toContain('the database was not at fault');
+    expect(text).not.toMatch(/could not store its credentials in the database/);
+    expect(text).toContain('GITHUB_APP_PRIVATE_KEY');
   });
 
   it('[DEPLOYOPS-008, DEPLOYOPS-010] while some App secrets are set and no App is stored, /setup explains and does not open', async () => {
@@ -443,22 +461,32 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
     }
   });
 
-  it('[DEPLOYOPS-008] a database that cannot be read when checking for a configured App: a 503 asking to try again, with retry-after, never a bare 500', async () => {
-    const h = await harness();
-    h.deps.configured = () => Promise.reject(new Error('D1_ERROR: network connection lost'));
-    for (const res of [await h.get('/setup'), await h.post('/setup', { token: TOKEN })]) {
-      expect(res.status).toBe(503);
-      expect(res.headers.get('retry-after')).toBe('30');
-      expect(res.headers.get('set-cookie')).toBeNull();
-      const text = await res.text();
-      expect(text).toMatch(/Reload this page in a moment/);
-      expect(text).not.toContain('D1_ERROR');
+  it('[DEPLOYOPS-008] a database read that fails, the schema check or the check for a stored App, is a 503 asking to try again, with retry-after, never a bare 500', async () => {
+    /** The database the page sees, failing every read whose SQL matches. */
+    const failingReads =
+      (matches: RegExp) =>
+      (driver: SqlDriver): SqlDriver => ({
+        run: (sql, params) => driver.run(sql, params),
+        all: <T>(sql: string, params?: readonly (string | number | null)[]) => (matches.test(sql) ? Promise.reject(new Error('D1_ERROR: network connection lost')) : driver.all<T>(sql, params)),
+        batch: (statements) => driver.batch(statements),
+      });
+    for (const [what, matches, settings] of <[string, RegExp, Record<string, string>][]>[
+      ['schema', /schema_version/, {}],
+      ['stored App', /FROM app_credentials/, {}],
+      // With a stray secret too: the database question comes before the conflict page.
+      ['stored App, stray secret', /FROM app_credentials/, { GITHUB_CLIENT_ID: 'Iv1.other' }],
+    ]) {
+      const h = await harness({ settings, wrap: failingReads(matches) });
+      for (const res of [await h.get('/setup'), await h.post('/setup', { token: TOKEN })]) {
+        expect(res.status, what).toBe(503);
+        expect(res.headers.get('retry-after'), what).toBe('30');
+        expect(res.headers.get('set-cookie'), what).toBeNull();
+        const text = await res.text();
+        expect(text, what).toMatch(/Reload this page in a moment/);
+        expect(text, what).not.toContain('D1_ERROR');
+        expect(text, what).not.toMatch(/set all five/);
+      }
     }
-    // Also with a stray secret: the database question comes first.
-    const stray = await harness({ settings: { GITHUB_CLIENT_ID: 'Iv1.other' } });
-    stray.deps.configured = () => Promise.reject(new Error('D1_ERROR: network connection lost'));
-    expect((await stray.get('/setup')).status).toBe(503);
-    expect(await (await stray.get('/setup')).text()).not.toMatch(/set all five/);
   });
 
   it('[DEPLOYOPS-008, DEPLOYOPS-009] continuing to GitHub starts the session again: the cookie is issued anew for an hour from creating the App, with the same state', async () => {
@@ -482,6 +510,37 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
     const back = await h.get('/setup/github/callback?code=abc&state=' + state, renewed);
     expect(back.status).toBe(200);
     expect(await readSealed(h.driver)).not.toBeNull();
+  });
+
+  it('[DEPLOYOPS-008] renewing the setup cookie never takes the session past two hours from entering the token', async () => {
+    const h = await harness();
+    let { value } = await signIn(h);
+    const nonce = await nonceOf(value);
+    // Renew every 50 minutes: 50, 100 and 150 minutes after the token was entered.
+    const renew = async (at: number) => {
+      h.setNow(NOW + at * 60_000);
+      const res = await h.post('/setup/app', { name: 'Yomorai acme' }, value);
+      return { res, cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]!.slice(SETUP_COOKIE.length + 1), header: res.headers.get('set-cookie') ?? '' };
+    };
+    const first = await renew(50);
+    expect(first.header).toContain('Max-Age=3600');
+    value = first.cookie;
+    // At 100 minutes the renewal is capped: 20 minutes left, to the two-hour limit.
+    const second = await renew(100);
+    expect(second.res.status).toBe(200);
+    expect(second.header).toContain('Max-Age=' + (SETUP_SESSION_MAX_MS - 100 * 60_000) / 1000);
+    const session = await openSetupSession(TOKEN, second.cookie, NOW + 100 * 60_000);
+    expect(session).toEqual({ nonce, enteredAtMs: NOW, expiresAtMs: NOW + SETUP_SESSION_MAX_MS });
+    value = second.cookie;
+    // Past the limit, the session is over: the App form is refused and nothing is renewed.
+    expect(await openSetupSession(TOKEN, value, NOW + SETUP_SESSION_MAX_MS)).toBeNull();
+    const late = await renew(121);
+    expect(late.res.status).not.toBe(200);
+    expect(late.cookie).toBe('');
+    // A cookie claiming a later entry time, or an expiry past the limit, does not verify.
+    const forged = value.replace(/^v2\.(\d{13})\.(\d{13})\./, (_m, exp: string) => 'v2.' + exp + '.' + String(NOW + 60 * 60_000) + '.');
+    expect(await openSetupSession(TOKEN, forged, NOW + 100 * 60_000)).toBeNull();
+    expect(await openSetupSession(TOKEN, await issueSetupCookie(TOKEN, NOW + 100 * 60_000, nonce, NOW - 2 * SETUP_SESSION_MAX_MS), NOW + 100 * 60_000)).toBeNull();
   });
 
   it('[DEPLOYOPS-009, DEPLOYOPS-010] the code is converted once, the credentials are stored encrypted and audited, and the page closes', async () => {
@@ -577,7 +636,7 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
     expect(res.status).toBe(500);
     expect(res.headers.get('cache-control')).toBe('no-store');
     const text = await res.text();
-    expect(text).toContain('after ' + STORE_ATTEMPTS + ' attempts');
+    expect(text).toContain('could not store its credentials in the database after ' + STORE_ATTEMPTS + ' attempts.');
     expect(text).toContain('123456');
     expect(text).toContain('yomorai-acme');
     expect(text).toContain(conversion.client_id);
@@ -1012,25 +1071,43 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(await githubClient(async () => client)).toBe(client);
   });
 
-  it('[DEPLOYOPS-010] prepare, precapture and the probe: a permanent credential problem is answered like missing credentials, a transient one is thrown so the step retries', async () => {
-    // prepare answers { ok: false, code: 'invalid_config' } (then `fail` and `finish` run); precapture answers failed.
-    expect(await stepGithub(undecryptable)).toEqual({ failure: { code: 'invalid_config', message: 'The stored GitHub App credentials do not decrypt.' } });
-    expect(await stepGithub(async () => null)).toEqual({ github: null });
-    expect(await stepGithub(async () => client)).toEqual({ github: client });
-    const thrown = await stepGithub(d1Blip).catch((e: unknown) => e);
+  it('[DEPLOYOPS-010] prepare: missing credentials and a permanent problem answer invalid_config (so fail and finish run); a transient one is thrown for the step to retry', async () => {
+    const prepared: Prepared = { ok: true, inputKey: 'k', maxDurationMinutes: 30 };
+    const seen: GitHubPort[] = [];
+    const run = async (github: GitHubPort) => (seen.push(github), prepared);
+    expect(await prepareStep(undecryptable, run)).toEqual({ ok: false, code: 'invalid_config', message: 'The stored GitHub App credentials do not decrypt.' });
+    expect(await prepareStep(async () => null, run)).toEqual({ ok: false, code: 'invalid_config', message: CREDENTIALS_NOT_SET });
+    expect(seen).toEqual([]);
+    expect(await prepareStep(async () => client, run)).toBe(prepared);
+    expect(seen).toEqual([client]);
+    const thrown = await prepareStep(() => githubClient(d1Blip), run).catch((e: unknown) => e);
     expect(thrown).toMatchObject({ code: 'provider_unavailable', retryable: true });
     expect(isPermanent(thrown)).toBe(false);
+  });
 
-    // The probe through the real stage runner: a blip is retried and the review goes on.
+  it('[DEPLOYOPS-010] precapture: missing credentials and a permanent problem fail it with their reason; a transient one is thrown; the client is resolved once for the whole step', async () => {
+    const used: GitHubPort[] = [];
+    const run = async (github: GitHubPort) => (used.push(github), { status: 'succeeded' });
+    expect(await precaptureStep(() => githubClient(undecryptable), run)).toEqual({ status: 'failed', reason: 'The stored GitHub App credentials do not decrypt.' });
+    expect(await precaptureStep(async () => null, run)).toEqual({ status: 'failed', reason: CREDENTIALS_NOT_SET });
+    await expect(precaptureStep(() => githubClient(d1Blip), run)).rejects.toMatchObject({ code: 'provider_unavailable', retryable: true });
+    expect(used).toEqual([]);
+    let resolutions = 0;
+    expect(await precaptureStep(async () => (resolutions++, client), run)).toEqual({ status: 'succeeded' });
+    expect(resolutions).toBe(1);
+    expect(used).toEqual([client]);
+  });
+
+  it('[DEPLOYOPS-010] the probe through the real stage runner: a database blip is retried and the review goes on; a permanent problem probes without a client', async () => {
     const attempts = new Map<string, number>();
     let probedWith: (GitHubPort | null)[] = [];
     const steps = (resolve: () => Promise<GitHubPort | null>) =>
       runReviewSteps(workflowRuntime(attempts), {
-        probeDeployments: async () => {
-          const resolved = await stepGithub(resolve);
-          probedWith.push('failure' in resolved ? null : resolved.github);
-          return { ready: true };
-        },
+        probeDeployments: () =>
+          probeStep(
+            () => githubClient(resolve),
+            async (github) => (probedWith.push(github), { ready: true as const }),
+          ),
         runUntil: async () => ({ status: 'succeeded' }),
         planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
         runBatch: async () => ({ derived: {} }),
@@ -1041,7 +1118,6 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(await steps(blip.resolve)).toMatchObject({ status: 'succeeded' });
     expect(attempts.get('deployments:probe:1')).toBe(3);
     expect(probedWith).toEqual([client]);
-    // A record that does not decrypt: one attempt, and the probe runs without a client, as main runs it without credentials.
     attempts.clear();
     probedWith = [];
     expect(await steps(undecryptable)).toMatchObject({ status: 'succeeded' });
@@ -1086,14 +1162,24 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(attempts.get('stage:discover_deployments')).toBe(1);
   });
 
-  it('[DEPLOYOPS-010] finish resolves the client for the final check best effort: any failure is logged and is no client, never an error after the cleanup', async () => {
+  it('[DEPLOYOPS-010] finish: a permanent credential problem is logged and leaves the check as it is; a transient one is thrown so finish retries', async () => {
     const { sink, events } = memorySink();
     const logger = createLogger({ sink });
-    expect(await finishGithub(d1Blip, logger)).toBeNull();
-    expect(await finishGithub(undecryptable, logger)).toBeNull();
-    expect(await finishGithub(() => Promise.reject(new TypeError('boom')), logger)).toBeNull();
-    expect(await finishGithub(async () => client, logger)).toBe(client);
-    expect(events.filter((e) => e.event === 'check_without_client').map((e) => (e as unknown as { code: string }).code)).toEqual(['provider_unavailable', 'invalid_config', 'provider_unavailable']);
+    const published: GitHubPort[] = [];
+    const publish = async (github: GitHubPort) => void published.push(github);
+    await finishStep(() => githubClient(undecryptable), logger, publish);
+    await finishStep(async () => null, logger, publish);
+    expect(published).toEqual([]);
+    expect(events.filter((e) => e.event === 'check_without_client').map((e) => (e as unknown as { code: string }).code)).toEqual(['invalid_config']);
+    // Through the stage runtime: the blip is retried, and the check is published on the attempt that resolves.
+    const attempts = new Map<string, number>();
+    const blip = flaky(1);
+    await workflowRuntime(attempts).do('finish', { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' }, () =>
+      finishStep(() => githubClient(blip.resolve), logger, publish),
+    );
+    expect(attempts.get('finish')).toBe(2);
+    expect(published).toEqual([client]);
+    await expect(finishStep(() => githubClient(d1Blip), logger, publish)).rejects.toMatchObject({ code: 'provider_unavailable', retryable: true });
   });
 
   it('[DEPLOYOPS-010] ports built after the resolution carry the stored values in secretValues, in an isolate that had read nothing before', async () => {

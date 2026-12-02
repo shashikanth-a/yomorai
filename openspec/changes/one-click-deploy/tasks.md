@@ -48,3 +48,11 @@
 - [x] 6.3 `/setup` checks for a configured App before the stray-secrets page, and a database that cannot be read for that check answers 503 with `retry-after` (DEPLOYOPS-008, design D4). Verify: the `[DEPLOYOPS-008]` ordering and 503 tests.
 - [x] 6.4 The setup cookie is issued again for a fresh hour at `POST /setup/app`; the recovery page states the attempts actually made (DEPLOYOPS-008, DEPLOYOPS-009, design D2). Verify: the renewal and recovery tests.
 - [x] 6.5 No stale `SETUP_TOKEN` wording anywhere: the documentation test scans every tracked file (DEPLOYOPS-008). Verify: the `[DEPLOYOPS-008]` documentation test.
+
+## 7. Third review of the minimal branch
+
+- [x] 7.1 Every database read of `/setup` (the schema check, the check for a stored App) maps a failure to a 503 with `retry-after`; storing and reading back already retry and answer with their own pages (DEPLOYOPS-008). Verify: the `[DEPLOYOPS-008]` failing-read test, with a driver that throws.
+- [x] 7.2 The credential handling of `prepare`, `precapture`, the probe and `finish` lives in `prepareStep`, `precaptureStep`, `probeStep` and `finishStep`; `finish` retries a transient problem; the precapture resolves once (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` step tests.
+- [x] 7.3 The known gap of a permanent credential failure after `prepare` is stated in design D8 and as a DEPLOYOPS-010 scenario.
+- [x] 7.4 The recovery page says "1 attempt", and for a record that fails validation says so instead of blaming the database (DEPLOYOPS-009). Verify: the recovery tests.
+- [x] 7.5 The setup cookie carries when the token was entered, under its MAC; renewal never takes it past two hours from then (DEPLOYOPS-008, design D2). Verify: the `[DEPLOYOPS-008]` renewal-cap test.
