@@ -291,7 +291,7 @@ describe('a readable pull-request comment', () => {
     const note = body.split('\n').find((l) => l.includes('note "Free while in beta'))!;
     expect(note).toContain(`(${PREVIEW}/#:~:text=Free%20while%20in%20beta,no%20card)`);
     expect(note).not.toContain('[production]');
-    expect(note).toContain(`[dashboard](${DASHBOARD}/reviews/rev_trial01#finding-F-001)`);
+    expect(note).toContain(`[dashboard](${DASHBOARD}/maker/offer-compass/reviews/rev_trial01/findings/F-001)`);
   });
 
   it('[GH-008] shows production and preview crops side by side under the finding', () => {

@@ -12,7 +12,7 @@ Commit `3f9c2a1` compared with production (base `9e8d7c6`)
 - **AI assessment:** The extra space probably follows from the new note above it.
 - The AI thinks this matches the pull request's intent, but Yomorai couldn't confirm it: the description doesn't mention it.
 - **AI suggested action:** Confirm the larger gap above "How it works" is wanted; it is outside what the description covers.
-- [Evidence in the dashboard](https://yomorai.example.dev/reviews/rev_trial01#finding-F-003)
+- [Evidence in the dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-003)
 
 | Production | Preview |
 | --- | --- |
@@ -27,8 +27,8 @@ Findings `F-003`, `F-007` · confidence 80% · rules `intent_ref_quote_not_found
 
 ### ● As intended
 
-- ● [Home › Hero \("Find the role worth moving for."\) › note "Free while in beta — every feature, no card…"](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Free%20while%20in%20beta,no%20card) · [dashboard](https://yomorai.example.dev/reviews/rev_trial01#finding-F-001) — Note "Free while in beta — every feature, no card…" is visible in preview and absent in production. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
-- ● [Home › Hero \("Find the role worth moving for."\) › heading "Find the role worth moving for."](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [production](https://offercompass.app/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [dashboard](https://yomorai.example.dev/reviews/rev_trial01#finding-F-002) — Heading "Find the role worth moving for." moved about 38 px down. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
+- ● [Home › Hero \("Find the role worth moving for."\) › note "Free while in beta — every feature, no card…"](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Free%20while%20in%20beta,no%20card) · [dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-001) — Note "Free while in beta — every feature, no card…" is visible in preview and absent in production. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
+- ● [Home › Hero \("Find the role worth moving for."\) › heading "Find the role worth moving for."](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [production](https://offercompass.app/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-002) — Heading "Find the role worth moving for." moved about 38 px down. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
 
 <details>
 <summary>Technical details</summary>
@@ -77,4 +77,4 @@ Adds a "Free while in beta" note under the hero heading.
 
 </details>
 
-[Open the review and its evidence in the dashboard](https://yomorai.example.dev/reviews/rev_trial01) · Review `rev_trial01` · generated 2026\-11\-28T16:04:11.000Z
+[Open the review and its evidence in the dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01) · Review `rev_trial01` · generated 2026\-11\-28T16:04:11.000Z

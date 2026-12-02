@@ -120,10 +120,11 @@ describe('consolidated comment', () => {
       ],
     });
     const body = renderComment(report);
-    expect(body).toContain('its text appears verbatim in the pull request');
+    // GH-009 wording: the quote, the move explained by an intended addition's height, the model and the checked quote.
     expect(body).toContain('Free while in beta · No credit card');
-    expect(body).toMatch(/consequence of the intended element in `O-7`/);
-    expect(body).toMatch(/link proposed by .*gemma.*, verified quote/);
+    expect(body).toContain('It moved by exactly the height of an intended addition, so it follows from it.');
+    expect(body).toMatch(/gemma.* matched it to the description, and Yomorai checked the quote\./);
+    expect(body).toMatch(/- Models: .*gemma.*\(intent links\)/);
     expect(activeMarkup(body)).toEqual([]);
   });
 

@@ -421,9 +421,10 @@ const onlyConfirmsIntent = (text: string): boolean => /\b(descri\w*|intent\w*|in
  * CLASS-018, CLASS-020: how an intended change was linked, in words, when it is not simply quoted from the pull
  * request (CLASS-017's verbatim text needs no explanation beyond the quote).
  */
-function linkedBy(f: Finding): string {
+function linkedBy(f: Finding, described: string | null, caps: Caps): string {
   const l = f.intentLink;
   if (!l) return '';
+  if (l.method === 'text') return !described && l.quote ? ` Its text appears in the pull request: ${md('“' + l.quote + '”', caps.text)}.` : '';
   if (l.method === 'consequence') return ' It moved by exactly the height of an intended addition, so it follows from it.';
   if (l.method === 'model') return ` ${modelName(l.proposer ?? 'A model')} matched it to the description, and Yomorai checked the quote.`;
   return '';
@@ -433,7 +434,7 @@ function intendedLine(g: Group, report: ReviewReport, opts: CommentOptions, caps
   const f = g.lead;
   const dashboard = findingLink(report.reviewId, f.id, opts);
   const described = f.intentRef !== 'none' ? describedAs(report, f.intentRef) : null;
-  const line = `- ● ${locationLinks(f, report)}${dashboard ? ` · [dashboard](${dashboard})` : ''} — ${sentence(f.observation.summary, caps.text)} Seen ${onViewports(g)}.${described ? ` Described in the PR: ${described}.` : ''}${linkedBy(f)}`;
+  const line = `- ● ${locationLinks(f, report)}${dashboard ? ` · [dashboard](${dashboard})` : ''} — ${sentence(f.observation.summary, caps.text)} Seen ${onViewports(g)}.${described ? ` Described in the PR: ${described}.` : ''}${linkedBy(f, described, caps)}`;
   // CLASS-006, DOM-004: the AI's words, labelled apart from what was observed, when they add something.
   const a = f.assessment?.explanation.trim();
   return a && a.toLowerCase() !== f.observation.summary.trim().toLowerCase() && !onlyConfirmsIntent(a) ? `${line}\n  - **AI assessment:** ${sentence(a, caps.text)}` : line;

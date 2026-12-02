@@ -33,6 +33,7 @@ const CONFIG = [
   '  preview:',
   '    origins: ["https://preview.example.com"]',
   '    discovery: [{ type: static, url: "https://preview.example.com" }]',
+  '    readiness: { buildIdPath: /build-id }',
   '',
 ].join('\n');
 
