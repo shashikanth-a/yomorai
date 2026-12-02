@@ -5,8 +5,8 @@
    "number": 104,
    "title": "Use icon for dialog close button"
   },
-  "reviewId": "rev_1m8vfn43rpt29ch3n9y",
-  "id": "F-003",
+  "reviewId": "rev_1m8vgdpracw1zdpjhs7",
+  "id": "F-002",
   "category": "accessibility",
   "kind": "axe_violation",
   "classification": "confirmed_regression",
@@ -39,7 +39,7 @@
    "number": 104,
    "title": "Use icon for dialog close button"
   },
-  "reviewId": "rev_1m8vfn43rpt29ch3n9y",
+  "reviewId": "rev_1m8vgdpracw1zdpjhs7",
   "id": "F-001",
   "category": "visual",
   "kind": "colour_change",
@@ -80,8 +80,8 @@
    "number": 104,
    "title": "Use icon for dialog close button"
   },
-  "reviewId": "rev_1m8vfn43rpt29ch3n9y",
-  "id": "F-008",
+  "reviewId": "rev_1m8vgdpracw1zdpjhs7",
+  "id": "F-007",
   "category": "dom",
   "kind": "structure_change",
   "classification": "intended_change",
@@ -113,8 +113,8 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8vfna1jw023er3avz",
-  "id": "F-016",
+  "reviewId": "rev_1m8vgdwpvgn2qkhrdc2",
+  "id": "F-015",
   "category": "functional",
   "kind": "broken_modal",
   "classification": "confirmed_regression",
@@ -147,8 +147,8 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8vfna1jw023er3avz",
-  "id": "F-002",
+  "reviewId": "rev_1m8vgdwpvgn2qkhrdc2",
+  "id": "F-001",
   "category": "visual",
   "kind": "missing_element",
   "classification": "unintended_change",
@@ -183,8 +183,8 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8vfna1jw023er3avz",
-  "id": "F-003",
+  "reviewId": "rev_1m8vgdwpvgn2qkhrdc2",
+  "id": "F-002",
   "category": "dom",
   "kind": "missing_control",
   "classification": "unintended_change",
@@ -219,8 +219,8 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8vfna1jw023er3avz",
-  "id": "F-012",
+  "reviewId": "rev_1m8vgdwpvgn2qkhrdc2",
+  "id": "F-011",
   "category": "accessibility",
   "kind": "focus_stop_removed",
   "classification": "unintended_change",
@@ -250,7 +250,7 @@
    "number": 106,
    "title": "Show recently viewed products"
   },
-  "reviewId": "rev_1m8vfng20fne66k899c",
+  "reviewId": "rev_1m8vge33y57jqm176rx",
   "id": "F-002",
   "category": "runtime",
   "kind": "introduced_console_error",
@@ -284,7 +284,7 @@
    "number": 106,
    "title": "Show recently viewed products"
   },
-  "reviewId": "rev_1m8vfng20fne66k899c",
+  "reviewId": "rev_1m8vge33y57jqm176rx",
   "id": "F-001",
   "category": "dom",
   "kind": "text_change",
@@ -296,8 +296,8 @@
   "scenarioId": "sc-visit-products-desktop-1440",
   "checkpoint": "final",
   "intentRef": "none",
-  "summary": "Text of [data-testid=\"now\"] changed from \"13:38:53\" to \"13:38:52\"",
-  "explanation": "Text of [data-testid=\"now\"] changed from \"13:38:53\" to \"13:38:52\"",
+  "summary": "Text of [data-testid=\"now\"] changed from \"13:52:19\" to \"13:52:18\"",
+  "explanation": "Text of [data-testid=\"now\"] changed from \"13:52:19\" to \"13:52:18\"",
   "recommendedAction": "No action needed; this difference does not come from the pull request.",
   "region": {
    "x": 1261.3,
