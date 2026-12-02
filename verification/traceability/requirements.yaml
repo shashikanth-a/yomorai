@@ -1275,6 +1275,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[CLASS-006]"
     tasks:
+      - "5.6"
       - "14.1"
       - "14.2"
       - "21.4"
@@ -1733,6 +1734,7 @@ requirements:
     tasks:
       - "1.1"
       - "1.3"
+      - "5.4"
       - "14.2"
       - "17.3"
   - id: GH-004
@@ -1912,20 +1914,30 @@ requirements:
     title: Comment and check texts read cleanly
     capability: github-reporting
     critical: false
-    statement: "Text Yomorai writes to GitHub (the comment, every check run's title, summary and text, and the status comment) SHALL read as plain prose: author and model text without its markup, character references decoded once and no escape shown; finding ids only as links to their evidence when a dashboard URL is known, and no intent id or internal rule name in sight; elements named by what they are; a verdict nothing below contradicts; each reason said once. GH-003 SHALL still hold."
+    statement: "Text Yomorai writes to GitHub (the comment, every check run's title, summary and text, and the status comment) SHALL read as plain prose: author and model text without markup and decoded once; elements, times and places in words; finding ids only as links when a dashboard URL is known; a verdict nothing below contradicts; each thing said once; and a bounded length that keeps every finding. GH-003 SHALL still hold."
     spec: openspec/changes/comment-polish/specs/github-reporting/spec.md
     acceptance:
       - Author Markdown in a quote
       - A character reference in model text
+      - A reference decoded only once
       - Hostile text
       - Finding ids
       - An element without text or role
       - The verdict and what the pull request does not describe
       - An informational difference under a green verdict
+      - An undecided difference of severity info
       - Routes not checked
       - The analysis's own questions
       - Diagnostics with an audience
       - A model repeats the author question
+      - A model asks something else about the same file
+      - A model reason repeats an undescribed change
+      - A large pull request
+      - The AI disagrees on an intended change
+      - The same AI text on many changes
+      - Elements by role
+      - A change to the whole page after navigating
+      - Times, coordinates and template notes
       - Undescribed changes listed
       - Items Yomorai inferred
       - The DOM count of an intended addition
@@ -1961,6 +1973,15 @@ requirements:
       - "4.3"
       - "4.4"
       - "4.5"
+      - "5.1"
+      - "5.2"
+      - "5.3"
+      - "5.4"
+      - "5.5"
+      - "5.6"
+      - "5.7"
+      - "5.8"
+      - "5.9"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -2180,6 +2201,8 @@ requirements:
       - "1.2"
       - "3.1"
       - "4.2"
+      - "5.2"
+      - "5.5"
   - id: LAND-001
     title: Content coverage
     capability: landing-site
@@ -3984,6 +4007,7 @@ requirements:
         where: verification/adversarial/
         ref: "[RUNTIME-003]"
     tasks:
+      - "5.1"
       - "13.5"
   - id: SCEN-001
     title: Scenario definition

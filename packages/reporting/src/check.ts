@@ -4,7 +4,7 @@
  */
 import type { CheckRunInput } from '@yomorai/core';
 import type { Review, ReviewReport, ReviewState } from '@yomorai/schemas';
-import { readerCounts, renderDetails, renderSummary, type CommentOptions } from './comment.ts';
+import { generatedAt, readerCounts, renderDetails, renderSummary, type CommentOptions } from './comment.ts';
 import { code, link, md, reviewLink, safeUrl, type LinkOptions } from './markdown.ts';
 import { plural, shortSha, viewOf } from './model.ts';
 
@@ -105,7 +105,8 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
       return { status: 'in_progress', title: 'Review in progress', summary: `The review of commit ${commit} is running. Results appear here when it finishes.` + reasonLine(input.reason) + more };
     case 'awaiting_human_auth': {
       const url = safeUrl(input.humanAuth?.url);
-      const expires = input.humanAuth?.expiresAt ? ` The session expires at ${md(input.humanAuth.expiresAt, 40)}.` : '';
+      // GH-011: a time in words, in UTC ("2 Dec 2026, 21:00 UTC"), never an ISO timestamp.
+      const expires = input.humanAuth?.expiresAt ? ` The session expires at ${generatedAt(input.humanAuth.expiresAt)}.` : '';
       return {
         status: 'completed',
         conclusion: 'action_required',

@@ -23,9 +23,11 @@ describe('author text as it reads (GH-011)', () => {
     expect(plainAuthorText('a &amp;&amp; b')).toBe('a && b');
   });
 
-  it('[GH-011, GH-003] escapes once with backslashes: no entity in the Markdown, and hostile text stays inert', () => {
+  it('[GH-011, GH-003] escapes with backslashes and decodes nothing: every & is literal, and hostile text stays inert', () => {
     expect(md('tsc -b && vite build')).toBe('tsc \\-b \\&\\& vite build');
-    expect(md('tsc -b &amp;&amp; vite build')).toBe('tsc \\-b \\&\\& vite build');
+    // `md` shows its text as given: a reference in it reads as written (decoding is `plainAuthorText`'s, once).
+    expect(md('tsc -b &amp;&amp; vite build')).toBe('tsc \\-b \\&amp;\\&amp; vite build');
+    expect(md(plainAuthorText('tsc -b &amp;&amp; vite build'))).toBe('tsc \\-b \\&\\& vite build');
     const hostile = [
       '@org/team <img src=x onerror=alert(1)>',
       '&lt;script&gt;alert(1)&lt;/script&gt;',
@@ -38,7 +40,8 @@ describe('author text as it reads (GH-011)', () => {
     for (const p of hostile) {
       for (const text of [md(p), md(plainAuthorText(p))]) {
         expect(activeMarkup(text), p).toEqual([]);
-        expect(text, p).not.toMatch(/&(?:amp|lt|gt|quot);|&#\d/);
+        // Every ampersand is escaped, so GitHub decodes no reference: it reads literally, as given.
+        expect(text, p).not.toMatch(/(?<!\\)&/);
         expect(withoutCode(text), p).not.toMatch(/@[A-Za-z]/);
       }
     }
@@ -103,7 +106,7 @@ describe('observations in words (GH-011)', () => {
     );
     expect(describeObservation('Text of [data-testid="now"] changed from "22:40:52" to "22:40:47"', 'text_change', null)).toBe('The text changed from “22:40:52” to “22:40:47”');
     expect(describeObservation('Pixels differ at 774,643 (32×11) with no structural difference accounting for it', 'pixel_change', null)).toBe(
-      "A 32 × 11 px area at 774, 643 looks different, and no change in the page's structure explains it",
+      "A 32 × 11 px area looks different, and no change in the page's structure explains it",
     );
     // Anything else is left for `humanize`.
     expect(describeObservation('New console error in preview: boom', 'console_error', null)).toBe('New console error in preview: boom');

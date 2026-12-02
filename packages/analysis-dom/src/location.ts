@@ -67,6 +67,49 @@ const ELEMENT_NOUNS: Record<string, string> = {
   form: 'form',
   dialog: 'dialog',
 };
+/**
+ * GH-011: an element's ARIA role as a reader names it. Roles a reader already says ("link", "button", "note")
+ * are kept; the rest are put in words ("contentinfo" → "footer", "region" → "section").
+ */
+const ROLE_NOUNS: Record<string, string> = {
+  contentinfo: 'footer',
+  banner: 'header',
+  complementary: 'sidebar',
+  navigation: 'navigation',
+  main: 'main content',
+  region: 'section',
+  form: 'form',
+  search: 'search',
+  img: 'image',
+  listitem: 'list item',
+  textbox: 'field',
+  searchbox: 'search field',
+  combobox: 'menu',
+  spinbutton: 'number field',
+  menuitem: 'menu item',
+  menuitemcheckbox: 'menu item',
+  menuitemradio: 'menu item',
+  progressbar: 'progress bar',
+  scrollbar: 'scroll bar',
+  alertdialog: 'dialog',
+  tabpanel: 'tab panel',
+  tablist: 'tabs',
+  gridcell: 'cell',
+  columnheader: 'column header',
+  rowheader: 'row header',
+  treeitem: 'tree item',
+  radiogroup: 'options',
+  statictext: 'text',
+  paragraph: 'text',
+};
+const roleNoun = (role: string): string => ROLE_NOUNS[role] ?? (/^[a-z]+$/.test(role) && role.length <= 12 ? role : 'element');
+
+/** GH-011: an application's mount point ("root", "__next"): it names nothing on the page a reader sees. */
+const MOUNT_ID = /^(root|app|__next|__nuxt|___gatsby|gatsby-focus-wrapper|svelte|q-app|main-app)$/i;
+
+/** GH-011: observations about the whole page, placed on the page alone: no element is what changed. */
+const PAGE_KINDS = new Set(['document_size_change', 'metric_regression', 'metric_improvement']);
+
 const MAX_TEXT = 40;
 
 const clip = (s: string, n = MAX_TEXT): string => clipText(s.replace(/\s+/g, ' ').trim(), n);
@@ -78,9 +121,28 @@ export function pageName(route: string): string {
   return path === '/' || path === '' ? 'Home' : path;
 }
 
+/**
+ * GH-011: the page a snapshot was taken on, as a route: the scenario's route unless the snapshot's URL is on
+ * another path (a scenario that navigated). A deployment served under a base path still matches its route.
+ */
+export function pageOf(route: string, dom: DomSnapshot | null): string {
+  if (!dom) return route;
+  let path: string;
+  try {
+    path = new URL(dom.url).pathname;
+  } catch {
+    return route;
+  }
+  const strip = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
+  const r = strip(route.split(/[?#]/)[0] ?? route);
+  const p = strip(path);
+  if (p === r || (r !== '/' && p.endsWith(r)) || r.includes(':')) return route;
+  return p || '/';
+}
+
 /** "pricing-table" or "pricingTable" → "Pricing table". Ids that look generated are not used. */
 function humanId(id: string | undefined): string | null {
-  if (!id || id.length > 40 || /\d{3,}|^[a-z]{0,2}[-_:]?[0-9a-f]{6,}$|^:r/i.test(id)) return null;
+  if (!id || MOUNT_ID.test(id) || id.length > 40 || /\d{3,}|^[a-z]{0,2}[-_:]?[0-9a-f]{6,}$|^:r/i.test(id)) return null;
   const words = id
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/[-_]+/g, ' ')
@@ -247,7 +309,7 @@ function firstTextWithin(dom: DomSnapshot, ancestor: DomNode, byId: Map<number, 
 
 function elementLabel(n: DomNode, dom: DomSnapshot, byId: Map<number, DomNode>): string {
   const role = n.attrs['role'] ?? n.role;
-  const named = role && role !== 'generic' && role !== 'none' && role !== 'presentation' ? role : ELEMENT_NOUNS[n.tag];
+  const named = role && role !== 'generic' && role !== 'none' && role !== 'presentation' ? roleNoun(role) : ELEMENT_NOUNS[n.tag];
   const text = (n.name ?? '').trim() || n.text.trim() || (n.attrs['alt'] ?? '').trim();
   if (named) return text ? `${named} ${quoted(text)}` : named;
   if (text) return `text ${quoted(text)}`;
@@ -331,7 +393,8 @@ export function anchorOf(dom: DomSnapshot | null, target: { selector?: string | 
   let id: string | null = null;
   for (let p: DomNode | undefined = node; p; p = p.parent === null ? undefined : byId.get(p.parent)) {
     const v = p.attrs['id'];
-    if (v && /^[A-Za-z][\w-]{0,63}$/.test(v)) {
+    // A mount point holds the whole page: linking to it is linking to the page.
+    if (v && /^[A-Za-z][\w-]{0,63}$/.test(v) && !MOUNT_ID.test(v)) {
       id = v;
       break;
     }
@@ -350,11 +413,15 @@ export function placeObservation(o: Observation, route: string, preview: DomSnap
   const names = o.facts['elementNames'] ? null : (elementNamesOf(preview, o) ?? elementNamesOf(production, { selector: o.selector, region: productionRegion }));
   const named = names ? { ...o, facts: { ...o.facts, elementNames: names } } : o;
   if (o.location) return named;
-  const location = locationOf(preview, route, o) ?? locationOf(production, route, o);
+  // GH-011: a scenario that navigates ends on another page than the one it started on; the snapshot says which.
+  const page = pageOf(route, preview ?? production);
+  const onPage = page === route ? named : { ...named, facts: { ...named.facts, page } };
+  if (PAGE_KINDS.has(o.kind)) return { ...onPage, location: pageName(page) };
+  const location = locationOf(preview, page, o) ?? locationOf(production, page, o);
   const prev = anchorOf(preview, o);
   const prod = anchorOf(production, { selector: o.selector, region: productionRegion });
   return {
-    ...named,
+    ...onPage,
     ...(location ? { location } : {}),
     ...(prev || prod ? { anchors: { ...(prod ? { production: prod } : {}), ...(prev ? { preview: prev } : {}) } } : {}),
   };

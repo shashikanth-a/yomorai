@@ -349,25 +349,48 @@ Then:
 - **Needs your attention**: regressions, unintended and undecided changes,
   each with what was observed, the AI's assessment where it adds something,
   a link to its evidence and, for visual findings, production and preview
-  crops.
+  crops. An undecided (inconclusive) change is always here, whatever its
+  severity. When several changes carry the same AI assessment, it is written
+  once and the others refer to it.
 - **As intended**: one line per change linked to the pull request's intent,
-  quoting the words of the description it matches.
-- **Also in this PR, not in the description**: what intent analysis found
-  only in the diff.
+  quoting the words of the description it matches. Under it, folded, each
+  change's evidence: one link per viewport, labelled by viewport and finding
+  id (`[desktop F-002]`), or the plain ids when no dashboard URL is known.
+- **Also in this PR, not in the description**: what the pull request changes
+  that its description doesn't mention (build scripts, dependencies, tooling),
+  one line per area with its files in code: at most six files on a line, the
+  rest counted. When the comment is too long for GitHub, this section is
+  shortened first, before any finding is left out; the verdict counts it either
+  way.
 - **Details** (folded): counts, other differences, pages not checked (one
   line per reason), evidence gaps, intent, the models used and run details.
+  Other differences are environmental ones and **Informational** ones: an
+  unintended change the rules decided is of severity `info`, which doesn't
+  affect the verdict. Under "What this PR intends", what the author wrote keeps
+  its kind ("Intended change: …"); what Yomorai inferred from the diff is
+  labelled **From the diff**, and left out when "Also in this PR" lists it.
+  Questions only the author can answer are put to the author under "What
+  Yomorai couldn't determine from the pull request, for its author to answer";
+  the notes about how the review was analysed are counted there and listed in
+  the dashboard.
 
 A change seen on several viewports is one item ("on desktop and mobile"). Its
 location reads like a path through the page, built from the DOM snapshot:
 `Home › Hero ("Find the role worth moving for.") › note "Free while in beta…"`.
-The location links to the element on the reviewed preview (and production)
-deployment: a text fragment when the element's text is unique on the page,
-otherwise the nearest `id`, otherwise the page. Links are made only to
-deployment origins the configuration allows. Selectors, rule names, intent and
-finding ids are in folded technical details; what production was built from is
-explained under Details. Each model is named once, under Details.
-When the AI proposed a different label than the rules decided, the comment
-says so.
+Elements are named in words ("footer", "section", "sidebar"), never by their
+ARIA role, and an application's mount point (`#root`) is not a section. A
+change to the whole page, such as its height, is placed on the page alone, and
+on the page a navigating scenario ended on. The location links to the element
+on the reviewed preview (and production) deployment: a text fragment when the
+element's text is unique on the page, otherwise the nearest `id`, otherwise
+the page. Links are made only to deployment origins the configuration allows.
+Selectors, rule names and intent ids are in folded technical details; finding
+ids appear only as the labels of their evidence links. What production was
+built from is explained under Details. Each model is named once, under
+Details. When the AI proposed a different label than the rules decided, on an
+item that needs attention or on an intended line, the comment says so in one
+sentence ("The AI proposed an unintended change, but Yomorai's rules labelled
+it an intended change.").
 
 ## Partial reviews
 

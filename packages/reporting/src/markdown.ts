@@ -4,22 +4,22 @@
  * text) or `code` (identifiers, selectors, paths).
  */
 import { codeSpan, escapeMarkdown } from '@yomorai/security';
-import { decodeEntities } from './wording.ts';
 
 const ZERO_WIDTH = '\u200b';
 
 /**
- * Inline text. Tags, emphasis, links, mentions and auto-links are made inert. GH-011: character references are
- * decoded once first and `&`, `<`, `>` are escaped with a backslash, so the text reads as written: `&&` is never
- * shown as `&amp;&amp;`, and `&lt;b&gt;` reads `<b>` as plain text, never as a tag.
+ * Inline text. Tags, emphasis, links, mentions and auto-links are made inert, and `&`, `<`, `>` are escaped with
+ * a backslash, so the text reads exactly as given: `&&` reads `&&`, and text that contains `&amp;` reads `&amp;`.
+ * GH-011: character references are decoded once, and only where text is what an author or a model wrote
+ * (`plainAuthorText`), never again here: page text is shown as the page had it.
  */
 export function md(input: unknown, maxLength = 500): string {
-  return escapeMarkdown(decodeEntities(String(input ?? '')), maxLength, { html: 'backslash' }).replace(/\b(ftp|mailto|xmpp|tel):/gi, '$1' + ZERO_WIDTH + ':');
+  return escapeMarkdown(String(input ?? ''), maxLength, { html: 'backslash' }).replace(/\b(ftp|mailto|xmpp|tel):/gi, '$1' + ZERO_WIDTH + ':');
 }
 
-/** A code span that cannot be closed from inside. Not for table cells: use `md` there. */
+/** A code span that cannot be closed from inside. It shows its text verbatim. Not for table cells: use `md` there. */
 export function code(input: unknown, maxLength = 200): string {
-  return codeSpan(decodeEntities(String(input ?? '')), maxLength);
+  return codeSpan(String(input ?? ''), maxLength);
 }
 
 /** Model ids made of plain id characters are shown as they are; anything else is escaped. */

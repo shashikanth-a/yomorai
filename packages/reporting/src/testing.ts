@@ -1,5 +1,6 @@
 /** Sample reports and a Markdown inertness check for tests. Not used by production code. */
 import type { Finding, ReviewReport, Scenario } from '@yomorai/schemas';
+import { decodeEntities } from './wording.ts';
 
 export const HEAD_SHA = 'b'.repeat(40);
 export const BASE_SHA = 'a'.repeat(40);
@@ -345,8 +346,9 @@ function clauses(line: string): string[] {
  * GH-011: what a person reading a rendered comment or check output would trip over. One entry per problem; an
  * empty list means the text passes:
  *
- * - character references (`&amp;`, `&lt;`, `&quot;`, `&#…`) or backslash-escaped author formatting (`\*\*`,
- *   `\_\_`) that would show literally;
+ * - character references (`&amp;`, `&lt;`, `&quot;`, `&#…`) that would show literally, unless the text the
+ *   comment was rendered from has them once decoded (page text shown faithfully, with `sources`), or
+ *   backslash-escaped author formatting (`\*\*`, `\_\_`);
  * - finding and intent ids outside links where a reader sees them (and anywhere, with a dashboard);
  * - snake_case internal names in sight; tag names used as words ("Div element", `P "…"`); a bare "› element";
  * - an analysis question put to the reader ("Open question:");
@@ -354,6 +356,10 @@ function clauses(line: string): string[] {
  * - an AI assessment that contradicts the label without the disagreement sentence;
  * - a verdict that says nothing else changed above an undescribed change, or a ✅ above an unexplained count of
  *   unintended changes;
+ * - an "As intended" line whose AI assessment doubts or contradicts the label without the disagreement sentence;
+ * - ARIA roles used as nouns ("contentinfo", "› region", "› banner") and a mount point's "Root" in a breadcrumb;
+ * - ISO timestamps (`2026-12-02T21:00:00.000Z`) and pixel coordinates ("area at 774, 643") in prose;
+ * - grammar left by templates: "(s)", "steps 6 activate", a doubled full stop;
  * - empty sections, and a reason said twice on one line.
  */
 export function commentProblems(markdown: string, opts: CommentHygieneOptions = {}): string[] {
@@ -361,7 +367,10 @@ export function commentProblems(markdown: string, opts: CommentHygieneOptions = 
   const add = (what: string, sample: string) => problems.push(`${what}: ${sample.replace(/\s+/g, ' ').slice(0, 140)}`);
   const around = (i: number) => markdown.slice(Math.max(0, i - 30), i + 40);
 
-  for (const m of markdown.matchAll(/&(?:amp|lt|gt|quot|apos|nbsp);|&#x?[0-9a-f]+;?/gi)) add('character reference shown literally', around(m.index));
+  // A reference the sources hold as text (decoded once, as the renderer decodes author text) is shown faithfully.
+  const literal = new Set<string>();
+  for (const src of opts.sources ?? []) for (const t of [src, decodeEntities(src)]) for (const m of t.matchAll(/&(?:[a-z]{2,8}|#x?[0-9a-f]+);/gi)) literal.add(m[0].toLowerCase());
+  for (const m of markdown.matchAll(/&(?:amp|lt|gt|quot|apos|nbsp);|&#x?[0-9a-f]+;?/gi)) if (!literal.has(m[0].toLowerCase())) add('character reference shown literally', around(m.index));
   // Paired markers only: a class name such as `hero\_\_content` renders as written.
   for (const m of markdown.matchAll(
     /(?<![A-Za-z0-9])\\\*\\\*(?=\S)[^\n]*?\S\\\*\\\*(?![A-Za-z0-9])|(?<![A-Za-z0-9])\\_\\_(?=\S)[^\n]*?\S\\_\\_(?![A-Za-z0-9])|\\~\\~(?=\S).*?\\~\\~|\\`[^`\n]*?\\`|\\\]\\\(/g,
@@ -379,6 +388,12 @@ export function commentProblems(markdown: string, opts: CommentHygieneOptions = 
   ))
     add('tag name used as a word', m[0]);
   for (const m of readable(markdown).matchAll(/\bOpen question:[^\n]*/g)) add('analysis question put to the reader', m[0]);
+  // GH-011: ARIA roles are not words a reader uses; nor is an application's mount point.
+  const all = readable(markdown);
+  for (const m of all.matchAll(/\b(?:contentinfo|complementary)\b|(?:›|\b[Tt]he)\s+(?:banner|region)\b|›\s*Root\b/g)) add('ARIA role used as a noun', m[0]);
+  for (const m of all.matchAll(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?\b/g)) add('ISO timestamp in prose', m[0]);
+  for (const m of all.matchAll(/\barea at \d+,\s?\d+|\bdiffer at \d+,\s?\d+|\bat \(?x\s?=\s?\d+/gi)) add('pixel coordinates in prose', m[0]);
+  for (const m of all.matchAll(/\b[A-Za-z]+\(s\)|\bsteps \d+ (?!and\b|to\b)[a-z]+|[A-Za-z)”"]\.\.(?!\.)/g)) add('template grammar', m[0]);
 
   if (opts.sources) {
     const words = new Set<string>();
@@ -396,6 +411,15 @@ export function commentProblems(markdown: string, opts: CommentHygieneOptions = 
       !/The AI (thinks|proposed)/.test(item)
     )
       add('AI assessment contradicts the label without saying so', head);
+    // An intended change whose AI assessment doubts it ("may intend this, but …", "unintended", "not described").
+    if (
+      /^- ● /.test(head) &&
+      /\b(may|might|could) (intend|be intended|be meant)|\bunintended\b|\bnot (described|intended|mentioned|in the description)\b|\bdoes(?:n't| not) (match|mention|describe)|\bunclear\b|\belsewhere\b|\bbut\b/i.test(
+        ai,
+      ) &&
+      !/The AI (thinks|proposed)/.test(item)
+    )
+      add('AI assessment doubts an intended change without saying so', head);
   }
 
   const verdict = markdown.split('\n').find((l) => /^\*\*(✅|❌|⚠️|◌)/.test(l)) ?? '';

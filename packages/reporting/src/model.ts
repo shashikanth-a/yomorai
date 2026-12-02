@@ -64,8 +64,13 @@ export function sortFindings(findings: readonly Finding[]): Finding[] {
   );
 }
 
-/** Intended, environmental and informational items are listed collapsed. */
-export const isSecondary = (f: Finding): boolean => f.classification === 'intended_change' || f.classification === 'environmental_difference' || f.severity === 'info';
+/**
+ * Intended, environmental and informational items (an unintended change of severity `info`) are listed collapsed.
+ * GH-011: an undecided (inconclusive) difference or a regression is never collapsed, whatever its severity: it
+ * needs a look, so no verdict says nothing else does.
+ */
+export const isSecondary = (f: Finding): boolean =>
+  f.classification === 'intended_change' || f.classification === 'environmental_difference' || (f.severity === 'info' && f.classification === 'unintended_change');
 
 export interface ReportView {
   /** Findings shown in full, most severe first. */

@@ -157,10 +157,46 @@ const PLAIN_TEXT = new Set([
 /** What a tag is to a reader when the element has no text. */
 const BARE_NOUNS: Record<string, string> = { ...TEXT_NOUNS, div: 'block', span: 'inline element', p: 'paragraph', main: 'main content', aside: 'sidebar' };
 
+/**
+ * GH-011: ARIA roles as a reader names them. Older reports' breadcrumbs carry the raw role ("contentinfo",
+ * "region") and an application's mount point ("Root (…)"); both are said in words, or left out.
+ */
+export const ROLE_WORDS: Record<string, string> = {
+  contentinfo: 'footer',
+  banner: 'header',
+  complementary: 'sidebar',
+  navigation: 'navigation',
+  main: 'main content',
+  region: 'section',
+  form: 'form',
+  search: 'search',
+};
+
+/** A mount point's id, which names no part of the page a reader sees. */
+export const MOUNT_IDS = /^(root|app|__next|__nuxt|___gatsby|gatsby-focus-wrapper|svelte|q-app|main-app)$/i;
+
+/** One breadcrumb segment with its role in words: `contentinfo` → `footer`, `region "Order summary"` → `section "Order summary"`. */
+function plainSegment(segment: string): string {
+  // Roles are written in lower case; a capitalised word ("Footer", "Section") is already a reader's word.
+  const m = /^([a-z]+)(\s.*)?$/s.exec(segment);
+  const word = m && Object.hasOwn(ROLE_WORDS, m[1]!) ? ROLE_WORDS[m[1]!]! : null;
+  return word ? word + (m![2] ?? '') : segment;
+}
+
+/**
+ * GH-011: a breadcrumb as a reader reads it: raw ARIA roles in words, and no segment for an application's mount
+ * point ("Root (\"Checkout\")"), which names nothing the reader sees. Plain, untrusted text: the caller escapes.
+ */
+export function plainLocation(location: string): string {
+  const parts = location.split(' › ');
+  const kept = parts.filter((p, i) => i === 0 || i === parts.length - 1 || !/^Root(?: \(.*\))?$/s.test(p.trim()));
+  return kept.map((p, i) => (i === 0 ? p : plainSegment(p.trim()))).join(' › ');
+}
+
 /** The last segment of a breadcrumb, when it names the element better than a tag ("content block (hero__content)"). */
 function locatedElement(location: string | null | undefined): string | null {
   if (!location) return null;
-  const last = location.split(' › ').at(-1)?.trim() ?? '';
+  const last = plainLocation(location).split(' › ').at(-1)?.trim() ?? '';
   if (!last || location.split(' › ').length < 2 || /^element$/i.test(last)) return null;
   return last;
 }
@@ -262,7 +298,8 @@ function rephrase(s: string, kind: string, location?: string | null): string {
   if (retext) return retext[1] === 'changed from' ? `The text changed from “${retext[2]}” to “${retext[3]}”` : `The text “${retext[2]}” renders differently in preview, as “${retext[3]}”`;
   const pixels = /^Pixels differ at (\d+),(\d+) \((\d+)×(\d+)\)(; the same area also differs between two production captures| with no structural difference accounting for it)$/.exec(s);
   if (pixels) {
-    const area = `A ${pixels[3]} × ${pixels[4]} px area at ${pixels[1]}, ${pixels[2]} looks different`;
+    // GH-011: the breadcrumb says where; coordinates mean nothing to a reader.
+    const area = `A ${pixels[3]} × ${pixels[4]} px area looks different`;
     return pixels[5]!.startsWith(';') ? `${area}; it also differs between two captures of production` : `${area}, and no change in the page's structure explains it`;
   }
   // "Control button "Pay" is present in …": the node after a leading noun.

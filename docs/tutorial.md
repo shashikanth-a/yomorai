@@ -272,7 +272,7 @@ review of a Cloudflare Pages site whose pull request added a "Free while in beta
 > **▲ Unintended change · Low** · visual — <u>Home › Section ("How it works") › list "Paste a role Compare offers
 > Decide"</u> · <u>production</u>
 >
-> **Observed:** Spacing of section element changed: margin-top 48 px → about 65 px. Seen on desktop and mobile.
+> **Observed:** Spacing of the list changed: margin-top 48 px → about 65 px. Seen on desktop and mobile.
 >
 > | Production | Preview |
 > | --- | --- |
@@ -281,22 +281,27 @@ review of a Cloudflare Pages site whose pull request added a "Free while in beta
 > **● As intended**
 >
 > - ● <u>Home › Hero ("Find the role worth moving for.") › note "Free while in beta — every feature, no card…"</u> —
->   Note "Free while in beta — every feature, no card…" is visible in preview and absent in production. Seen on
->   desktop and mobile. Described in the PR: "Add a "Free while in beta — every feature, no card" note under the
->   hero heading".
-> - ● <u>Home › Hero ("Find the role worth moving for.") › heading "Find the role worth moving for."</u> — Heading
->   "Find the role worth moving for." moved about 38 px down. Seen on desktop and mobile. Described in the PR: "Add
->   a "Free while in beta — every feature, no card" note under the hero heading".
+>   The note “Free while in beta — every feature, no card” appears in preview and not in production. Seen on
+>   desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the
+>   hero heading.”
+> - ● <u>Home › Hero ("Find the role worth moving for.") › heading "Find the role worth moving for."</u> — The
+>   heading “Find the role worth moving for.” moved down about 38 px. Seen on desktop and mobile. It moved by
+>   exactly the height of an intended addition, so it follows from it.
+>
+> ▸ Evidence for each viewport
 >
 > **Also in this PR, not in the description**
 >
-> - Adds `scripts/build-id.mjs`, which writes the commit SHA to /build-id at build time.
+> - Build tooling: the build script in `package.json` changes and `scripts/build-id.mjs` is added.
 >
 > ▸ Details
 
 The verdict comes first. Each change is one item across viewports, located as page › section › element; each
-underlined location links to that element on the preview and on production. Visual findings carry production and preview crops, and the counts, routes,
-intent and models are folded under **Details**.
+underlined location links to that element on the preview and on production. Visual findings carry production and
+preview crops. Under the intended changes, folded, each viewport's finding links to its evidence in the dashboard.
+"Also in this PR" lists what the pull request changes without its description saying so, and the verdict counts
+it. The counts, routes, intent, the questions only the author can answer and the models are folded under
+**Details**.
 
 ## Where next
 

@@ -7,6 +7,12 @@ import {
   duplicatesQuestion,
   hasStatusComment,
   QUESTION_OVERLAP,
+  repeatsUndescribed,
+  code,
+  elementUrl,
+  humanize,
+  isInformational,
+  plainLocation,
   readerCounts,
   verdictSentence,
   renderStatusComment,
@@ -29,7 +35,7 @@ import {
   reviewLink,
   safeUrl,
 } from './index.ts';
-import { activeMarkup, BASE_SHA, HEAD_SHA, hostileReport, sampleFinding, sampleReport, sampleScenario, withoutCode } from './testing.ts';
+import { activeMarkup, BASE_SHA, commentProblems, HEAD_SHA, hostileReport, sampleFinding, sampleReport, sampleScenario, withoutCode } from './testing.ts';
 
 const DASHBOARD = 'https://yomorai.example.com';
 
@@ -532,7 +538,10 @@ describe('intent precision in the comment (INTENT-010, INTENT-011, CLASS-021)', 
     expect(body).not.toContain('could not trace');
     expect(body).not.toContain('Which pages render');
     expect(body).toContain('- The description names no page.');
-    expect(body).toContain("- 1 reason about Yomorai's own analysis is left out here; the full review lists it.");
+    // Every reason and question kept for the dashboard is counted, in neutral words.
+    expect(body).toContain('- 2 notes about how this review was analysed are in the full report.');
+    expect(body).not.toContain("Yomorai's own analysis");
+    expect(renderComment(report, { dashboardUrl: 'https://yomorai.example.com' })).toContain('- 2 notes about how this review was analysed are in the dashboard.');
     expect(body).toContain("What Yomorai couldn't determine from the pull request, for its author to answer:");
     expect(body).toContain('- Are the change to the build script in `package.json` and the new file `tools/build-id.mjs` meant to be part of this pull request?');
     // The model's copy of the deterministic question is dropped; its other question stays.
@@ -545,24 +554,49 @@ describe('intent precision in the comment (INTENT-010, INTENT-011, CLASS-021)', 
     const older = renderComment(withIntent({ uncertainty: { level: 'medium', reasons: DIAGNOSTICS.reasons, openQuestions: DIAGNOSTICS.openQuestions } }));
     expect(older).toContain('Which pages render the changed modules?');
     expect(older).toContain('could not trace');
-    expect(older).not.toContain('left out here');
+    expect(older).not.toContain('how this review was analysed');
   });
 
   it('[GH-011, INTENT-011] a model question is a duplicate only about the same undescribed files and with enough topic words in common', () => {
     const [, det, copy, other] = DIAGNOSTICS.openQuestions as [string, string, string, string];
-    expect(QUESTION_OVERLAP).toBe(0.5);
+    expect(QUESTION_OVERLAP).toBe(0.6);
     expect(duplicatesQuestion(copy, det, [TOOLING])).toBe(true);
     expect(duplicatesQuestion(other, det, [TOOLING])).toBe(false);
     // The same words about files that are not undescribed (or not the same ones): not a duplicate.
     expect(duplicatesQuestion(copy, det, [])).toBe(false);
     expect(duplicatesQuestion(copy, det, [{ ...TOOLING, files: ['tools/other.mjs'] }])).toBe(false);
-    // At the threshold: 2 of 4 topic words shared is a duplicate, 1 of 4 is not.
+    // At the threshold, measured against the longer question (paths not counted): 3 of 5 topic words is a
+    // duplicate, 2 of 5 is not, and a short question is never a duplicate of a long one for sharing its few words.
     const files = [{ ...TOOLING, files: ['x.mjs'] }];
-    expect(duplicatesQuestion('x.mjs alpha beta gamma?', 'x.mjs alpha delta epsilon?', files)).toBe(true);
-    expect(duplicatesQuestion('x.mjs alpha beta gamma?', 'x.mjs delta epsilon zeta?', files)).toBe(false);
+    expect(duplicatesQuestion('x.mjs alpha beta gamma delta epsilon?', 'x.mjs alpha beta gamma zeta?', files)).toBe(true);
+    expect(duplicatesQuestion('x.mjs alpha beta gamma delta epsilon?', 'x.mjs alpha beta eta zeta?', files)).toBe(false);
+    expect(duplicatesQuestion('x.mjs alpha beta?', 'x.mjs alpha beta gamma delta?', files)).toBe(false);
+    // Asking something else about the same files is never a duplicate, however many words it shares.
+    expect(duplicatesQuestion('Does x.mjs alpha beta gamma?', 'Is x.mjs meant alpha beta gamma?', files)).toBe(false);
+    // The postinstall case: a narrower question about package.json is kept next to the build-script question.
+    expect(duplicatesQuestion('Does package.json add a postinstall script?', det, [TOOLING])).toBe(false);
     const { questions, hidden } = authorDiagnostics(withIntent({ uncertainty: DIAGNOSTICS, undescribedChanges: [TOOLING] }).intent!);
     expect(questions).toEqual([DIAGNOSTICS.openQuestions[1], DIAGNOSTICS.openQuestions[3]]);
-    expect(hidden).toBe(1);
+    expect(hidden).toBe(2);
+  });
+
+  it('[GH-011, INTENT-010, INTENT-011] a model reason that repeats an entry of "Also in this PR" is not said again; a different one is', () => {
+    const repeat = 'The build script in package.json changes and tools/build-id.mjs is added.';
+    const other = 'tools/build-id.mjs writes the commit into the bundle, which production may not do.';
+    expect(repeatsUndescribed(repeat, [TOOLING])).toBe(true);
+    expect(repeatsUndescribed(other, [TOOLING])).toBe(false);
+    expect(repeatsUndescribed(repeat, [])).toBe(false);
+    const uncertainty = {
+      level: 'medium' as const,
+      reasons: [repeat, other],
+      openQuestions: [],
+      diagnostics: [
+        { kind: 'reason' as const, text: repeat, audience: 'author' as const, source: 'model' as const },
+        { kind: 'reason' as const, text: other, audience: 'author' as const, source: 'model' as const },
+      ],
+    };
+    const { reasons } = authorDiagnostics(withIntent({ uncertainty, undescribedChanges: [TOOLING] }).intent!);
+    expect(reasons).toEqual([other]);
   });
 
   const f0 = sampleFinding();
@@ -883,5 +917,243 @@ describe('status comment and links (GH-006, GH-007)', () => {
     expect(reviewLink('rev_1', { dashboardUrl: 'https://yomorai.example.workers.dev/', repository: '../evil' })).toBe('https://yomorai.example.workers.dev/reviews/rev_1');
     expect(reviewLink('rev_1', { dashboardUrl: null, repository: 'acme/shop' })).toBeNull();
     expect(waiting(null)).not.toContain('](');
+  });
+});
+
+describe('comment polish, round three (GH-011)', () => {
+  const DASH = 'https://yomorai.example.com';
+  const unintended = (id: string, viewport: string) =>
+    sampleFinding({
+      id,
+      viewport,
+      classification: 'unintended_change',
+      severity: 'medium',
+      observation: { ...sampleFinding().observation, id: 'O-' + id, viewport, summary: 'The total moved ' + id },
+    });
+
+  it('[GH-011, RUNTIME-003] a pull request with 2000 undescribed files still lists every finding: "Also in this PR" is bounded and shortened first', () => {
+    const files = Array.from({ length: 2000 }, (_, i) => `src/generated/module-${String(i).padStart(4, '0')}.ts`);
+    const findings = Array.from({ length: 12 }, (_, i) => unintended(`F-${String(i + 1).padStart(3, '0')}`, i % 2 ? 'mobile-390' : 'desktop-1440'));
+    const undescribedChanges = [
+      { area: 'application' as const, summary: 'Generated modules are added.', files },
+      ...Array.from({ length: 40 }, (_, i) => ({ area: 'tooling' as const, summary: `Script ${i} changes.`, files: files.slice(i * 50, i * 50 + 50) })),
+    ];
+    const report = sampleReport({ conclusion: 'neutral', findings, intent: { ...sampleReport().intent!, undescribedChanges } });
+    for (const opts of [{}, { dashboardUrl: DASH }]) {
+      const body = renderComment(report, opts);
+      expect(body.length).toBeLessThanOrEqual(COMMENT_MAX_LENGTH);
+      for (const f of findings) expect(body).toContain(f.id);
+      expect(body).not.toContain('omitted');
+      const also = body.split('### Also in this PR, not in the description\n\n')[1]!.split('\n\n')[0]!;
+      expect(also).toContain('`src/generated/module-0005.ts` and 1994 more files)');
+      expect(also).not.toContain('module-0006');
+    }
+    // When even the findings do not fit, the section is counted before any finding is left out.
+    const tight = renderComment(report, { maxLength: 9000 });
+    expect(tight.length).toBeLessThanOrEqual(9000);
+    for (const f of findings) expect(tight).toContain(f.id);
+    expect(tight).toContain('### Also in this PR, not in the description');
+    expect(tight).toMatch(/- …and \d+ more|- 41 items; the full list is in the dashboard/);
+    // Long entries that would crowd the findings: the findings keep their full text, the section gives way.
+    const long = 'A long description of a generated area that the pull request does not mention anywhere at all, '.repeat(4);
+    const said = 'An assessment long enough to be shortened at a lower cap level: ' + 'the change sits in the summary column and moves the total. '.repeat(6);
+    const crowded = sampleReport({
+      conclusion: 'neutral',
+      findings: findings.map((f) => ({ ...f, assessment: { ...f.assessment!, explanation: said + f.id } })),
+      intent: { ...sampleReport().intent!, undescribedChanges: Array.from({ length: 40 }, (_, i) => ({ area: 'tooling' as const, summary: `${long}${i}.`, files: [`x/${i}.ts`] })) },
+    });
+    const bare = renderComment({ ...crowded, intent: { ...crowded.intent!, undescribedChanges: [] } });
+    const limit = bare.length + 3000;
+    const squeezed = renderComment(crowded, { maxLength: limit });
+    expect(squeezed.length).toBeLessThanOrEqual(limit);
+    for (const f of findings) expect(squeezed).toContain('moves the total. ' + f.id.replace('-', '\\-') + '.');
+    expect(squeezed).toContain('### Also in this PR, not in the description');
+  });
+
+  it('[GH-011, CLASS-007] an undecided difference of severity info needs a look: never "Informational", never under a green "nothing else"', () => {
+    const undecided = sampleFinding({ id: 'F-001', classification: 'inconclusive', severity: 'info' });
+    const intended = sampleFinding({ id: 'F-002', classification: 'intended_change', severity: 'low', intentRef: 'I-1' });
+    for (const conclusion of ['success', 'neutral'] as const) {
+      const body = renderComment(sampleReport({ conclusion, findings: [undecided, intended] }));
+      const verdict = body.split('\n').find((l) => /^\*\*(✅|❌|⚠️|◌)/.test(l))!;
+      expect(verdict).toMatch(/^\*\*⚠️ Worth a look:\*\* 1 change Yomorai couldn't decide/);
+      expect(verdict).not.toMatch(/nothing else|doesn't affect the verdict/);
+      expect(body).not.toContain('Informational');
+      expect(body.split('### Needs your attention')[1]).toContain('**◌ Inconclusive · Info**');
+    }
+    // An unintended change the rules made info is the one informational difference.
+    const info = sampleFinding({ id: 'F-003', classification: 'unintended_change', severity: 'info' });
+    expect(isInformational(info)).toBe(true);
+    expect(isInformational(undecided)).toBe(false);
+    expect(isInformational({ ...info, classification: 'confirmed_regression' })).toBe(false);
+    const green = renderComment(sampleReport({ conclusion: 'success', findings: [info, intended] }));
+    expect(green).toContain('- ℹ Informational');
+  });
+
+  it('[GH-011, GH-003] character references are decoded once, in author and model text only; page text and code spans show what they hold', () => {
+    const author = '&amp;lt;b&amp;gt; stays text';
+    const page = sampleFinding({
+      id: 'F-001',
+      classification: 'unintended_change',
+      severity: 'medium',
+      assessment: { ...sampleFinding().assessment!, explanation: author },
+      observation: { ...sampleFinding().observation, summary: 'The label reads Fish &amp; Chips', selector: 'a[title="&amp;"]' },
+    });
+    const body = renderComment(sampleReport({ findings: [page] }));
+    // Author text: one decoding, then escaped, so it reads "&lt;b&gt; stays text" and never as a tag.
+    expect(body).toContain('**AI assessment:** \\&lt;b\\&gt; stays text.');
+    expect(body).not.toContain('\\<b\\>');
+    // Page text and a code span are shown as the page had them.
+    expect(body).toContain('Fish \\&amp; Chips');
+    expect(body).toContain('`a[title="&amp;"]`');
+    expect(activeMarkup(body)).toEqual([]);
+    expect(code('&amp;')).toBe('`&amp;`');
+  });
+
+  it('[GH-011, INTENT-011] when every reason is kept for the dashboard, the level is shown with a neutral count, never alone', () => {
+    const uncertainty = {
+      level: 'high' as const,
+      reasons: ['r1'],
+      openQuestions: ['q1'],
+      diagnostics: [
+        { kind: 'reason' as const, text: 'r1', audience: 'internal' as const, source: 'deterministic' as const },
+        { kind: 'question' as const, text: 'q1', audience: 'internal' as const, source: 'model' as const },
+      ],
+    };
+    const body = renderComment(sampleReport({ conclusion: 'success', findings: [], intent: { ...sampleReport().intent!, uncertainty } }), { dashboardUrl: DASH });
+    expect(body).toContain('**◌ Uncertainty: high**\n- 2 notes about how this review was analysed are in the dashboard.');
+    expect(body).not.toMatch(/own analysis|for its author to answer/);
+    const none = renderComment(
+      sampleReport({ conclusion: 'success', findings: [], intent: { ...sampleReport().intent!, uncertainty: { level: 'high', reasons: [], openQuestions: [], diagnostics: [] } } }),
+    );
+    expect(none).toContain('**◌ Uncertainty: high**\n- No reason was recorded.');
+  });
+
+  it('[GH-011, CLASS-006] an intended line says when the AI proposed another label, and leaves out a hedge that only restates the analysis', () => {
+    const f = sampleFinding({
+      id: 'F-001',
+      classification: 'intended_change',
+      severity: 'info',
+      intentRef: 'I-1',
+      assessment: { ...sampleFinding().assessment!, explanation: 'The pull request may intend this, but the changed files reach no route.' },
+      gate: { proposed: 'unintended_change', proposedSeverity: 'medium', decided: 'intended_change', decidedSeverity: 'info', rules: [] },
+    });
+    const body = renderComment(sampleReport({ conclusion: 'success', findings: [f] }));
+    const intended = body.split('### ● As intended\n\n')[1]!.split('\n\n')[0]!;
+    expect(intended).not.toContain('reach no route');
+    expect(intended).toContain("  - The AI proposed an unintended change, but Yomorai's rules labelled it an intended change.");
+    expect(commentProblems(body)).toEqual([]);
+    // A hedge about the analysis alone, without a word about intent, is left out too.
+    const hedge = renderComment(
+      sampleReport({ conclusion: 'success', findings: [{ ...f, assessment: { ...f.assessment!, explanation: 'The changed files reach no route, so this cannot be traced.' } }] }),
+    );
+    expect(hedge).not.toContain('cannot be traced');
+    // The checker catches a doubting assessment on an intended line that does not say so.
+    expect(commentProblems('- ● Home › Hero — x.\n  - **AI assessment:** The pull request may intend this, but it is elsewhere.')).toHaveLength(1);
+    expect(commentProblems("- ● Home › Hero — x.\n  - **AI assessment:** It may be meant.\n  - The AI proposed an unintended change, but Yomorai's rules labelled it an intended change.")).toEqual([]);
+  });
+
+  it('[GH-011] ARIA roles and mount points in an older breadcrumb are said in words; page-level changes link to their page', () => {
+    const f = sampleFinding({
+      id: 'F-001',
+      classification: 'intended_change',
+      severity: 'info',
+      intentRef: 'I-1',
+      route: '/checkout',
+      category: 'visual',
+      observation: { ...sampleFinding().observation, kind: 'layout_shift', summary: '<footer> moved 16px up', location: '/checkout › Root ("Checkout") › contentinfo', facts: {} },
+    });
+    const region = sampleFinding({
+      id: 'F-002',
+      classification: 'unintended_change',
+      severity: 'low',
+      observation: { ...sampleFinding().observation, location: '/checkout › Main content ("Checkout") › region "Order summary"' },
+    });
+    const body = renderComment(sampleReport({ conclusion: 'success', findings: [f, region] }));
+    expect(body).toContain('/checkout › footer');
+    expect(body).toContain('The footer moved up 16 px');
+    expect(body).toContain('/checkout › Main content \\("Checkout"\\) › section "Order summary"');
+    expect(commentProblems(body)).toEqual([]);
+    expect(plainLocation('Home › Root › banner')).toBe('Home › header');
+    // A finding of a scenario that navigated links to the page it ended on.
+    const page = sampleFinding({ id: 'F-003', route: '/checkout', observation: { ...sampleFinding().observation, kind: 'document_size_change', location: 'Home', facts: { page: '/' } } });
+    const report = sampleReport({
+      findings: [page],
+      deployments: [
+        { environment: 'production', url: 'https://shop.example.com', sha: BASE_SHA } as ReviewReport['deployments'][number],
+        { environment: 'preview', url: 'https://pr-7.shop.example.com', sha: HEAD_SHA } as ReviewReport['deployments'][number],
+      ],
+      allowedOrigins: { production: ['https://shop.example.com'], preview: ['https://pr-7.shop.example.com'] },
+    });
+    expect(elementUrl(report, page, 'preview')).toBe('https://pr-7.shop.example.com/');
+  });
+
+  it('[GH-011] the same AI text on many changes is written once, and evidence rows are told apart', () => {
+    const same = (id: string, viewport: string, location: string, summary: string) =>
+      sampleFinding({
+        id,
+        viewport,
+        classification: 'unintended_change',
+        severity: 'low',
+        assessment: { ...sampleFinding().assessment!, explanation: 'The pull request says only the footer padding changes; this difference is elsewhere.' },
+        recommendedAction: 'Check whether this change was meant.',
+        observation: { ...sampleFinding().observation, id: 'O-' + id, viewport, location, summary },
+      });
+    const body = renderComment(
+      sampleReport({
+        conclusion: 'neutral',
+        findings: [same('F-001', 'desktop-1440', 'Home › Hero › text "A"', 'One'), same('F-002', 'desktop-1440', 'Home › Footer › text "B"', 'Two')],
+      }),
+    );
+    expect(body.match(/this difference is elsewhere/g)).toHaveLength(1);
+    expect(body).toContain('- **AI assessment:** the same as for text “A” above.');
+    expect(body).toContain('- **AI suggested action:** the same as for text “A” above.');
+    const footer = (id: string, route: string, viewport: string) =>
+      sampleFinding({
+        id,
+        viewport,
+        route,
+        classification: 'intended_change',
+        severity: 'info',
+        intentRef: 'I-1',
+        observation: { ...sampleFinding().observation, id: 'O-' + id, viewport, route, summary: 'Page size changed ' + id, location: (route === '/' ? 'Home' : route) + ' › footer' },
+      });
+    const intended = renderComment(sampleReport({ conclusion: 'success', findings: [footer('F-003', '/', 'desktop-1440'), footer('F-004', '/pricing', 'desktop-1440')] }));
+    expect(intended).toContain('- Home › footer: `F-003`');
+    expect(intended).toContain('- /pricing › footer: `F-004`');
+  });
+
+  it('[GH-011] times, coordinates and template notes read as words', () => {
+    const auth = renderPendingCheck({
+      state: 'awaiting_human_auth',
+      headSha: HEAD_SHA,
+      reviewId: 'rev_1',
+      humanAuth: { url: 'https://yomorai.example.com/auth/1', expiresAt: '2026-12-02T21:00:00.000Z' },
+    });
+    expect(auth.summary).toContain('The session expires at 2 Dec 2026, 21:00 UTC.');
+    expect(commentProblems(auth.summary)).toEqual([]);
+    expect(humanize('steps 6 activate a destructive control and are not executed in production')).toBe('step 6 would activate a destructive control, so it was not run in production');
+    expect(humanize('steps 2, 6 activate a destructive control and are not executed in production')).toBe('steps 2 and 6 would activate a destructive control, so they were not run in production');
+    const one = (text: string) => commentProblems(text);
+    expect(one('The session expires at 2026-12-02T21:00:00.000Z.')).toHaveLength(1);
+    expect(one('A 32 × 11 px area at 774, 643 looks different.')).toHaveLength(1);
+    expect(one('1 scenario(s) left out')).toHaveLength(1);
+    expect(one('— steps 6 activate a destructive control')).toHaveLength(1);
+    expect(one('It changed..')).toHaveLength(1);
+    expect(one('- ● /checkout › Root ("Checkout") › contentinfo — moved.')).toEqual(['ARIA role used as a noun: › Root', 'ARIA role used as a noun: contentinfo']);
+    expect(one('steps 2 and 6 would activate a destructive control. It reads fine…')).toEqual([]);
+  });
+});
+
+describe('intent inferred by a model (GH-011)', () => {
+  it("[GH-011] an item the model inferred is labelled as the model's, never as the author's, and adds no described change", () => {
+    const base = sampleReport({ conclusion: 'success', findings: [] });
+    const inferred = { ...base.intent!.items[0]!, id: 'I-9', kind: 'intended_change' as const, statement: 'The checkout gets a new theme', basis: 'inferred' as unknown as 'description' };
+    const report = sampleReport({ conclusion: 'success', findings: [], intent: { ...base.intent!, items: [...base.intent!.items, inferred] } });
+    const body = renderComment(report);
+    expect(body).toContain('- Inferred by the model: The checkout gets a new theme.');
+    expect(body).not.toMatch(/(Intended change|From the diff): The checkout gets a new theme/);
+    expect(body).not.toContain('### Also in this PR');
+    expect(body).toContain('**✅ No visible change:**');
   });
 });

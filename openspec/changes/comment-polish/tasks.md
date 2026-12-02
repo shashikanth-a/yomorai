@@ -30,3 +30,15 @@
 - [x] 4.3 Aggregate DOM counts folded into their addition's line and evidence; "It counts only the elements of an intended addition" otherwise (GH-011, CLASS-021).
 - [x] 4.4 Inferred intent items labelled "From the diff", or left out when "Also in this PR" lists them (GH-011).
 - [x] 4.5 The live trial through the engine passes the hygiene check, kept as `fixtures/tidru-engine-comment.md` (GH-011).
+
+## 5. Bounded, decided and plain (GH-011, RUNTIME-003)
+
+- [x] 5.1 "Also in this PR": at most six files a line, the rest counted; the section shortened before any finding is left out (GH-011, RUNTIME-003).
+- [x] 5.2 Repeated questions: paths and quoted text not counted, 60% of the longer question, the same intent; a model reason that repeats an undescribed change dropped (GH-011, INTENT-011).
+- [x] 5.3 "Informational" only for an unintended change decided `info`; an undecided difference always needs a look (GH-011).
+- [x] 5.4 Character references decoded once, in author and model text only; page text and code spans verbatim (GH-011, GH-003).
+- [x] 5.5 Hidden diagnostics counted in neutral words, questions included (GH-011, INTENT-011).
+- [x] 5.6 The AI's disagreement on intended lines; hedges that restate the analysis left out; repeated AI text written once; evidence rows told apart (GH-011, CLASS-006).
+- [x] 5.7 Roles in words, no mount point, page-level changes on their page and the page a scenario ended on (GH-011).
+- [x] 5.8 Times in words, no pixel coordinates, grammatical safety notes; the hygiene check catches each (GH-011).
+- [x] 5.9 Docs and the landing showcase re-rendered (GH-011).

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DomNode, DomSnapshot } from '@yomorai/schemas';
 import { sampleObservation } from '../../schemas/src/testing.ts';
-import { anchorOf, locationOf, placeObservation } from './location.ts';
+import { anchorOf, locationOf, pageOf, placeObservation } from './location.ts';
 
 let next = 0;
 const node = (over: Partial<DomNode> & Pick<DomNode, 'tag'>): DomNode => ({
@@ -118,5 +118,45 @@ describe('element location', () => {
     // A tag that names what it is, and an element with text of its own, keep their nouns.
     expect(at({}, [], 'nav')).toBe('navigation');
     for (const attrs of [{ class: 'hero__content' }, { class: 'flex' }, {}] as Record<string, string>[]) expect(at(attrs, [{ tag: 'span', text: 'x' }])).not.toBe('element');
+  });
+
+  /** The sample shop's layout: a mount point (`#root`) holding a footer with role contentinfo and a labelled region. */
+  function shop(url = 'https://shop.example.com/checkout'): DomSnapshot {
+    next = 0;
+    const body = node({ tag: 'body', path: 'body' });
+    const root = node({ tag: 'div', parent: body.id, depth: 1, attrs: { id: 'root' }, path: 'body/div[1]' });
+    const h1 = node({ tag: 'h1', parent: root.id, depth: 2, text: 'Checkout', role: 'heading', path: 'body/div[1]/h1', box: { x: 0, y: 0, width: 1000, height: 40 } });
+    const region = node({ tag: 'section', parent: root.id, depth: 2, role: 'region', name: 'Order summary', path: 'body/div[1]/section[1]', box: { x: 0, y: 100, width: 500, height: 300 } });
+    const footer = node({ tag: 'footer', parent: root.id, depth: 2, role: 'contentinfo', path: 'body/div[1]/footer[1]', box: { x: 0, y: 900, width: 1000, height: 100 } });
+    const aside = node({ tag: 'aside', parent: root.id, depth: 2, attrs: { role: 'complementary' }, path: 'body/div[1]/aside[1]', box: { x: 600, y: 100, width: 300, height: 300 } });
+    return { url, title: 'Checkout', viewport: { width: 1000, height: 800 }, document: { width: 1000, height: 1000 }, nodes: [body, root, h1, region, footer, aside], truncated: false };
+  }
+
+  it('[GH-011] says ARIA roles in words and never makes a section of an application mount point', () => {
+    const dom = shop();
+    expect(locationOf(dom, '/checkout', { selector: 'body/div[1]/footer[1]' })).toBe('/checkout › footer');
+    expect(locationOf(dom, '/checkout', { selector: 'body/div[1]/section[1]' })).toBe('/checkout › section "Order summary"');
+    expect(locationOf(dom, '/checkout', { selector: 'body/div[1]/aside[1]' })).toBe('/checkout › sidebar');
+    for (const sel of ['body/div[1]/footer[1]', 'body/div[1]/section[1]', 'body/div[1]/aside[1]'])
+      expect(locationOf(dom, '/checkout', { selector: sel })).not.toMatch(/Root|contentinfo|region|complementary/);
+    // A link to the mount point is a link to the page: no `#root`.
+    expect(anchorOf(dom, { selector: 'body/div[1]/footer[1]' })).toEqual({ text: null, textEnd: null, id: null });
+  });
+
+  it('[GH-011] places a change of the whole page on its page, and on the page a navigating scenario ended on', () => {
+    const size = sampleObservation({ kind: 'document_size_change', selector: null, region: { x: 0, y: 950, width: 1000, height: 16 }, facts: {} });
+    expect(placeObservation(size, '/checkout', shop(), shop(), null)).toMatchObject({ location: '/checkout' });
+    expect(placeObservation(size, '/checkout', shop(), shop(), null).anchors).toEqual(size.anchors);
+    // The scenario started on /checkout and navigated home: the page is home, recorded for the link.
+    const home = placeObservation(size, '/checkout', shop('https://shop.example.com/'), null, null);
+    expect(home.location).toBe('Home');
+    expect(home.facts['page']).toBe('/');
+    const moved = placeObservation(sampleObservation({ selector: 'body/div[1]/footer[1]', facts: {} }), '/checkout', shop('https://shop.example.com/pricing'), null, null);
+    expect(moved.location).toBe('/pricing › footer');
+    // The same page, a base path, a trailing slash or a pattern route keep the scenario's route.
+    expect(pageOf('/checkout', shop('https://shop.example.com/checkout/'))).toBe('/checkout');
+    expect(pageOf('/checkout', shop('https://x.example/base/checkout'))).toBe('/checkout');
+    expect(pageOf('/products/:id', shop('https://x.example/products/42'))).toBe('/products/:id');
+    expect(pageOf('/checkout', null)).toBe('/checkout');
   });
 });

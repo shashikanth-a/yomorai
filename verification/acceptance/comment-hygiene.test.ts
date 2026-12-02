@@ -311,7 +311,8 @@ describe('comment hygiene (GH-011)', () => {
       const internal = report.intent!.uncertainty.diagnostics!.filter((d) => d.audience === 'internal');
       expect(internal.length).toBeGreaterThan(0);
       for (const d of internal) expect(body).not.toContain(d.text.slice(0, 30));
-      expect(body).toContain("- 2 reasons about Yomorai's own analysis are left out here; the full review lists them.");
+      // Every reason and question kept for the dashboard is counted, in neutral words (2 reasons, 2 questions).
+      expect(body).toContain('- 4 notes about how this review was analysed are in the dashboard.');
       const questions = body.split("What Yomorai couldn't determine from the pull request, for its author to answer:\n\n")[1]!.split('\n\n')[0]!;
       expect(questions).toBe('- Are the change to the build script in `package.json` and the new file `tools/build-id.mjs` meant to be part of this pull request?');
       expect(body).not.toContain('leftover tooling');
