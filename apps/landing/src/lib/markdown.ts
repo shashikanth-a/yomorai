@@ -2,8 +2,9 @@
  * A deliberately small Markdown renderer for the comment produced by
  * `renderComment` (@yomorai/reporting). It understands exactly what that
  * function emits — headings, paragraphs, nested lists, bold, inline code,
- * backslash escapes, links and the fixed <details>/<summary> wrapper — and
- * escapes everything else. No raw HTML from the input reaches the page
+ * backslash escapes, links, the production/preview crop table with its
+ * site-relative images (GH-008) and the fixed <details>/<summary> wrapper —
+ * and escapes everything else. No raw HTML from the input reaches the page
  * except those two fixed tags.
  */
 const ENTITY = /&(?:lt|gt|amp|quot|#39|#\d+);/y;
@@ -67,6 +68,20 @@ export function inline(src: string, opts: InlineOptions = {}): string {
       i += 2;
       continue;
     }
+    // ![alt](url): only the comment's evidence crops, which the export makes site-relative.
+    if (c === '!' && src[i + 1] === '[') {
+      const close = src.indexOf('](', i);
+      const end = close > 0 ? src.indexOf(')', close) : -1;
+      if (close > 0 && end > close) {
+        const url = src.slice(close + 2, end);
+        if (/^\/evidence\/[\w-]+\.png$/.test(url)) {
+          flush();
+          out += `<img src="${escAttr(url)}" alt="${escAttr(src.slice(i + 2, close).replace(/\\(.)/g, '$1'))}" loading="lazy" decoding="async" />`;
+          i = end + 1;
+          continue;
+        }
+      }
+    }
     if (c === '[') {
       const close = src.indexOf('](', i);
       const end = close > 0 ? src.indexOf(')', close) : -1;
@@ -93,6 +108,7 @@ export function markdownToHtml(md: string, opts: InlineOptions = {}): string {
   const html: string[] = [];
   let para: string[] = [];
   const stack: number[] = []; // indentation of each open <ul>
+  let tableOpen = false;
   const endPara = () => {
     if (para.length) {
       html.push(`<p>${inline(para.join(' '), opts)}</p>`);
@@ -109,6 +125,7 @@ export function markdownToHtml(md: string, opts: InlineOptions = {}): string {
     const line = raw.replace(/\s+$/, '');
     if (line === '') {
       endPara();
+      tableOpen = false;
       continue;
     }
     if (line === '<details>' || line === '</details>') {
@@ -124,6 +141,25 @@ export function markdownToHtml(md: string, opts: InlineOptions = {}): string {
       html.push(`<summary>${inline(sum[1]!, opts)}</summary>`);
       continue;
     }
+    // A pipe table: header row, separator row, body rows. Cells are inline Markdown.
+    if (/^\|.*\|$/.test(line)) {
+      endPara();
+      closeLists();
+      const cells = line
+        .slice(1, -1)
+        .split('|')
+        .map((x) => x.trim());
+      if (cells.every((x) => /^:?-+:?$/.test(x))) continue;
+      if (!tableOpen) {
+        html.push(`<table><thead><tr>${cells.map((x) => `<th>${inline(x, opts)}</th>`).join('')}</tr></thead><tbody>`);
+        html.push('</tbody></table>');
+        tableOpen = true;
+        continue;
+      }
+      html.splice(html.length - 1, 0, `<tr>${cells.map((x) => `<td>${inline(x, opts)}</td>`).join('')}</tr>`);
+      continue;
+    }
+    tableOpen = false;
     const h = /^(#{1,6})\s+(.*)$/.exec(line);
     if (h) {
       endPara();

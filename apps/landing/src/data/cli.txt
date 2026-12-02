@@ -1,80 +1,64 @@
-Yomorai review rev_1m8pc8pn5sg312d2j00
-larkspur/shop#102  commit fb091a7  base 0d2edd1  (production matches the base commit)
+Yomorai review rev_1m8vfmvhndh6jagv0m3
+larkspur/shop#102  commit 961b18a  base c1b843d  (production matches the base commit)
 
-● No blocking findings - No confirmed regression or unintended change at or above the failing threshold in the 8 scenarios compared.
+● No blocking findings - No confirmed regression or unintended change at or above the failing threshold in the 4 scenarios compared.
 
-Findings (31)
+Findings (23)
   ID     SEVERITY  CLASSIFICATION              CATEGORY  ROUTE      VIEWPORT      OBSERVED
-  F-001  medium    ▲ Unintended change         visual    /checkout  desktop-1440  region "Order summary" moved 40px down; also spacing change
   F-002  medium    ▲ Unintended change         visual    /checkout  desktop-1440  p "Free delivery on orders over £40." (position absolute) overlaps 1 control(s) in previe…
-  F-003  medium    ▲ Unintended change         visual    /checkout  desktop-1440  Pixels differ at 774,643 (32×11) with no structural difference accounting for it
-  F-005  medium    ▲ Unintended change         visual    /checkout  desktop-1440  <div> moved 8px up; also layout shift
   F-007  medium    ▲ Unintended change         visual    /checkout  mobile-390    p "Free delivery on orders over £40." (position absolute) overlaps 1 control(s) in previe…
-  F-008  medium    ▲ Unintended change         visual    /checkout  mobile-390    <svg> moved 66.53px up and 80px right
-  F-009  medium    ▲ Unintended change         visual    /checkout  mobile-390    Pixels differ at 349,849 (24×12) with no structural difference accounting for it
-  F-010  medium    ▲ Unintended change         visual    /checkout  mobile-390    region "Order summary" moved 15.68px up; also spacing change
-  F-012  medium    ▲ Unintended change         visual    /checkout  mobile-390    <div> moved 7.69px up; also layout shift
-  F-014  medium    ▲ Unintended change         visual    /checkout  desktop-1440  Pixels differ at 774,643 (32×11) with no structural difference accounting for it
-  F-016  medium    ▲ Unintended change         visual    /checkout  desktop-1440  Pixels differ at 774,643 (32×11) with no structural difference accounting for it
-  F-017  medium    ▲ Unintended change         visual    /checkout  mobile-390    Pixels differ at 349,849 (24×12) with no structural difference accounting for it
-  F-019  medium    ▲ Unintended change         visual    /checkout  mobile-390    Pixels differ at 349,849 (24×12) with no structural difference accounting for it
+  F-001  low       ▲ Unintended change         visual    /checkout  desktop-1440  region "Order summary" moved 40px down; also spacing change
+  F-003  low       ▲ Unintended change         visual    /checkout  desktop-1440  Pixels differ at 774,643 (32×11) with no structural difference accounting for it
+  F-005  low       ▲ Unintended change         visual    /checkout  desktop-1440  <div> moved 8px up; also layout shift
+  F-008  low       ▲ Unintended change         visual    /checkout  mobile-390    <svg> moved 66.53px up and 80px right
+  F-009  low       ▲ Unintended change         visual    /checkout  mobile-390    Pixels differ at 349,850 (24×12) with no structural difference accounting for it
+  F-010  low       ▲ Unintended change         visual    /checkout  mobile-390    region "Order summary" moved 15.68px up; also spacing change
+  F-012  low       ▲ Unintended change         visual    /checkout  mobile-390    <div> moved 7.69px up; also layout shift
+  F-014  low       ▲ Unintended change         visual    /checkout  desktop-1440  Pixels differ at 774,643 (32×11) with no structural difference accounting for it
+  F-016  low       ▲ Unintended change         visual    /checkout  desktop-1440  Pixels differ at 774,643 (32×11) with no structural difference accounting for it
+  F-018  low       ▲ Unintended change         visual    /checkout  mobile-390    Pixels differ at 349,850 (24×12) with no structural difference accounting for it
+  F-020  low       ▲ Unintended change         visual    /checkout  mobile-390    Pixels differ at 349,850 (24×12) with no structural difference accounting for it
   F-004  info      ● Intended change           visual    /checkout  desktop-1440  <footer> moved 16px up; also size change, spacing change
   F-011  info      ● Intended change           visual    /checkout  mobile-390    <footer> moved 15.69px up; also size change, spacing change
-  F-020  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1927 to 1440×1943 CSS pixels
-  F-022  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×2773 to 390×2789 CSS pixels
-  F-024  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1636 to 1440×1652 CSS pixels
-  F-026  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×2652 to 390×2668 CSS pixels
-  F-028  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1306 to 1440×1322 CSS pixels
-  F-030  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×1910 to 390×1926 CSS pixels
-  F-006  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "14:03:37" to "14:03:16"
-  F-013  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "14:03:40" to "14:03:17"
-  F-015  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "14:03:43" to "14:03:19"
-  F-018  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "14:03:47" to "14:03:22"
-  F-021  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "14:03:50" to "14:03:24"
-  F-023  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "14:03:54" to "14:03:25"
-  F-025  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "14:03:58" to "14:03:31"
-  F-027  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "14:04:00" to "14:03:32"
-  F-029  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "14:04:04" to "14:03:33"
-  F-031  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "14:04:07" to "14:03:36"
+  F-022  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1927 to 1440×1943 CSS pixels
+  F-023  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×2773 to 390×2789 CSS pixels
+  F-006  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:38:33" to "13:38:32"
+  F-013  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:38:33" to "13:38:32"
+  F-015  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:38:35" to "13:38:33"
+  F-017  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:38:36" to "13:38:34"
+  F-019  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:38:36" to "13:38:34"
+  F-021  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:38:37" to "13:38:35"
 
 AI assessments (separate from what was observed)
-  F-001  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-002  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-007  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-001  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-003  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-005  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-007  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-008  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-009  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-010  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-012  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-014  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-016  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-017  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-019  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-018  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-020  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
   F-004  AI assessment (fixture-reasoning-model): The footer padding change is the stated purpose of the pull request.
   F-011  AI assessment (fixture-reasoning-model): The footer padding change is the stated purpose of the pull request.
-  F-020  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
   F-022  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
-  F-024  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
-  F-026  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
-  F-028  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
-  F-030  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
-  F-006  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-013  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-015  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-018  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-021  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-023  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-025  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-027  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-029  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
-  F-031  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.
+  F-023  AI assessment (fixture-reasoning-model): A taller footer makes the page taller.
 
 Scenarios
-  8 scenarios compared in both environments; 2 not fully compared.
-  ◌ Reduced for safety (state-changing steps were not run in production)  Fill and submit: Place order  /checkout  desktop-1440  steps 6 activate a destructive control and are not executed in production
-  ◌ Reduced for safety (state-changing steps were not run in production)  Fill and submit: Place order  /checkout  mobile-390    steps 6 activate a destructive control and are not executed in production
+  4 scenarios compared in both environments; 6 not fully compared.
+  ◌ Reduced for safety (state-changing steps were not run in production)  Fill and submit: Place order          /checkout  desktop-1440
+  ◌ Reduced for safety (state-changing steps were not run in production)  Fill and submit: Place order          /checkout  mobile-390
+  ◌ Not run (beyond the derived scenarios allowed per route)              Navigate to /products via "Products"  /checkout  desktop-1440
+  ◌ Not run (beyond the derived scenarios allowed per route)              Navigate to /pricing via "Pricing"    /checkout  desktop-1440
+  ◌ Not run (beyond the derived scenarios allowed per route)              Navigate to /products via "Products"  /checkout  mobile-390
+  ◌ Not run (beyond the derived scenarios allowed per route)              Navigate to /pricing via "Pricing"    /checkout  mobile-390
+  Why (/checkout desktop-1440, /checkout mobile-390): steps 6 activate a destructive control and are not executed in production
+  Why (/checkout desktop-1440, /checkout desktop-1440, /checkout mobile-390, /checkout mobile-390): not run: at most 2 derived scenario(s) per route and viewport (budgets.limits.maxDerivedPerRoute)
 
 Ignored runtime events: 0   Masked regions: 2   Test candidates: 0
-Cost: $0.1253
+Cost: $0.0005
 Exit code: 0 (no findings at or above the failing threshold)

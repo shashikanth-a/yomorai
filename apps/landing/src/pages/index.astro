@@ -111,7 +111,13 @@ const day = (iso: string) => iso.slice(0, 10);
 const dataFile = (f: string) => readFileSync(join(process.cwd(), 'src', 'data', f), 'utf8');
 const check = JSON.parse(dataFile('check.json')) as { status: string; conclusion: string; title: string };
 const sceneSet = new Set(scene.filter((d) => d.region).map((d) => d.id));
-const commentHtml = markdownToHtml(dataFile('comment.md'), {
+// The sample review ran against two local servers, so the comment's element links point at loopback addresses
+// that mean nothing to a visitor: the location stays as text and the extra "production" link is dropped.
+const LOOPBACK = String.raw`http://(?:127\.0\.0\.1|localhost)(?::\d+)?[^)\s]*`;
+const commentMd = dataFile('comment.md')
+  .replace(new RegExp(String.raw` · \[production\]\(` + LOOPBACK + String.raw`\)`, 'g'), '')
+  .replace(new RegExp(String.raw`\[([^\]]*)\]\(` + LOOPBACK + String.raw`\)`, 'g'), '$1');
+const commentHtml = markdownToHtml(commentMd, {
   code: (t) => (sceneSet.has(t) ? `<button type="button" class="fid" data-f-btn="${t}" aria-pressed="false">${t}</button>` : null),
 });
 const cliLines = dataFile('cli.txt').split('\n');
@@ -127,14 +133,14 @@ const mutation = verification && verification.mutations && typeof verification.m
 // ---- Yours
 const steps = [
   { t: 'Webhook in', d: `GitHub tells your webhook endpoint that a pull request changed. The signature is verified and the delivery is de-duplicated before anything else happens.` },
-  { t: 'Approval gate', d: `Nothing runs yet. A maintainer approves the exact commit — <code>/yomorai approve ${shas.preview}</code> — and a new push cancels that approval. There is no setting that skips this, for any author.` },
+  { t: 'Approval gate', d: `Nothing runs without an approval of the exact commit. A maintainer gives it — <code>/yomorai approve ${shas.preview}</code>, the check's button, the comment's checkbox or the dashboard — or, if you opt in with <code>trust.autoApproveAuthors</code>, policy does for a trusted author's own branch, with author and pusher permission read live on every push. Forks always wait for a maintainer, and a new push cancels the approval.` },
   { t: 'Browsers', d: `The review runner works through the review as durable stages. It opens production and the preview in fresh, isolated browsers; production is read-only by enforcement, not by convention.` },
   { t: 'Storage', d: `Metadata goes to the database, evidence to the evidence store under its content hash, written once. Every security-relevant action lands in a hash-chained audit log.` },
   { t: 'Models', d: `A vision model describes what changed in a screenshot; your reasoning model proposes a classification from an allowlisted, redacted projection of the evidence. A deterministic gate decides.` },
   { t: 'Out to GitHub', d: `One check run and one comment, for the commit that was reviewed. If the head has moved, nothing is published.` },
 ];
 const security = [
-  ['Approval is bound to the exact commit', 'A maintainer approves a full SHA. Pushing again invalidates it, and it is re-checked before execution and before publication.'],
+  ['Approval is bound to the exact commit', 'A maintainer approves a full SHA, or, if you opt in, policy does for a trusted author\'s own branch. Forks always need a maintainer. Pushing again invalidates the approval, and it is re-checked before execution and before publication.'],
   ['Production is read-only by enforcement', 'Requests that are not GET, HEAD or OPTIONS are aborted before they leave the browser. If the guard cannot be verified, the run stops.'],
   ['Credentials never reach a model or a log', 'Test identities are encrypted at rest, decrypted only inside the execution that uses them, and prompts are blocked if they contain a configured secret.'],
   ['Every action is in a hash-chained audit log', 'Approvals, denials, executions and publications are append-only records you can verify.'],
@@ -150,12 +156,12 @@ const faq: [string, string[]][] = [
     'Budgets are enforced per review, per repository and per installation, and spend is reserved before it happens.']],
   ['Which frameworks and deployment providers does it work with?', [
     'It reviews deployed pages in a browser, so any frontend that produces a preview URL can be reviewed. Route and impact analysis reads your source to decide which routes a diff can reach; where it cannot tell, the route is marked speculative rather than skipped silently.',
-    'Preview deployments are found through GitHub Deployments or a URL you configure, and are checked against the pull request head commit before anything runs.']],
+    'Preview deployments are found through GitHub Deployments, Cloudflare Pages or a URL you configure, and each is verified against the pull request\'s head commit before anything runs. On Pages, yomorai init writes it for you: one origin pattern, https://*.<project>.pages.dev, covers every deployment\'s own host. A fixed preview URL is verified through a build-id path it serves.']],
   ['What do the models see?', [
     'Two roles. A visual model describes what changed in a pair of screenshots and has no verdict field. A reasoning model proposes a classification for each observation. Both receive an allowlisted projection of the evidence — never cookies, request headers or storage state — passed through a redactor that blocks the call if a configured secret appears.',
     'Their output is untrusted input. A proposal can only do two things: cite an intent item that deterministic checks then accept, or decline to judge. It cannot create a regression, lower a severity, or change policy. Both roles can point at models you host yourself.']],
   ['What about forks and secrets?', [
-    'No review runs without an approval of the exact commit. Trusted authors\' own branches can be approved by policy if you opt in; fork pull requests always need a maintainer plus your fork policy, and the GitHub Action never runs pull request code with secrets.',
+    'No review runs without an approval of the exact commit: a maintainer\'s, or, if you opt in with trust.autoApproveAuthors, one by policy for a trusted author\'s own branch, with permissions read live on every push. Fork pull requests always need a maintainer, plus your fork policy, and the GitHub Action never runs pull request code with secrets.',
     'Each execution gets a fresh browser context with cookies bound to the origins you declared; service workers are blocked and navigation is confined to an allowlist.']],
   ['What happens when evidence is missing?', [
     'It is reported as missing. A capture that failed, a step that could not run in production, a model that was not configured: each is listed as a gap with its reason, and the affected findings are marked inconclusive. Missing evidence never turns into a pass.',
@@ -621,7 +627,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
                 {scene.filter((d) => d.region).map((d) => <i class={`hl t-${tone(d.classification)}`} data-hl={d.id} style={box(d.region!)}></i>)}
               </div>
               <div class="prov">
-                <p><b>Rendered from the stored report, not a screenshot.</b> Captured from a local review of the sample application (variant: {review.variant}). The sample storefront has no public repository, so each commit identifier is the content hash of that build. Model proposals were replayed from the repository's authored evaluation fixture; the deterministic gate made every decision.</p>
+                <p><b>Rendered from the stored report, not a screenshot.</b> Captured from a local review of the sample application (variant: {review.variant}); its links to the two local servers are shown as plain text, and the crops are the exported evidence. The sample storefront has no public repository, so each commit identifier is the content hash of that build. Model proposals were replayed from the repository's authored evaluation fixture; the deterministic gate made every decision.</p>
                 <dl>
                   <dt>review</dt><dd>{review.reviewId}</dd>
                   <dt>base</dt><dd>{pr.baseSha.slice(0, 12)}</dd>
@@ -634,7 +640,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
             </aside>
             <div class="surfaces">
               <p>One engine, four surfaces.</p>
-              <div><h3>GitHub</h3><p>A check run and one comment per reviewed commit, with <code>/yomorai approve {shas.preview}</code> as the way in.</p></div>
+              <div><h3>GitHub</h3><p>A check run and one comment per reviewed commit. Until the commit is approved, both say so: a maintainer ticks the comment's checkbox, presses the check's button or comments <code>/yomorai approve {shas.preview}</code>.</p></div>
               <div><h3>Dashboard</h3><p>Repositories, reviews, the evidence viewer, test candidates, usage and budgets — served from your own deployment.</p></div>
               <div><h3>CLI</h3><p><code>yomorai review</code> runs the same engine on your machine with local Chromium, SQLite and a folder of evidence.</p></div>
               <figure class="cli-out">
@@ -749,7 +755,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
                   <ol><li class="cfg prompt"><code>{agentPrompt}</code><button class="copy" type="button" data-copy={agentPrompt}>Copy</button></li></ol>
                 </div>
                 <div class="install-side">
-                  <p>Works with Claude Code, Cursor, VS Code and Codex. The agent reads <a class="link" href="/agent-setup.md">the setup steps</a>, asks you for your production and preview addresses, configures Yomorai, adds its MCP server to itself and runs a first review. It asks before it commits anything.</p>
+                  <p>Works with Claude Code, Cursor, VS Code and Codex. The agent reads <a class="link" href="/agent-setup.md">the setup steps</a>, runs <code>yomorai init</code> (which detects a Cloudflare Pages project), asks you for what it could not detect, adds its MCP server to itself and runs a first review. It asks before it commits anything.</p>
                   <p class="install-buttons"><a class="btn small ghost" href={cursorPrompt}>Open in Cursor</a><a class="btn small ghost" href={vscodeInstall}>Add to VS Code</a><a class="btn small ghost" href={cursorInstall}>Add to Cursor</a></p>
                 </div>
                 <div class="term agents" role="group" aria-label="MCP configuration for coding agents">
@@ -769,7 +775,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
               </ol>
                 </div>
                 <div class="install-side">
-                  <p>Node 26.12 and a Chromium: that is all. <b>review</b> compares two addresses, local or deployed, and exits non-zero when it finds a regression; <b>init</b> writes a configuration; <b>serve</b> opens the dashboard on what it stored.</p>
+                  <p>Node 26.12 and a Chromium: that is all. <b>review</b> compares two addresses, local or deployed, and exits non-zero when it finds a regression; <b>init</b> writes a configuration from what it detects (a Cloudflare Pages project gets its discovery and preview pattern); <b>serve</b> opens the dashboard on what it stored.</p>
                   <p><a class="link" href="/tutorial/">Tutorial</a> · <a class="link" href={docs.cli}>CLI reference</a></p>
                 </div>
               </section>
@@ -788,7 +794,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
               <section class="install-panel" role="tabpanel" id="panel-team" aria-labelledby="tab-team">
                 <h3 class="install-h">Your team</h3>
                 <div class="doors">
-                  <a class="door" href={docs.cloudflare}><h3>Self-host on Cloudflare</h3><p>Reviews on every pull request, approvals, a dashboard for the team, budgets and an audit log: a Worker, Workflows, D1 and R2 in your account, behind your own GitHub App.</p><span class="go">Deployment guide →</span></a>
+                  <a class="door" href={docs.cloudflare}><h3>Self-host on Cloudflare</h3><p>Reviews on every pull request, approvals, a dashboard for the team, budgets and an audit log: a Worker, Workflows, D1 and R2 in your account, behind your own GitHub App. <code>init --cloudflare --run</code> provisions it and generates its secrets; <code>deploy-config</code> and <code>doctor</code> keep it in step with each release.</p><span class="go">Deployment guide →</span></a>
                   <a class="door" href={docs.action}><h3>Start with the Action</h3><p>No deployment: the GitHub Action reviews each pull request on the runner. Move to self-hosting when the team wants approvals and history.</p><span class="go">GitHub Action →</span></a>
                   <a class="door" href={docs.security}><h3>Security and trust</h3><p>What a review may open, what never leaves your account, and the threat model the design answers.</p><span class="go">Security model →</span></a>
                 </div>

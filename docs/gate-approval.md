@@ -25,5 +25,9 @@ Artifacts covered, all at the approved commit:
 Decisions recorded with the approval:
 
 - No review is ever authorized without a maintainer approval of the exact commit.
+  *(Amended later by AUTHZ-009, in the `onboarding` change: a repository may opt in with
+  `trust.autoApproveAuthors` to an approval by policy of the exact commit, for branches of the
+  repository itself whose author and pusher hold that permission, read live on every push. A fork always
+  needs a maintainer.)*
 - The landing page uses real-time 3D built from real evidence data.
 - Contribution policy: AI assistance is disclosed in the pull request description; commit messages carry no tool attribution.

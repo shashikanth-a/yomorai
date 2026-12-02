@@ -179,17 +179,33 @@ Edit the origins in yomorai.config.yaml, then run `yomorai doctor`.
 ```
 
 In a Cloudflare Pages repository (`wrangler pages deploy ... --project-name shop`
-in `package.json`, or `pages_build_output_dir` in `wrangler.toml`) it writes
-`cloudflare-pages` discovery and the preview origin `https://*.shop.pages.dev`
-instead, and the production origin when `wrangler pages project list` shows
-the custom domain; it says what it found and where.
+in `package.json`, or `pages_build_output_dir` in `wrangler.toml`) it detects
+the project and says what it found and where:
+
+```yaml
+environments:
+  production:
+    origins: [https://shop.example.com]    # the custom domain, when `wrangler pages project list` shows it
+  preview:
+    origins: [https://*.shop.pages.dev]    # * is one label: each deployment's own host
+    discovery:
+      - type: cloudflare-pages             # finds the deployment built from the pull request's commit
+        accountId: <from wrangler or CLOUDFLARE_ACCOUNT_ID>
+        project: shop
+```
+
+The pattern only widens which hosts are allowed: each preview deployment is
+still verified against the pull request's commit before anything opens it.
+A fixed preview address (`type: static`) reports no commit, so it needs
+`readiness.buildIdPath`, a path that serves the deployed commit SHA; a
+deployment rejects the configuration without it.
 
 The starter file, shortened:
 
 ```yaml
 version: 1
 trust:
-  autoApproveAuthors: write                # your own pull requests start without /yomorai approve
+  autoApproveAuthors: write                # branches of this repo by writers need no /yomorai approve; forks do
 environments:
   production:
     origins: [https://app.example.com]     # the only origins a review may open
@@ -217,6 +233,12 @@ budgets:
 - `routes.include` lists routes that are always visited. Others are visited
   when the change is known to affect them.
 - `report.failOn` is the severity at which a regression fails the review.
+- `trust.autoApproveAuthors` matters for a deployment. Every review needs an
+  approval of its exact commit: a maintainer's (`/yomorai approve <sha>`, the
+  check's button, the checkbox in Yomorai's comment, or the dashboard), or,
+  with this setting, one by policy for a branch of the repository itself
+  whose author and pusher have at least `write`, read live on every push. A fork always
+  needs a maintainer. Delete the block to approve every pull request by hand.
 
 Check it:
 
@@ -245,4 +267,10 @@ complete examples are in [`examples/`](../examples/README.md).
 - [Concepts](concepts.md): what the classifications mean and when each is assigned.
 - [MCP server](mcp.md): let a coding agent run the same review.
 - [GitHub Action](github-action.md) and [Self-hosting](self-hosting.md):
-  reviews on pull requests.
+  reviews on pull requests. From a clone of this repository,
+  `node apps/cli/src/bin.ts init --cloudflare --run` walks through a
+  self-hosted installation and generates the Worker's secrets
+  (`SETUP_TOKEN`, `SESSION_SECRET`, `YOMORAI_CREDENTIALS_KEY`) without
+  printing them. If you deploy the Worker by hand, `yomorai deploy-config`
+  writes its Wrangler configuration from the committed template and
+  `yomorai doctor` names anything a release added that your deployment lacks.

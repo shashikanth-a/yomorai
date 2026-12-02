@@ -75,10 +75,19 @@ Everything else has a default, shown in the tables below.
 
 ## Things the tables cannot say
 
-- **Preview origins and globs.** `origins` are exact origins, not patterns.
-  A preview system that gives every pull request its own hostname needs each
-  hostname listed, or a stable preview alias. This is a limitation of this
-  release.
+- **Preview origin patterns.** A preview origin may be `https://*.<host>`,
+  where `*` matches exactly one DNS label: `https://*.shop.pages.dev` accepts
+  `https://3f2a1b9c.shop.pages.dev`, not `https://a.b.shop.pages.dev` or
+  `https://evilshop.pages.dev`. A pattern directly on a shared hosting domain
+  (`https://*.pages.dev`, `https://*.vercel.app`) is rejected, and production
+  origins are always exact. A pattern only widens which hosts are allowed:
+  every discovered preview is still bound to the pull request's head commit.
+- **A preview must be verifiable.** Discovery that reports the commit it
+  deployed (`github-deployments`, `cloudflare-pages`)
+  binds the preview to the head commit. A `static` preview reports none, so it
+  needs `readiness.buildIdPath`; without it a deployment rejects the
+  configuration on the pull request's check, and `yomorai review` warns that
+  the preview's commit is unverified.
 - **Telemetry does not stop a visit.** In production the guard blocks every
   state-changing request to a production origin, telemetry included: nothing
   is sent. A blocked request stops the step that sent it, because what the

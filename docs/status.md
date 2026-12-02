@@ -146,9 +146,6 @@ live model, and DeepSeek's own API has not been called. Unsettled:
 
 **Reviews**
 
-- Origins are exact; there are no patterns. Preview systems that give each
-  deployment its own hostname (Cloudflare Pages' `<hash>.<project>.pages.dev`)
-  are rejected with `origin_not_allowed` unless that hostname is listed.
 - A signed-in scenario is compared between production and preview only when
   its profile declares a `counterpart` for the other environment; otherwise it
   runs in one environment and the other reports `precondition_unavailable`.

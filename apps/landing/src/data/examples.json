@@ -5,7 +5,7 @@
    "number": 104,
    "title": "Use icon for dialog close button"
   },
-  "reviewId": "rev_1m8pcakwks5dzp8ma78",
+  "reviewId": "rev_1m8vfn43rpt29ch3n9y",
   "id": "F-003",
   "category": "accessibility",
   "kind": "axe_violation",
@@ -17,19 +17,20 @@
   "scenarioId": "sc-visit-products-desktop-1440",
   "checkpoint": "final",
   "intentRef": "none",
-  "summary": "New accessibility violation color-contrast (serious) at .brand__sub: Elements must meet minimum color contrast ratio thresholds (and 35 more elements with the same change)",
-  "explanation": "New accessibility violation color-contrast (serious) at .brand__sub: Elements must meet minimum color contrast ratio thresholds (and 35 more elements with the same change)",
+  "summary": "New accessibility violation color-contrast (serious) at .brand__sub: Elements must meet minimum color contrast ratio thresholds (and 21 more elements with the same change)",
+  "explanation": "New accessibility violation color-contrast (serious) at .brand__sub: Elements must meet minimum color contrast ratio thresholds (and 21 more elements with the same change)",
   "recommendedAction": "Fix before merging, or state in the pull request that this change is intended.",
   "region": null,
   "selector": ".brand__sub",
   "environmentalCause": null,
   "rules": [
+   "no_assessment_needed",
    "deterministic_failure"
   ],
-  "proposed": "confirmed_regression",
+  "proposed": null,
   "evidence": {
-   "production": 8,
-   "preview": 8
+   "production": 5,
+   "preview": 5
   }
  },
  {
@@ -38,20 +39,20 @@
    "number": 104,
    "title": "Use icon for dialog close button"
   },
-  "reviewId": "rev_1m8pcakwks5dzp8ma78",
+  "reviewId": "rev_1m8vfn43rpt29ch3n9y",
   "id": "F-001",
   "category": "visual",
   "kind": "colour_change",
   "classification": "unintended_change",
-  "severity": "medium",
+  "severity": "low",
   "confidence": 0.75,
   "route": "/products",
   "viewport": "desktop-1440",
   "scenarioId": "sc-visit-products-desktop-1440",
   "checkpoint": "final",
   "intentRef": "none",
-  "summary": "Colour of span \"Goods\" changed: color rgb(107, 96, 88) → rgb(181, 170, 158) (and 42 more elements with the same change)",
-  "explanation": "Colour of span \"Goods\" changed: color rgb(107, 96, 88) → rgb(181, 170, 158) (and 42 more elements with the same change)",
+  "summary": "Colour of span \"Goods\" changed: color rgb(107, 96, 88) → rgb(181, 170, 158) (and 20 more elements with the same change)",
+  "explanation": "Colour of span \"Goods\" changed: color rgb(107, 96, 88) → rgb(181, 170, 158) (and 20 more elements with the same change)",
   "recommendedAction": "Check whether this change was meant; if so, describe it in the pull request.",
   "region": {
    "x": 249.9,
@@ -64,8 +65,8 @@
   "rules": [],
   "proposed": "unintended_change",
   "evidence": {
-   "production": 16,
-   "preview": 24
+   "production": 10,
+   "preview": 15
   },
   "crop": {
    "preview": "evidence/example-a11y-regression-F-001.png",
@@ -79,7 +80,7 @@
    "number": 104,
    "title": "Use icon for dialog close button"
   },
-  "reviewId": "rev_1m8pcakwks5dzp8ma78",
+  "reviewId": "rev_1m8vfn43rpt29ch3n9y",
   "id": "F-008",
   "category": "dom",
   "kind": "structure_change",
@@ -112,13 +113,13 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8pcbhnhgb0xqe4j69",
+  "reviewId": "rev_1m8vfna1jw023er3avz",
   "id": "F-016",
   "category": "functional",
   "kind": "broken_modal",
   "classification": "confirmed_regression",
   "severity": "high",
-  "confidence": 0.95,
+  "confidence": 0.9,
   "route": "/products",
   "viewport": "desktop-1440",
   "scenarioId": "sc-control-products-open-filters-desktop-1440",
@@ -131,9 +132,10 @@
   "selector": "role=button[name=\"Open filters\"]",
   "environmentalCause": null,
   "rules": [
+   "no_assessment_needed",
    "deterministic_failure"
   ],
-  "proposed": "confirmed_regression",
+  "proposed": null,
   "evidence": {
    "production": 1,
    "preview": 1
@@ -145,12 +147,12 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8pcbhnhgb0xqe4j69",
+  "reviewId": "rev_1m8vfna1jw023er3avz",
   "id": "F-002",
   "category": "visual",
   "kind": "missing_element",
   "classification": "unintended_change",
-  "severity": "low",
+  "severity": "info",
   "confidence": 0.7,
   "route": "/products",
   "viewport": "desktop-1440",
@@ -181,12 +183,12 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8pcbhnhgb0xqe4j69",
+  "reviewId": "rev_1m8vfna1jw023er3avz",
   "id": "F-003",
   "category": "dom",
   "kind": "missing_control",
   "classification": "unintended_change",
-  "severity": "low",
+  "severity": "info",
   "confidence": 0.7,
   "route": "/products",
   "viewport": "desktop-1440",
@@ -217,12 +219,12 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8pcbhnhgb0xqe4j69",
+  "reviewId": "rev_1m8vfna1jw023er3avz",
   "id": "F-012",
   "category": "accessibility",
   "kind": "focus_stop_removed",
   "classification": "unintended_change",
-  "severity": "low",
+  "severity": "info",
   "confidence": 0.7,
   "route": "/products",
   "viewport": "desktop-1440",
@@ -248,12 +250,12 @@
    "number": 106,
    "title": "Show recently viewed products"
   },
-  "reviewId": "rev_1m8pcc2ddkzd7109cvr",
+  "reviewId": "rev_1m8vfng20fne66k899c",
   "id": "F-002",
   "category": "runtime",
   "kind": "introduced_console_error",
   "classification": "confirmed_regression",
-  "severity": "high",
+  "severity": "medium",
   "confidence": 0.9,
   "route": "/products",
   "viewport": "desktop-1440",
@@ -267,9 +269,10 @@
   "selector": null,
   "environmentalCause": null,
   "rules": [
+   "no_assessment_needed",
    "deterministic_failure"
   ],
-  "proposed": "confirmed_regression",
+  "proposed": null,
   "evidence": {
    "production": 1,
    "preview": 1
@@ -281,7 +284,7 @@
    "number": 106,
    "title": "Show recently viewed products"
   },
-  "reviewId": "rev_1m8pcc2ddkzd7109cvr",
+  "reviewId": "rev_1m8vfng20fne66k899c",
   "id": "F-001",
   "category": "dom",
   "kind": "text_change",
@@ -293,8 +296,8 @@
   "scenarioId": "sc-visit-products-desktop-1440",
   "checkpoint": "final",
   "intentRef": "none",
-  "summary": "Text of [data-testid=\"now\"] changed from \"14:05:11\" to \"14:05:06\"",
-  "explanation": "Text of [data-testid=\"now\"] changed from \"14:05:11\" to \"14:05:06\"",
+  "summary": "Text of [data-testid=\"now\"] changed from \"13:38:53\" to \"13:38:52\"",
+  "explanation": "Text of [data-testid=\"now\"] changed from \"13:38:53\" to \"13:38:52\"",
   "recommendedAction": "No action needed; this difference does not come from the pull request.",
   "region": {
    "x": 1261.3,
@@ -305,10 +308,10 @@
   "selector": "[data-testid=\"now\"]",
   "environmentalCause": "masked_dynamic",
   "rules": [
-   "environmental_cause:masked_dynamic",
-   "proposal_overridden:inconclusive"
+   "no_assessment_needed",
+   "environmental_cause:masked_dynamic"
   ],
-  "proposed": "inconclusive",
+  "proposed": null,
   "evidence": {
    "production": 1,
    "preview": 1

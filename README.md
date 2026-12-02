@@ -25,11 +25,14 @@ account, and there is no Yomorai-operated service.
 
 1. A pull request event arrives (or you run the CLI). The review is bound to
    the exact head commit.
-2. Nothing runs until a maintainer approves that commit (`/yomorai approve
-   <sha>`, the check-run button, the checkbox in Yomorai's comment, the
-   dashboard or the CLI). A new push
-   invalidates the approval. *(A local CLI review goes through the same
-   approval step, with you recorded as the approver of the commit.)*
+2. Nothing runs without an approval of that exact commit. A maintainer
+   approves it (`/yomorai approve <sha>`, the check-run button, the checkbox
+   in Yomorai's comment, the dashboard or the CLI), or, if the repository opts
+   in with `trust.autoApproveAuthors`, policy does, for a branch of the
+   repository itself whose author and pusher hold that permission, read live
+   on every push. A fork always needs a maintainer. A new push invalidates the
+   approval. *(A local CLI review goes through the same approval step, with
+   you recorded as the approver of the commit.)*
 3. The production and preview deployments are discovered and checked.
 4. The pull request's intent and affected routes are inferred from its diff,
    description and the route map (with a model, if you configure one).
@@ -52,7 +55,9 @@ echo $?   # 0 clean, 1 regressions found, 2 configuration or input error, 3 inco
 
 Local servers work too (`http://localhost:4173`). With `GITHUB_TOKEN` set,
 `--pr 42 --repo owner/name` reads the pull request so intended changes can be
-told from regressions. `npx yomorai init` writes a starter configuration;
+told from regressions. `npx yomorai init` writes a starter configuration
+(for a Cloudflare Pages project, with Pages discovery and the
+`https://*.<project>.pages.dev` preview origin already filled in);
 [`docs/quick-start.md`](docs/quick-start.md) walks through it and the output,
 and [`docs/cli.md`](docs/cli.md) lists every command.
 
@@ -121,8 +126,11 @@ The button deploys the Worker and the dashboard into your Cloudflare account
 create your GitHub App, whose credentials stay encrypted in your own database.
 Performance analysis (the Lighthouse container) is not part of it
 ([One-click deploy](docs/self-hosting.md#one-click-deploy)). Or deploy from a
-clone of this repository: `node apps/cli/src/bin.ts init --cloudflare` walks
-through the installation ([`docs/self-hosting.md`](docs/self-hosting.md)). Several teams,
+clone of this repository: `node apps/cli/src/bin.ts init --cloudflare --run` walks
+through the installation and generates the Worker's secrets, and
+`yomorai deploy-config` and `yomorai doctor` keep a hand deploy's Wrangler
+configuration in step with each release
+([`docs/self-hosting.md`](docs/self-hosting.md)). Several teams,
 each with their own Cloudflare account, each run their own deployment
 ([Several teams](docs/self-hosting.md#several-teams)).
 
@@ -169,9 +177,7 @@ troubleshooting and status.
 - Not yet verified against live model providers: model adapters are tested
   against recorded response shapes only.
 - Notable gaps: human-assisted sign-in is unavailable on the deployment;
-  origins are exact (no patterns), which blocks per-deployment preview
-  hostnames such as Cloudflare Pages'; an authenticated scenario runs in only
-  one environment. The full list is in [docs/status.md](docs/status.md).
+  an authenticated scenario runs in only one environment. The full list is in [docs/status.md](docs/status.md).
 
 ## Contributing and security
 

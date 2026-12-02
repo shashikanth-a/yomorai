@@ -465,7 +465,17 @@ async function main() {
     writeFileSync(join(dataDir, 'review.json'), JSON.stringify(review, null, 1));
 
     // ---- The three published surfaces, rendered by @yomorai/reporting from the stored report.
-    writeFileSync(join(dataDir, 'comment.md'), renderComment(c.report));
+    // GH-008: the comment embeds a production and a preview crop for each visual finding. A deployment serves them
+    // under capability URLs; here they are the crops exported above, cut from the same stored screenshots. The
+    // renderer accepts only absolute URLs, so they are rendered under a reserved host and made site-relative.
+    const CROP_BASE = 'https://evidence.invalid/';
+    const images = Object.fromEntries(
+      differences.flatMap((d) => {
+        const cut = (d as { crop?: { production: string; preview: string } }).crop;
+        return cut ? [[d.id, { production: CROP_BASE + cut.production, preview: CROP_BASE + cut.preview }]] : [];
+      }),
+    );
+    writeFileSync(join(dataDir, 'comment.md'), renderComment(c.report, { images }).replaceAll(CROP_BASE, '/'));
     writeFileSync(join(dataDir, 'check.json'), JSON.stringify(renderCheck(c.report, { state: 'succeeded' }), null, 1));
     writeFileSync(join(dataDir, 'cli.txt'), renderText(c.report, { color: false }));
 

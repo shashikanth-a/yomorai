@@ -167,10 +167,13 @@ or an unintended change.
 
 ## 7. Make it yours
 
-`yomorai.config.yaml` holds what a review may open and what it checks. The starter file, shortened:
+`yomorai.config.yaml` holds what a review may open and what it checks. `npx yomorai init` writes it. The
+starter file, shortened:
 
 ```yaml
 version: 1
+trust:
+  autoApproveAuthors: write                # branches of this repo by writers need no /yomorai approve; forks do
 environments:
   production:
     origins: [https://app.example.com]     # the only origins a review may open
@@ -190,8 +193,13 @@ report:
   failOn: high                             # what fails the check
 ```
 
-Change the origins to yours, add your important routes, then run `npx yomorai doctor` again. Every option is in
-the [configuration reference](configuration.md).
+Change the origins to yours, add your important routes, then run `npx yomorai doctor` again. In a Cloudflare
+Pages repository `init` fills them in itself: it finds the project in a `wrangler pages deploy --project-name`
+script or in `wrangler.toml`, and writes `cloudflare-pages` discovery with the preview origin
+`https://*.<project>.pages.dev`, which matches each deployment's own host. Each preview is still checked against
+the pull request's commit before it is opened. A fixed preview address cannot be checked that way, so it needs
+`readiness.buildIdPath`, a path that serves the deployed commit. Every option is in the
+[configuration reference](configuration.md).
 
 ## 8. On every pull request
 
@@ -245,7 +253,50 @@ agent marked as untrusted data. All seven tools are in the
 For a shared deployment, with reviews on every pull request, approvals, a dashboard for the team, budgets and
 an audit log, Yomorai runs in your own Cloudflare account: there is no Yomorai server and nothing to sign up for.
 [Self-hosting on Cloudflare](self-hosting.md) covers it
-step by step.
+step by step; from a clone, `node apps/cli/src/bin.ts init --cloudflare --run` walks through it and generates the
+Worker's secrets.
+
+Nothing runs on a pull request without an approval of its exact commit. A maintainer approves with
+`/yomorai approve <sha>`, the check's button, the checkbox in Yomorai's comment or the dashboard. With
+`trust.autoApproveAuthors` set, as `init` writes it, a branch of your own repository is approved by policy when its
+author and pusher have that permission, read live on every push. A fork always waits for a maintainer.
+
+Each reviewed commit then gets one check and one comment that reads like a reviewer's note. This one is from a
+review of a Cloudflare Pages site whose pull request added a "Free while in beta" note under the hero, shortened:
+
+> **⚠️ Worth a look:** 1 change the pull request doesn't describe (not serious enough to fail the check). The 2
+> changes it describes look as intended.
+>
+> **Needs your attention**
+>
+> **▲ Unintended change · Low** · visual — <u>Home › Section ("How it works") › list "Paste a role Compare offers
+> Decide"</u> · <u>production</u>
+>
+> **Observed:** Spacing of section element changed: margin-top 48 px → about 65 px. Seen on desktop and mobile.
+>
+> | Production | Preview |
+> | --- | --- |
+> | *crop of production* | *crop of the preview* |
+>
+> **● As intended**
+>
+> - ● <u>Home › Hero ("Find the role worth moving for.") › note "Free while in beta — every feature, no card…"</u> —
+>   Note "Free while in beta — every feature, no card…" is visible in preview and absent in production. Seen on
+>   desktop and mobile. Described in the PR: "Add a "Free while in beta — every feature, no card" note under the
+>   hero heading".
+> - ● <u>Home › Hero ("Find the role worth moving for.") › heading "Find the role worth moving for."</u> — Heading
+>   "Find the role worth moving for." moved about 38 px down. Seen on desktop and mobile. Described in the PR: "Add
+>   a "Free while in beta — every feature, no card" note under the hero heading".
+>
+> **Also in this PR, not in the description**
+>
+> - Adds `scripts/build-id.mjs`, which writes the commit SHA to /build-id at build time.
+>
+> ▸ Details
+
+The verdict comes first. Each change is one item across viewports, located as page › section › element; each
+underlined location links to that element on the preview and on production. Visual findings carry production and preview crops, and the counts, routes,
+intent and models are folded under **Details**.
 
 ## Where next
 
