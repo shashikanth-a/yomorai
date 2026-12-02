@@ -213,8 +213,12 @@ the higher Browser Run limits need it).
 
 Variables (`vars`, not secret): `DASHBOARD_URL`, `CORS_ORIGINS`,
 `CLOUDFLARE_ACCOUNT_ID`, `PERF_RUNNER_URL`, `LANGFUSE_BASE_URL`,
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `YOMORAI_PROFILE_KEY_VERSION`. Each is
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `LANGFUSE_SAMPLE_RATE`,
+`YOMORAI_TRACE_CONTENT`, `YOMORAI_PROFILE_KEY_VERSION`. Each is
 explained in [`apps/worker/README.md`](../apps/worker/README.md).
+`LANGFUSE_SAMPLE_RATE` (0 to 1, default 1) sets the share of reviews whose
+trace is exported, and `YOMORAI_TRACE_CONTENT` (`full`, `metadata` or `none`)
+what a trace carries; see [Observability](observability.md#limits-sampling-and-content).
 
 ## 3. Secrets
 

@@ -1,0 +1,256 @@
+/**
+ * Deployment-wide limits on what leaves for the trace destination (LIFE-016, LIFE-017, LIFE-018).
+ *
+ * - `LANGFUSE_SAMPLE_RATE` (the Langfuse SDKs' variable): the share of reviews whose trace and scores
+ *   are exported. The decision is a pure function of the trace id (one per review), so every span and
+ *   every score of one review is either sent or dropped, in whichever invocation it is produced.
+ * - `YOMORAI_TRACE_CONTENT`: `full` (redacted inputs and outputs, as before), `metadata` (an
+ *   allowlist of fields: names, timings, model ids, token counts, cost, verdicts, labels, error codes;
+ *   no prompt, completion, page or pull-request text) or `none` (nothing is exported).
+ *
+ * The limits apply in the exporter path, to the Langfuse exporter, the OTLP exporter and the score
+ * exporter alike, so no host can bypass them. Retention and spend alerts are set in the destination
+ * (for Langfuse, its project and billing settings), not here.
+ */
+import type { SpanRecord, SpanExporter, TraceAttributes } from './tracing.ts';
+import type { ScoreExporter } from './scores.ts';
+
+export type TraceContent = 'full' | 'metadata' | 'none';
+export const TRACE_CONTENT_LEVELS: readonly TraceContent[] = ['full', 'metadata', 'none'];
+
+export interface TraceLimits {
+  /** In [0, 1]; 1 exports every review. */
+  sampleRate: number;
+  content: TraceContent;
+  /** One line per setting that was invalid and replaced by its fallback. */
+  problems: string[];
+}
+
+export const DEFAULT_TRACE_LIMITS: TraceLimits = { sampleRate: 1, content: 'full', problems: [] };
+
+/**
+ * The effective limits. An invalid `LANGFUSE_SAMPLE_RATE` falls back to 1 (every review, today's
+ * behaviour); an invalid `YOMORAI_TRACE_CONTENT` falls back to `metadata`, the safer side, since an
+ * operator who set it meant to restrict content. Either is reported in `problems`, which doctor shows
+ * as an error and the hosts log as a warning.
+ */
+export function traceLimitsFromEnv(env: Record<string, string | undefined>): TraceLimits {
+  const problems: string[] = [];
+  let sampleRate = 1;
+  const rawRate = env.LANGFUSE_SAMPLE_RATE?.trim();
+  if (rawRate) {
+    const n = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e-?\d+)?$/i.test(rawRate) ? Number(rawRate) : Number.NaN;
+    if (Number.isFinite(n) && n >= 0 && n <= 1) sampleRate = n;
+    else problems.push('LANGFUSE_SAMPLE_RATE must be a number from 0 to 1; "' + rawRate.slice(0, 32) + '" is not, so every review is sampled (1)');
+  }
+  let content: TraceContent = 'full';
+  const rawContent = env.YOMORAI_TRACE_CONTENT?.trim();
+  if (rawContent) {
+    const lower = rawContent.toLowerCase();
+    if ((TRACE_CONTENT_LEVELS as readonly string[]).includes(lower)) content = lower as TraceContent;
+    else {
+      content = 'metadata';
+      problems.push('YOMORAI_TRACE_CONTENT must be full, metadata or none; "' + rawContent.slice(0, 32) + '" is not, so metadata applies');
+    }
+  }
+  return { sampleRate, content, problems };
+}
+
+/** One line for doctor and health checks. */
+export function describeTraceLimits(l: TraceLimits): string {
+  return 'sample rate ' + l.sampleRate + ', content ' + l.content;
+}
+
+/** FNV-1a, 32 bits: fast, synchronous and the same in Workers and Node. */
+function fnv1a(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/** LIFE-016: whether the review with this trace id is exported. Deterministic: same id, same answer. */
+export function traceSampled(traceId: string, sampleRate: number): boolean {
+  if (sampleRate >= 1) return true;
+  if (sampleRate <= 0) return false;
+  return fnv1a(traceId) / 0x1_0000_0000 < sampleRate;
+}
+
+/* ---------------------------------------------------------- metadata */
+
+/**
+ * LIFE-017: the only keys of `input`, `output`, `metadata`, `modelParameters` and trace metadata that
+ * survive under `metadata`. Anything not listed is dropped, whatever it holds.
+ */
+export const METADATA_FIELDS: ReadonlySet<string> = new Set([
+  // stage runner
+  'attempt',
+  'stage',
+  'outcome',
+  'durationMs',
+  // model calls
+  'promptVersion',
+  'provider',
+  'status',
+  'cached',
+  'finishReason',
+  'costMicros',
+  'costUsd',
+  'maxOutputTokens',
+  'temperature',
+  'effort',
+  'structuredOutput',
+  'callSite',
+  'valid',
+  // review identity
+  'reviewId',
+  'repository',
+  'prNumber',
+  'headSha',
+  'baseSha',
+  // browser and performance tools
+  'scenario',
+  'viewport',
+  'environment',
+  'pass',
+  'formFactor',
+  'runs',
+  'completed',
+  'blocked',
+  'runtimeEvents',
+  'verdicts',
+  // gate decisions and the review's outcome
+  'proposed',
+  'decided',
+  'kind',
+  'severity',
+  'rules',
+  'conclusion',
+  'findings',
+  'partial',
+  'until',
+  'errorCode',
+  // scores
+  'advisory',
+]);
+
+/** A label: no whitespace, so it cannot carry a sentence of prompt, page or pull-request text. */
+const LABEL = /^[A-Za-z0-9_.:/#@+-]{1,80}$/;
+/** A span or trace name is kept (it is how a trace is read) but bounded. */
+export const MAX_NAME_CHARS = 120;
+const MAX_ARRAY = 64;
+
+type Scalar = number | boolean | string | null;
+
+function scalar(v: unknown): Scalar | undefined {
+  if (v === null || typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (typeof v === 'string') return LABEL.test(v) ? v : undefined;
+  return undefined;
+}
+
+function value(v: unknown): Scalar | Scalar[] | undefined {
+  if (Array.isArray(v)) {
+    const out = v
+      .slice(0, MAX_ARRAY)
+      .map(scalar)
+      .filter((x): x is Scalar => x !== undefined);
+    return out;
+  }
+  return scalar(v);
+}
+
+/** Allowlisted keys with scalar (or label array) values; null when nothing survives. */
+export function allowlisted(record: unknown): Record<string, Scalar | Scalar[]> | null {
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) return null;
+  const out: Record<string, Scalar | Scalar[]> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (!METADATA_FIELDS.has(k)) continue;
+    const kept = value(v);
+    if (kept !== undefined) out[k] = kept;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+const name = (s: string): string => (s.length > MAX_NAME_CHARS ? s.slice(0, MAX_NAME_CHARS - 1) + '…' : s);
+/** An error code at the start of a status message (`stale_review: …`, `schema_invalid: …`); the rest is dropped. */
+const errorCode = (m: string | null): string | null => /^([a-z][a-z0-9_]{0,63})(?::|$)/.exec(m ?? '')?.[1] ?? null;
+
+function trace(t: TraceAttributes): TraceAttributes {
+  const metadata = allowlisted(t.metadata ?? null);
+  return {
+    name: name(t.name),
+    ...(t.sessionId !== undefined ? { sessionId: name(t.sessionId) } : {}),
+    ...(t.userId !== undefined ? { userId: name(t.userId) } : {}),
+    ...(t.tags ? { tags: t.tags.filter((x) => LABEL.test(x)) } : {}),
+    ...(t.environment !== undefined && LABEL.test(t.environment) ? { environment: t.environment } : {}),
+    ...(t.release !== undefined && LABEL.test(t.release) ? { release: t.release } : {}),
+    ...(metadata ? { metadata } : {}),
+  };
+}
+
+/**
+ * LIFE-017: a span rebuilt field by field from the allowlist. A generation keeps its model, parameters,
+ * usage and cost, never its input or output; other observations keep only allowlisted fields.
+ */
+export function metadataOnly(s: SpanRecord): SpanRecord {
+  const generation = s.type === 'generation';
+  return {
+    traceId: s.traceId,
+    spanId: s.spanId,
+    parentSpanId: s.parentSpanId,
+    name: name(s.name),
+    type: s.type,
+    startTimeMs: s.startTimeMs,
+    endTimeMs: s.endTimeMs,
+    level: s.level,
+    statusMessage: errorCode(s.statusMessage),
+    input: generation ? null : allowlisted(s.input),
+    output: generation ? null : allowlisted(s.output),
+    metadata: allowlisted(s.metadata) ?? {},
+    model: s.model !== null && LABEL.test(s.model) ? s.model : null,
+    modelParameters: allowlisted(s.modelParameters),
+    usage: s.usage
+      ? Object.fromEntries(
+          (['input', 'output', 'total', 'reasoning', 'cached_input'] as const).filter((k) => typeof s.usage![k] === 'number' && Number.isFinite(s.usage![k])).map((k) => [k, s.usage![k]]),
+        )
+      : null,
+    costUsd: typeof s.costUsd === 'number' && Number.isFinite(s.costUsd) ? s.costUsd : null,
+    trace: trace(s.trace),
+  };
+}
+
+/* ---------------------------------------------------------- exporters */
+
+/** The span exporter with the limits applied; null under `none` (LIFE-018). */
+export function limitSpanExporter(inner: SpanExporter | null, l: TraceLimits): SpanExporter | null {
+  if (!inner || l.content === 'none') return null;
+  if (l.sampleRate >= 1 && l.content === 'full') return inner;
+  return {
+    async export(spans) {
+      const kept = spans.filter((s) => traceSampled(s.traceId, l.sampleRate)).map((s) => (l.content === 'metadata' ? metadataOnly(s) : s));
+      if (kept.length) await inner.export(kept);
+    },
+  };
+}
+
+/** The score exporter with the limits applied: same sampling decision as the trace; no comment under `metadata`; null under `none`. */
+export function limitScoreExporter(inner: ScoreExporter | null, l: TraceLimits): ScoreExporter | null {
+  if (!inner || l.content === 'none') return null;
+  if (l.sampleRate >= 1 && l.content === 'full') return inner;
+  return {
+    async export(records) {
+      const kept = records
+        .filter((r) => traceSampled(r.traceId, l.sampleRate))
+        .map((r) => {
+          if (l.content !== 'metadata') return r;
+          const { comment: _comment, metadata, ...rest } = r;
+          const m = allowlisted(metadata ?? null);
+          return { ...rest, ...(m ? { metadata: Object.fromEntries(Object.entries(m).filter(([, v]) => v !== null && !Array.isArray(v))) as Record<string, string | number | boolean> } : {}) };
+        });
+      if (kept.length) await inner.export(kept);
+    },
+  };
+}

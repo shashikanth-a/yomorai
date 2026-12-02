@@ -35,7 +35,7 @@ import {
 import type { SpendView } from '@yomorai/schemas';
 import { sha256Hex } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
-import { createTracer, exporterFromEnv, scoreExporterFromEnv } from '@yomorai/telemetry';
+import { createTracer, exporterFromEnv, scoreExporterFromEnv, traceLimitsFromEnv } from '@yomorai/telemetry';
 import type { Io } from './io.ts';
 import { loadLighthouse, loadTestGen } from './optional.ts';
 
@@ -467,7 +467,14 @@ export async function runLocalReview(p: LocalReviewParams): Promise<LocalReviewR
     if (!performance) notes.push('Performance was not measured: ' + lighthouse.detail + '.');
   }
   const exporter = p.trace ? exporterFromEnv(p.io.env, p.io.fetch) : null;
-  if (p.trace && !exporter) notes.push('--trace was given but no trace destination is configured (LANGFUSE_* or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT).');
+  const limits = traceLimitsFromEnv(p.io.env);
+  if (p.trace) for (const problem of limits.problems) notes.push(problem + '.');
+  if (p.trace && !exporter)
+    notes.push(
+      limits.content === 'none'
+        ? '--trace was given but YOMORAI_TRACE_CONTENT is none, so nothing is exported.'
+        : '--trace was given but no trace destination is configured (LANGFUSE_* or OTEL_EXPORTER_OTLP_TRACES_ENDPOINT).',
+    );
   const tracer = exporter ? createTracer({ exporter, onError: (e) => void notes.push('Trace export failed: ' + (e instanceof Error ? e.message : String(e))) }) : undefined;
 
   const testgen = await loadTestGen();

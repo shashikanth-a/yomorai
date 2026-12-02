@@ -4,7 +4,9 @@ import { browserRunProvider } from '@yomorai/adapters-cloudflare';
 import { BUILTIN_VIEWPORTS, RepoConfig, type Scenario } from '@yomorai/schemas';
 import { sha256Hex, timingSafeEqual, utf8 } from '@yomorai/security';
 import { readVerified } from '@yomorai/storage';
-import type { Env } from './env.ts';
+import { traceLimitsFromEnv } from '@yomorai/telemetry';
+import { settingsOf, type Env } from './env.ts';
+import { tracingCapability } from './host.ts';
 import { evidenceOf, storeOf } from './platform.ts';
 
 /**
@@ -149,6 +151,16 @@ export async function handleSelfTest(request: Request, env: Env): Promise<Respon
       } finally {
         await browser.close();
       }
+    }),
+  );
+
+  // LIFE-016, LIFE-017, LIFE-018: the effective trace sample rate and content level; an invalid setting fails the check.
+  checks.push(
+    await timed('trace export', async () => {
+      const settings = settingsOf(env);
+      const t = tracingCapability(settings);
+      if (traceLimitsFromEnv(settings).problems.length) throw new Error(t.detail);
+      return t.detail;
     }),
   );
 

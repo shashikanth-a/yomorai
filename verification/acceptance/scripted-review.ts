@@ -5,6 +5,7 @@
  */
 import { encodePng } from '@yomorai/analysis-visual';
 import { ManualClock, SequentialIds, type BrowserProvider, type ExecutionRequest, type ExecutionResult, type ModelProvider, type ModelRequest } from '@yomorai/core';
+import type { ScoreExporter, Tracer } from '@yomorai/telemetry';
 import { RepoConfig, type DomNode, type DomSnapshot, type PullRequestInfo, type RepoConfigInput } from '@yomorai/schemas';
 import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
 
@@ -94,6 +95,9 @@ export async function scriptedReview(opts: {
   pageError?: boolean;
   title?: string;
   body?: string;
+  /** LIFE-017: trace the review (and send its scores) through these, as a host would. */
+  tracer?: Tracer;
+  scores?: ScoreExporter | null;
 }) {
   const browser = scriptedBrowser({ pageError: opts.pageError ?? false });
   const engine = await createLocalEngine({
@@ -105,7 +109,9 @@ export async function scriptedReview(opts: {
     clock: new ManualClock(),
     ids: new SequentialIds(),
     actor: 'local:test',
+    ...(opts.tracer ? { tracer: opts.tracer } : {}),
   });
+  if (opts.scores) engine.deps.scores = opts.scores;
   if (opts.fallback) engine.deps.models.reasoningFallback = opts.fallback;
   const pr: PullRequestInfo = {
     repository: 'acme/shop',

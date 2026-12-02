@@ -26,6 +26,10 @@ export interface Env {
   PERF_RUNNER_URL?: string;
   LANGFUSE_BASE_URL?: string;
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?: string;
+  /** LIFE-016: share of reviews whose trace and scores are exported, 0 to 1 (default 1); decided per review from its trace id. */
+  LANGFUSE_SAMPLE_RATE?: string;
+  /** LIFE-017, LIFE-018: `full` (default), `metadata` (no prompt, completion, page or pull-request text) or `none` (no export). */
+  YOMORAI_TRACE_CONTENT?: string;
   YOMORAI_PROFILE_KEY_VERSION?: string;
   /** MODEL-015: the account plan whose default models apply to repositories that configure none (free or paid). */
   YOMORAI_PLAN?: string;

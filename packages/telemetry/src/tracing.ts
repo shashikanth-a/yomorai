@@ -12,6 +12,7 @@
  * an export failure never fails a review.
  */
 import { scrub } from './logging.ts';
+import { limitSpanExporter, traceLimitsFromEnv } from './limits.ts';
 
 export type ObservationType = 'span' | 'generation' | 'event' | 'agent' | 'tool' | 'chain' | 'retriever' | 'guardrail' | 'evaluator';
 export type ObservationLevel = 'DEBUG' | 'DEFAULT' | 'WARNING' | 'ERROR';
@@ -337,10 +338,17 @@ export function langfuseExporter(o: LangfuseOptions): SpanExporter {
 }
 
 /**
- * Build an exporter from environment-style settings. Returns null when no
- * destination is configured, which leaves tracing off.
+ * Build an exporter from environment-style settings, with the deployment's
+ * sampling and content limits applied (LIFE-016, LIFE-017, LIFE-018). Returns
+ * null when no destination is configured or `YOMORAI_TRACE_CONTENT` is `none`,
+ * which leaves tracing off.
  */
 export function exporterFromEnv(env: Record<string, string | undefined>, f?: typeof fetch): SpanExporter | null {
+  return limitSpanExporter(destinationFromEnv(env, f), traceLimitsFromEnv(env));
+}
+
+/** The configured destination alone, before limits. */
+function destinationFromEnv(env: Record<string, string | undefined>, f?: typeof fetch): SpanExporter | null {
   if (env.LANGFUSE_PUBLIC_KEY && env.LANGFUSE_SECRET_KEY) {
     return langfuseExporter({
       publicKey: env.LANGFUSE_PUBLIC_KEY,

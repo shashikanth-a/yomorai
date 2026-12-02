@@ -1,7 +1,7 @@
 import { reviewEvents, ReviewEventHub, type ApiHost, type CoordinatorFacade, type Identity, type ScopeUsage } from '@yomorai/api';
 import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type MetadataStore, type PullRequestSnapshot } from '@yomorai/core';
 import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo, type RepositoryDetail, type Review, type TestExportRequest, type TestExportResponse } from '@yomorai/schemas';
-import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
+import { describeTraceLimits, exporterFromEnv, traceLimitsFromEnv, type Logger } from '@yomorai/telemetry';
 import { exportCandidates } from '@yomorai/testgen';
 import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
 import { createSuggestionCache, dashboardUrlOf, publishReviewCheck, publishStatusComment } from './checks.ts';
@@ -212,7 +212,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       },
       { name: 'visual_model', ...model('visual') },
       { name: 'reasoning_model', ...model('reasoning') },
-      { name: 'tracing', ...(exporterFromEnv(s) ? { available: true, detail: 'Trace export is configured.' } : { available: false, detail: 'No trace destination is configured.' }) },
+      { name: 'tracing', ...tracingCapability(s) },
     ];
   }
 
@@ -422,4 +422,13 @@ export function withRequest(host: ApiHost, p: Pick<WorkerHostParts, 'sessions' |
         }
       })()),
   };
+}
+
+/** LIFE-016, LIFE-017, LIFE-018: whether traces leave, with the effective sample rate and content level. */
+export function tracingCapability(s: Record<string, string | undefined>): { available: boolean; detail: string } {
+  const limits = traceLimitsFromEnv(s);
+  const problems = limits.problems.length ? ' ' + limits.problems.join('; ') + '.' : '';
+  if (exporterFromEnv(s)) return { available: true, detail: 'Trace export is configured (' + describeTraceLimits(limits) + ').' + problems };
+  if (limits.content === 'none') return { available: false, detail: 'Trace export is off: YOMORAI_TRACE_CONTENT is none.' + problems };
+  return { available: false, detail: 'No trace destination is configured.' + problems };
 }
