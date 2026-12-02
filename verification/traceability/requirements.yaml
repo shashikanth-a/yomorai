@@ -1554,13 +1554,14 @@ requirements:
     title: A waiting review is visible on the pull request
     capability: github-reporting
     critical: false
-    statement: When a review waits for a maintainer's approval, Yomorai SHALL say so in its single consolidated pull request comment, with the SHA, an Approve link to the review's page in the dashboard, the `/yomorai approve <sha>` command, and a task-list checkbox bound to the full head SHA. Ticking that checkbox (GitHub's `issue_comment` `edited` event, the box going from unticked to ticked) SHALL be an approval command by the event's sender for the SHA the box is bound to, validated exactly like `/yomorai approve <sha>` (live permission, self-approval, exact head); it SHALL be ignored when that SHA is no longer the head, when the comment is not this App's own, and when the edit was made by a bot (the App included). After a refused tick the comment SHALL be shown unticked again and the refusal explained. The check SHALL keep its approve button.
+    statement: When a review waits for a maintainer's approval, Yomorai SHALL say so in its single consolidated pull request comment, with the SHA, an Approve link to the review's dashboard page, the `/yomorai approve <sha>` command, and a checkbox bound to the full SHA. Ticking the checkbox SHALL be that command by the person who ticked it, validated the same way, and only on this App's own comment for the current head. The check SHALL keep its approve button.
     spec: openspec/changes/onboarding/specs/github-reporting/spec.md
     acceptance:
       - A contributor's pull request
       - Approved
       - Approved from the checkbox
-      - Checkbox ticked without permission or for an old commit
+      - Checkbox ticked without permission
+      - Checkbox for an old commit, or an edit that is not a person's tick
     methods:
       - acceptance
       - integration
