@@ -7,9 +7,9 @@ Commit `bbbbbbb` compared with production (base `aaaaaaa`)
 ### ● As intended
 
 - ● [Home › Section \("Map your codebase"\) › content block \(hero\-content\)](https://preview.example.com/) · [production](https://app.example.com/) · [dashboard](https://yomorai.example.workers.dev/acme/atlas/reviews/rev_1/findings/F-001) — The content block \(hero\-content\) moved up about 38 px. Seen on desktop and mobile. Described in the PR: “Adds a short note under the hero's Start mapping and How it works buttons…” It moved by exactly the height of an intended addition, so it follows from it.
-  - **AI assessment:** The pull request may intend this, but the changed files reach no route.
+  - The AI proposed an unintended change, but Yomorai's rules labelled it an intended change.
 - ● [Home › Section \("Map your codebase"\) › text "Free while in beta · No credit card"](https://preview.example.com/#:~:text=Free%20while%20in%20beta%20%C2%B7%20No%20credit%20card) · [dashboard](https://yomorai.example.workers.dev/acme/atlas/reviews/rev_1/findings/F-002) — The text “Free while in beta · No credit card” appears in preview and not in production. Seen on desktop and mobile. Described in the PR: “Adds a short note under the hero's Start mapping and How it works buttons…”
-  - **AI assessment:** The pull request may intend this, but the changed files reach no route.
+  - The AI proposed an unintended change, but Yomorai's rules labelled it an intended change.
 
 <details>
 <summary>Evidence for each viewport</summary>
@@ -44,7 +44,7 @@ Adds a short beta note under the hero buttons.
 - Expected visual change: The home page hero gains one small line of muted text below the buttons on desktop and mobile.
 
 **◌ Uncertainty: medium**
-- 2 reasons about Yomorai's own analysis are left out here; the full review lists them.
+- 4 notes about how this review was analysed are in the dashboard.
 
 What Yomorai couldn't determine from the pull request, for its author to answer:
 
