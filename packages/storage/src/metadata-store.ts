@@ -13,14 +13,17 @@ import {
   NoiseCandidate,
   RepoConfig,
   RepoSettings,
+  ReportSummary,
   Review,
   ReviewReport,
+  StoredReportSummary,
   Scenario,
   SpendEntry,
   StageName,
   TestCandidate,
   UsageEvent,
   YomoraiError,
+  summarizeReport,
   type AuditInput,
   type EvidenceKind,
   type SpendEntryInput,
@@ -28,7 +31,7 @@ import {
 import { canonicalJson, sha256Hex } from '@yomorai/security';
 import { applyMigrations, MIGRATIONS, schemaStatus, type Migration, type SchemaStatus } from './migrations.ts';
 import { EVIDENCE_EXPIRED_PREFIX } from './retention.ts';
-import type { SqlDriver, SqlValue } from './sql.ts';
+import type { SqlDriver, SqlStatement, SqlValue } from './sql.ts';
 
 export interface StorageClock {
   /** Milliseconds since the epoch. */
@@ -152,6 +155,8 @@ const AUDIT_COLUMNS = 'seq, ts, actor_type, actor_id, action, target_json, outco
 const AUDIT_APPEND_ATTEMPTS = 12;
 const AUDIT_BACKOFF_CAP_MS = 250;
 const AUDIT_VERIFY_PAGE = 500;
+/** D1 binds at most 100 parameters per statement: the most ids or keys one read takes. */
+const MAX_SUMMARY_IDS = 100;
 
 const auditHash = (record: Omit<AuditRecord, 'hash'>): Promise<string> => sha256Hex(record.prevHash + canonicalJson(record));
 const spendHash = (entry: Omit<SpendEntry, 'hash'>): Promise<string> => sha256Hex(entry.prevHash + canonicalJson(entry));
@@ -400,16 +405,56 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
 
   async saveReport(report: ReviewReport): Promise<void> {
     const doc = checkWrite(ReviewReport, report, 'review report');
+    // STORE-007: the summary is written by the same statement as the report, so it can never describe another one.
+    const summary: StoredReportSummary = { generatedAt: doc.generatedAt, summary: checkWrite(ReportSummary, summarizeReport(doc), 'report summary') };
     await this.db.run(
-      `INSERT INTO reports (review_id, generated_at, doc) VALUES (?, ?, ?)
-       ON CONFLICT (review_id) DO UPDATE SET generated_at = excluded.generated_at, doc = excluded.doc`,
-      [doc.reviewId, doc.generatedAt, JSON.stringify(doc)],
+      `INSERT INTO reports (review_id, generated_at, doc, summary) VALUES (?, ?, ?, ?)
+       ON CONFLICT (review_id) DO UPDATE SET generated_at = excluded.generated_at, doc = excluded.doc, summary = excluded.summary`,
+      [doc.reviewId, doc.generatedAt, JSON.stringify(doc), JSON.stringify(summary)],
     );
   }
 
   async getReport(reviewId: string): Promise<ReviewReport | null> {
     const rows = await this.db.all<{ doc: string }>('SELECT doc FROM reports WHERE review_id = ?', [reviewId]);
     return rows[0] ? readDoc(ReviewReport, rows[0].doc, 'review report') : null;
+  }
+
+  /**
+   * STORE-007: one query for a page of reviews. A report stored before summaries were kept is read whole once,
+   * summarized with the same function as at write time, and its summary written back for the next list.
+   */
+  async getReportSummaries(reviewIds: readonly string[]): Promise<Map<string, ReportSummary>> {
+    const ids = [...new Set(reviewIds)];
+    const out = new Map<string, ReportSummary>();
+    if (ids.length === 0) return out;
+    if (ids.length > MAX_SUMMARY_IDS) throw new YomoraiError('invalid_input', `at most ${MAX_SUMMARY_IDS} report summaries per read`);
+    // A summary counts only for the report it was made from: one written by an older release, or before the report
+    // was saved again, names another generation and is made again from the report.
+    const rows = await this.db.all<{ review_id: string; summary: string | null; doc: string | null }>(
+      `SELECT review_id, summary, CASE WHEN summary IS NULL OR NOT json_valid(summary) OR json_extract(summary, '$.generatedAt') IS NOT generated_at THEN doc END AS doc
+       FROM reports WHERE review_id IN (${ids.map(() => '?').join(', ')})`,
+      ids,
+    );
+    const backfill: SqlStatement[] = [];
+    for (const row of rows) {
+      if (row.doc === null && row.summary !== null) {
+        out.set(row.review_id, readDoc(StoredReportSummary, row.summary, 'report summary').summary);
+      } else if (row.doc !== null) {
+        const report = readDoc(ReviewReport, row.doc, 'review report');
+        const stored: StoredReportSummary = { generatedAt: report.generatedAt, summary: summarizeReport(report) };
+        out.set(row.review_id, stored.summary);
+        // Only over the report it was made from: a report saved since carries its own summary.
+        backfill.push({ sql: 'UPDATE reports SET summary = ? WHERE review_id = ? AND generated_at = ?', params: [JSON.stringify(stored), row.review_id, report.generatedAt] });
+      }
+    }
+    if (backfill.length > 0) {
+      try {
+        await this.db.batch(backfill);
+      } catch {
+        // The summaries were computed and returned; the next read computes them again.
+      }
+    }
+    return out;
   }
 
   /* ---------------------------------------------------- test candidates */
@@ -1015,6 +1060,15 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   async getState(key: string): Promise<string | null> {
     const rows = await this.db.all<{ value: string }>('SELECT value FROM host_state WHERE key = ?', [key]);
     return rows[0]?.value ?? null;
+  }
+
+  /** Several keys in one read (at most 100); a key with no value is absent from the map. */
+  async getStates(keys: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(keys)];
+    if (unique.length === 0) return new Map();
+    if (unique.length > MAX_SUMMARY_IDS) throw new YomoraiError('invalid_input', `at most ${MAX_SUMMARY_IDS} keys per read`);
+    const rows = await this.db.all<{ key: string; value: string }>(`SELECT key, value FROM host_state WHERE key IN (${unique.map(() => '?').join(', ')})`, unique);
+    return new Map(rows.map((r) => [r.key, r.value]));
   }
 
   async putState(key: string, value: string): Promise<void> {

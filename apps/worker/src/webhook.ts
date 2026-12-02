@@ -106,6 +106,7 @@ const snapshotOf = (pr: Awaited<ReturnType<GitHubPort['getPullRequest']>>): Pull
   baseSha: pr.baseSha,
   baseRef: pr.baseRef,
   author: pr.author,
+  ...(pr.title ? { title: pr.title } : {}),
   isFork: pr.isFork,
   isDraft: pr.isDraft,
   labels: pr.labels,

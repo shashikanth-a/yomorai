@@ -93,6 +93,7 @@ describe('deploy package (scripts/build-deploy.ts)', () => {
     const names = migrationFileNames();
     expect(names[0]).toBe('0001_initial.sql');
     expect(names).toContain('0003_app_credentials.sql');
+    expect(names).toContain('0004_report_summaries.sql');
     expect(names).toEqual([...names].sort());
   });
 

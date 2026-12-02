@@ -295,6 +295,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
         baseSha: pr.baseSha,
         baseRef: pr.baseRef,
         author: pr.author,
+        ...(pr.title ? { title: pr.title } : {}),
         isFork: pr.isFork,
         isDraft: pr.isDraft,
         labels: pr.labels,

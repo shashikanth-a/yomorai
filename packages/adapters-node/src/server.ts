@@ -19,7 +19,7 @@ import {
   type TestExportResponse,
 } from '@yomorai/schemas';
 import { exportCandidates } from '@yomorai/testgen';
-import { readLocalSource, type LocalEngine } from './local.ts';
+import { readLocalSources, type LocalEngine } from './local.ts';
 
 /**
  * The HTTP API on this machine, over a `LocalEngine` (`yomorai serve`). It
@@ -239,6 +239,7 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
       baseSha: pr.baseSha,
       baseRef: pr.baseRef,
       author: pr.author,
+      ...(pr.title ? { title: pr.title } : {}),
       isFork: pr.isFork,
       isDraft: pr.isDraft,
       labels: pr.labels,
@@ -360,7 +361,11 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
       return keyHex ? { keyHex, keyVersion: (await engine.deps.secrets.get('YOMORAI_PROFILE_KEY_VERSION')) ?? 'v1' } : null;
     },
     pullRequest: (name, prNumber) => (name === repository ? pullRequestFor(prNumber) : Promise.resolve(null)),
-    reviewSource: (review) => readLocalSource(engine.store, review.id),
+    reviewSources: (reviews) =>
+      readLocalSources(
+        engine.store,
+        reviews.map((r) => r.id),
+      ),
   };
 
   const api = createApi(host, o.api);

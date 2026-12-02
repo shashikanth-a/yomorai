@@ -6,6 +6,11 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- The dashboard's review lists and repository overview load without reading every stored report or asking GitHub
+  for each row. Schema version 4 stores a summary with each report (`0004_report_summaries.sql`; the deploy command
+  applies it), and a review keeps its pull request's title. API responses carry a `Server-Timing` header with the
+  number and duration of the store, coordinator and GitHub calls they made.
+
 ## [0.0.3]
 
 - A production page that sends Cloudflare Web Analytics (`POST /cdn-cgi/rum`) is compared again. The production guard

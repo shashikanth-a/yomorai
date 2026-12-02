@@ -90,9 +90,16 @@ const COORDINATOR_KEY = (repository: string) => 'coordinator:' + repository;
 const LEDGER_KEY = 'ledger';
 const SOURCE_KEY = (reviewId: string) => 'local-source:' + reviewId;
 
-/** CLI-010: the branch and commit subject recorded with a local review, or null (older reviews, or none recorded). */
-export async function readLocalSource(store: Pick<SqlMetadataStore, 'getState'>, reviewId: string): Promise<LocalSource | null> {
-  const raw = await store.getState(SOURCE_KEY(reviewId));
+/**
+ * CLI-010: the branch and commit subject recorded with each local review, or null (older reviews, or none
+ * recorded). One read for a page of reviews (DASH-011), in the order of `reviewIds`.
+ */
+export async function readLocalSources(store: Pick<SqlMetadataStore, 'getStates'>, reviewIds: readonly string[]): Promise<(LocalSource | null)[]> {
+  const values = await store.getStates(reviewIds.map(SOURCE_KEY));
+  return reviewIds.map((id) => parseLocalSource(values.get(SOURCE_KEY(id)) ?? null));
+}
+
+function parseLocalSource(raw: string | null): LocalSource | null {
   if (raw === null) return null;
   try {
     const parsed = LocalSource.safeParse(JSON.parse(raw));
@@ -196,6 +203,7 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
       baseSha: pr.baseSha,
       baseRef: pr.baseRef,
       author: pr.author,
+      ...(pr.title ? { title: pr.title } : {}),
       isFork: pr.isFork,
       isDraft: pr.isDraft,
       labels: pr.labels,

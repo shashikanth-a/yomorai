@@ -15,6 +15,25 @@ const running = () => {
 };
 
 describe('review target and state machine', () => {
+  it('[DASH-011] a review keeps the title of the event that created it, and a later event of the pull request renames its reviews', () => {
+    const h = harness();
+    const a = h.deliver('d1', 'opened', h.pr(7, 1, { title: 'Round the primary button' }));
+    expect(h.c.getReview(a.reviewId!)!.prTitle).toBe('Round the primary button');
+    const other = h.deliver('d2', 'opened', h.pr(8, 1, { title: 'Another change' }));
+    const b = h.deliver('d3', 'synchronize', h.pr(7, 2, { title: 'Round the primary button' }));
+    h.deliver('d4', 'edited', h.pr(7, 2, { title: 'Rounder buttons' }));
+    expect(h.c.getReview(a.reviewId!)!.prTitle).toBe('Rounder buttons');
+    expect(h.c.getReview(b.reviewId!)!.prTitle).toBe('Rounder buttons');
+    expect(h.c.getReview(other.reviewId!)!.prTitle).toBe('Another change');
+    expect(h.persisted()!.reviews[b.reviewId!]!.prTitle).toBe('Rounder buttons');
+    // An event without a title (a source that does not carry it) changes nothing; nor does a stale one.
+    h.deliver('d5', 'labeled', h.pr(7, 2));
+    h.deliver('d6', 'edited', { ...h.pr(7, 2, { title: 'Old name' }), seq: 0 });
+    expect(h.c.getReview(b.reviewId!)!.prTitle).toBe('Rounder buttons');
+    const untitled = h.deliver('d7', 'opened', h.pr(9, 1));
+    expect('prTitle' in h.c.getReview(untitled.reviewId!)!).toBe(false);
+  });
+
   it('[LIFE-001] binds a review to repository, PR, base and head, and a new head creates a new review', () => {
     const h = harness();
     const a = h.deliver('d1', 'opened', h.pr(7, 1));

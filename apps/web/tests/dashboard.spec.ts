@@ -177,6 +177,30 @@ test.describe('repositories and reviews', () => {
     await expect(row.first()).toContainText(usd(s.costUsd));
   });
 
+  test('[DASH-011] the review list costs as many store reads for every review as for one, and its title asks GitHub nothing; Server-Timing says so', async ({ page }) => {
+    const b = be('visual');
+    const timing = async (path: string): Promise<Record<string, number>> => {
+      const res = await fetch(b.url + path, { headers: { authorization: 'Bearer ' + b.token } });
+      expect(res.status).toBe(200);
+      const header = res.headers.get('server-timing') ?? '';
+      return Object.fromEntries([...header.matchAll(/([a-z]+);desc="(\d+) calls?"/g)].map((m) => [m[1]!, Number(m[2])]));
+    };
+    const one = await timing('/api/repos/larkspur/shop/reviews?limit=1');
+    const all = await timing('/api/repos/larkspur/shop/reviews?limit=100');
+    expect(all.store).toBe(one.store);
+    // The schema check, the reviews, their report summaries and their local sources.
+    expect(all.store).toBeLessThanOrEqual(4);
+    expect(all.github).toBe(0);
+
+    const { body } = await api<ApiPage<ReviewSummary>>('visual', '/api/repos/larkspur/shop/reviews');
+    const listed = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/repos/larkspur/shop/reviews');
+    await open(page, 'visual', R + '/reviews');
+    expect(await (await listed).headerValue('server-timing')).toMatch(/^store;desc="\d+ calls?";dur=/);
+    const row = page.getByTestId('review-row');
+    await expect(row).toHaveCount(body.items.length);
+    await expect(row.first()).toContainText(body.items[0]!.prTitle!);
+  });
+
   test('[DASH-003] the review detail shows stages, intent, findings grouped by severity and category, coverage and cost', async ({ page }) => {
     const b = be('visual');
     const { body: d } = await api<ReviewDetail>('visual', '/api/reviews/' + b.reviewId);

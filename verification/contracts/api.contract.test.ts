@@ -29,6 +29,7 @@ import {
   type Review,
   type ReviewDetail,
   type ReviewEvent,
+  type ReviewReport,
   type ReviewSummary,
   type StartReviewResponse,
   type TestCandidate,
@@ -37,6 +38,7 @@ import {
   MemoryEntry,
   SPEND_NOTICE,
   SpendView,
+  summarizeReport,
 } from '@yomorai/schemas';
 import { generateKeyHex, sha256Hex } from '@yomorai/security';
 import { MemoryBlobStore, MIGRATIONS, putVerified, readTar, SqlMetadataStore, type MemoryBlobObject } from '@yomorai/storage';
@@ -961,6 +963,179 @@ describe('API contract: operations', () => {
     const allowed = await open.request('http://yomorai.test/api/me', { headers: { 'x-test-user': 'maint-mia', origin: 'https://dash.example' } });
     expect(allowed.headers.get('access-control-allow-origin')).toBe('https://dash.example');
     expect((await open.request('http://yomorai.test/api/me', { method: 'OPTIONS', headers: { origin: 'https://dash.example', 'access-control-request-method': 'GET' } })).status).toBe(204);
+  });
+});
+
+/** `Server-Timing` of a response as `{ channel: calls }`. */
+const timingOf = (res: Response): Record<string, number> => {
+  const header = res.headers.get('server-timing') ?? '';
+  return Object.fromEntries(
+    header
+      .split(',')
+      .filter((part) => part.trim() !== '')
+      .map((part) => {
+        const [name, ...params] = part.trim().split(';');
+        const desc = params.find((p) => p.startsWith('desc=')) ?? 'desc="0 calls"';
+        return [name!, Number(/"(\d+) call/.exec(desc)?.[1] ?? NaN)];
+      }),
+  );
+};
+
+/** Counts the SQL statements the store runs while `run` runs. */
+async function statementsDuring(w: World, run: () => Promise<unknown>): Promise<string[]> {
+  const seen: string[] = [];
+  const { all, run: exec, batch } = w.driver;
+  w.driver.all = async <T>(sql: string, params?: readonly (string | number | null)[]): Promise<T[]> => (seen.push(sql), all.call(w.driver, sql, params) as Promise<T[]>);
+  w.driver.run = async (sql, params) => (seen.push(sql), exec.call(w.driver, sql, params));
+  w.driver.batch = async (statements) => (seen.push(...statements.map((s) => s.sql)), batch.call(w.driver, statements));
+  try {
+    await run();
+  } finally {
+    Object.assign(w.driver, { all, run: exec, batch });
+  }
+  return seen;
+}
+
+/** `n` pull requests, each with one review that has a stored title and a stored report, newest last. */
+async function titledReviews(w: World, n: number, firstPr = 100): Promise<{ ids: string[]; reports: Map<string, ReviewReport> }> {
+  const ids: string[] = [];
+  const reports = new Map<string, ReviewReport>();
+  for (let i = 0; i < n; i++) {
+    w.clock.advance(1000);
+    const pr = firstPr + i;
+    const r = w.coordinator.handlePullRequestEvent({ deliveryId: 'list-' + pr, action: 'opened', pr: snapshot(pr, pr, 1000 + pr, { title: 'Change number ' + pr }) });
+    const review = w.coordinator.getReview(r.reviewId!)!;
+    const findings = Array.from({ length: (i % 4) + 1 }, (_, k) =>
+      sampleFinding({ id: 'F-' + k, classification: k % 2 === 0 ? 'confirmed_regression' : 'intended_change', evidenceCompleteness: (k + 1) / 4 }),
+    );
+    const report = sampleReport({ reviewId: review.id, target: review.target, findings, conclusion: i % 2 === 0 ? 'failure' : 'success', costUsd: i / 100 });
+    await w.store.saveReport(report);
+    reports.set(review.id, report);
+    ids.push(review.id);
+  }
+  await w.settled();
+  return { ids: ids.reverse(), reports };
+}
+
+describe('API contract: bounded reads (DASH-011, STORE-007)', () => {
+  it('[DASH-011, STORE-007] 25 reviews are listed with three store reads and no GitHub call, showing what their reports say', async () => {
+    const { ids, reports } = await titledReviews(w, 25);
+    const lookups: number[] = [];
+    const pullRequest = w.host.pullRequest!;
+    w.host.pullRequest = async (repository, prNumber) => (lookups.push(prNumber), pullRequest(repository, prNumber));
+
+    let res!: Response;
+    const statements = await statementsDuring(w, async () => {
+      res = await w.call('maint-mia', 'GET', '/api/repos/acme/shop/reviews?limit=25');
+    });
+    expect(res.status).toBe(200);
+    const page = await json<Page<ReviewSummary>>(res);
+    expect(page.items.map((r) => r.id)).toEqual(ids);
+    for (const item of page.items) {
+      const s = summarizeReport(reports.get(item.id)!);
+      expect(item).toMatchObject({ prTitle: 'Change number ' + item.prNumber, conclusion: s.conclusion, findings: s.findings, evidenceCompleteness: s.evidenceCompleteness, costUsd: s.costUsd });
+    }
+    const timing = timingOf(res);
+    // The schema check, the page of reviews and the summaries of their reports.
+    expect(timing.store).toBeLessThanOrEqual(3);
+    expect(timing.github).toBe(0);
+    expect(lookups).toEqual([]);
+    expect(statements.filter((sql) => /\bFROM reports\b/.test(sql) && !/summary/.test(sql))).toEqual([]);
+
+    // The same number of statements for one review as for 25.
+    const one = await statementsDuring(w, () => w.call('maint-mia', 'GET', '/api/repos/acme/shop/reviews?limit=1'));
+    expect(statements.length).toBe(one.length);
+  });
+
+  it('[DASH-011] reviews stored without a title ask GitHub once per pull request, not once per review', async () => {
+    // Three reviews of pull request 7 (no title kept, as before this release) and one of pull request 8.
+    for (const head of [2, 3]) {
+      w.clock.advance(1000);
+      w.coordinator.handlePullRequestEvent({ deliveryId: 'u-' + head, action: 'synchronize', pr: snapshot(7, head, 10 + head) });
+    }
+    w.clock.advance(1000);
+    w.coordinator.handlePullRequestEvent({ deliveryId: 'u-8', action: 'opened', pr: snapshot(8, 1, 20) });
+    await w.settled();
+    const lookups: number[] = [];
+    const pullRequest = w.host.pullRequest!;
+    w.host.pullRequest = async (repository, prNumber) => (lookups.push(prNumber), pullRequest(repository, prNumber));
+    // A fresh API: nothing cached from an earlier request.
+    const api = createApi(w.host);
+    const res = await api.request('http://yomorai.test/api/repos/acme/shop/reviews', { headers: { 'x-test-user': 'maint-mia' } });
+    const page = await json<Page<ReviewSummary>>(res);
+    expect(page.items).toHaveLength(4);
+    expect(page.items.every((r) => r.prTitle === 'Round the primary button')).toBe(true);
+    expect(lookups.sort()).toEqual([7, 8]);
+    expect(timingOf(res).github).toBe(2);
+  });
+
+  it('[STORE-007, DASH-011] a report stored before summaries were kept is listed with the same values, and its summary is stored by that read', async () => {
+    const { finding } = await withResults(w);
+    await w.driver.run('UPDATE reports SET summary = NULL');
+    const res = await w.call('maint-mia', 'GET', '/api/repos/acme/shop/reviews?pr=7');
+    const [item] = (await json<Page<ReviewSummary>>(res)).items;
+    expect(item).toMatchObject({
+      conclusion: 'neutral',
+      findings: { intended_change: 0, confirmed_regression: 0, unintended_change: 1, environmental_difference: 0, inconclusive: 0 },
+      evidenceCompleteness: finding.evidenceCompleteness,
+      costUsd: 0.12,
+    });
+    const [row] = await w.driver.all<{ summary: string | null }>('SELECT summary FROM reports WHERE review_id = ?', [w.reviewId]);
+    expect(JSON.parse(row!.summary!).summary).toEqual(summarizeReport((await w.store.getReport(w.reviewId))!));
+    // The review page and the list agree.
+    const detail = await json<ReviewDetail>(await w.call('maint-mia', 'GET', '/api/reviews/' + w.reviewId));
+    expect(detail.summary).toEqual(item);
+  });
+
+  it('[DASH-011] /api/repos and /api/me read repositories six at a time, in the order the host lists them, and ask GitHub nothing for titled reviews', async () => {
+    const names = Array.from({ length: 14 }, (_, i) => 'acme/r' + String(i).padStart(2, '0'));
+    for (const [i, name] of names.entries()) {
+      if (i % 2 === 1) continue;
+      const r = await w.host.coordinator(name).requestReview({ pr: snapshot(i + 1, i + 1, 1, { title: 'Title ' + i }), actor: 'dev-ada', permission: 'write', trigger: 'api' });
+      expect(r.ok).toBe(true);
+    }
+    await w.settled();
+    let inFlight = 0;
+    let most = 0;
+    const asked: string[] = [];
+    w.host.repositories = async () => names;
+    w.host.permissionFor = async (_identity, repository) => {
+      asked.push(repository);
+      most = Math.max(most, ++inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      inFlight--;
+      return repository.endsWith('13') ? 'none' : 'read';
+    };
+    const lookups: number[] = [];
+    w.host.pullRequest = async () => (lookups.push(0), null);
+
+    const res = await w.call('reader-rae', 'GET', '/api/repos');
+    const repos = await json<RepositorySummary[]>(res);
+    expect(repos.map((r) => r.repository)).toEqual(names.slice(0, 13));
+    expect(repos.filter((r) => r.lastReview !== null).map((r) => r.lastReview!.prTitle)).toEqual(['Title 0', 'Title 2', 'Title 4', 'Title 6', 'Title 8', 'Title 10', 'Title 12']);
+    expect(asked.sort()).toEqual([...names].sort());
+    expect(most).toBe(6);
+    expect(lookups).toEqual([]);
+    const timing = timingOf(res);
+    expect(timing.github).toBe(0);
+    expect(timing.permission).toBe(names.length + 1);
+
+    inFlight = 0;
+    most = 0;
+    const me = await json<MeResponse>(await w.call('reader-rae', 'GET', '/api/me'));
+    expect(me.repositories.map((r) => r.repository)).toEqual(names.slice(0, 13));
+    expect(most).toBe(6);
+  });
+
+  it('[DASH-011] Server-Timing names channels and counts only: no repository, user or value', async () => {
+    await withResults(w);
+    for (const path of ['/api/me', '/api/repos', '/api/repos/acme/shop/reviews', '/api/reviews/' + w.reviewId]) {
+      const res = await w.call('maint-mia', 'GET', path);
+      const header = res.headers.get('server-timing') ?? '';
+      expect(header).toMatch(/^store;desc="\d+ calls?";dur=[\d.]+(, [a-z]+;desc="\d+ calls?";dur=[\d.]+)*$/);
+      for (const secret of ['acme', 'shop', 'maint-mia', w.reviewId]) expect(header).not.toContain(secret);
+    }
+    expect((await w.call(null, 'GET', '/healthz')).headers.get('server-timing')).toBeNull();
   });
 });
 

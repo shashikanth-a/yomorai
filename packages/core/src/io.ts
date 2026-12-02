@@ -27,6 +27,7 @@ import type {
   Permission,
   PullRequestInfo,
   RepoConfig,
+  ReportSummary,
   ResourceTiming,
   Review,
   ReviewReport,
@@ -129,6 +130,11 @@ export interface MetadataStore extends StageResultStore {
   listFindings(reviewId: string): Promise<Finding[]>;
   saveReport(report: ReviewReport): Promise<void>;
   getReport(reviewId: string): Promise<ReviewReport | null>;
+  /**
+   * STORE-007: the summaries of the reports of these reviews, in one read; a review without a report is absent.
+   * At most 100 ids per call.
+   */
+  getReportSummaries(reviewIds: readonly string[]): Promise<Map<string, ReportSummary>>;
 
   saveTestCandidates(candidates: TestCandidate[]): Promise<void>;
   getTestCandidate(id: string): Promise<TestCandidate | null>;
@@ -182,6 +188,8 @@ export interface MetadataStore extends StageResultStore {
 
   /** Opaque host state (coordinator and ledger snapshots for hosts without their own durable storage). */
   getState(key: string): Promise<string | null>;
+  /** Several keys in one read (at most 100); a key with no value is absent from the map. */
+  getStates(keys: readonly string[]): Promise<Map<string, string>>;
   putState(key: string, value: string): Promise<void>;
 }
 

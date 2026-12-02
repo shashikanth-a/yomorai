@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { RepoConfig, YomoraiError } from '@yomorai/schemas';
+import { RepoConfig, summarizeReport, YomoraiError } from '@yomorai/schemas';
 import { canonicalJson, sha256Hex } from '@yomorai/security';
 import { nodeSqliteDriver, type NodeSqliteDriver } from '../../adapters-node/src/storage/sqlite.ts';
 import { sampleConfig } from '../../schemas/src/testing.ts';
 import { SqlMetadataStore } from './metadata-store.ts';
 import type { SqlDriver } from './sql.ts';
-import { sampleCandidate, sampleEvidence, sampleReview, T0, T0_MS } from './testing.ts';
+import { sampleCandidate, sampleEvidence, sampleFinding, sampleReport, sampleReview, T0, T0_MS } from './testing.ts';
 
 const codeOf = async (p: Promise<unknown>): Promise<string> =>
   p.then(
@@ -176,5 +176,66 @@ describe('SqlMetadataStore', () => {
   it('[AUDIT-002] an audit record cannot be appended before the schema exists', async () => {
     const empty = new SqlMetadataStore(nodeSqliteDriver(':memory:'), { clock });
     await expect(empty.appendAudit({ actor: { type: 'system', id: 'x' }, action: 'config_changed', target: {}, outcome: 'success', reason: 'x' })).rejects.toThrow();
+  });
+  it('[STORE-007] a report is stored with its summary, and a page of summaries is one query', async () => {
+    const findings = [
+      sampleFinding({ id: 'F-1', classification: 'confirmed_regression', evidenceCompleteness: 0.5 }),
+      sampleFinding({ id: 'F-2', classification: 'confirmed_regression', evidenceCompleteness: 1 }),
+      sampleFinding({ id: 'F-3', classification: 'inconclusive', evidenceCompleteness: 0.25 }),
+    ];
+    const reports = [
+      sampleReport({ reviewId: 'rev-1', findings, conclusion: 'failure', costUsd: 0.125 }),
+      sampleReport({ reviewId: 'rev-2', findings: [], evidenceGaps: [], conclusion: 'success', costUsd: null }),
+    ];
+    for (const r of reports) await store.saveReport(r);
+    // Written by the statement that wrote the report.
+    const stored = await driver.all<{ review_id: string; summary: string | null }>('SELECT review_id, summary FROM reports ORDER BY review_id');
+    expect(stored.map((r) => [r.review_id, JSON.parse(r.summary ?? 'null')])).toEqual(reports.map((r) => [r.reviewId, { generatedAt: r.generatedAt, summary: summarizeReport(r) }]));
+    const statements: string[] = [];
+    const all = driver.all.bind(driver);
+    driver.all = async (sql, params) => {
+      statements.push(sql);
+      return all(sql, params);
+    };
+    const summaries = await store.getReportSummaries(['rev-1', 'rev-2', 'rev-none', 'rev-1']);
+    expect(statements).toHaveLength(1);
+    expect([...summaries.keys()].sort()).toEqual(['rev-1', 'rev-2']);
+    expect(summaries.get('rev-1')).toEqual(summarizeReport(reports[0]!));
+    expect(summaries.get('rev-1')).toEqual({
+      conclusion: 'failure',
+      findings: { intended_change: 0, confirmed_regression: 2, unintended_change: 0, environmental_difference: 0, inconclusive: 1 },
+      evidenceCompleteness: (0.5 + 1 + 0.25) / 3,
+      costUsd: 0.125,
+    });
+    expect(summaries.get('rev-2')).toEqual({ conclusion: 'success', findings: summarizeReport(reports[1]!).findings, evidenceCompleteness: 1, costUsd: null });
+    expect(await store.getReportSummaries([])).toEqual(new Map());
+    expect(await codeOf(store.getReportSummaries(Array.from({ length: 101 }, (_, i) => 'rev-' + i)))).toBe('invalid_input');
+  });
+
+  it('[STORE-007] a report stored without a summary, or with one made from another generation, is summarized from the report and stored', async () => {
+    const report = sampleReport({ reviewId: 'rev-old', findings: [sampleFinding({ classification: 'intended_change' })], evidenceGaps: [] });
+    await store.saveReport(report);
+    // As a release before schema version 4 left it, and as an older release saving the report again leaves it.
+    await driver.run('UPDATE reports SET summary = NULL WHERE review_id = ?', ['rev-old']);
+    expect((await store.getReportSummaries(['rev-old'])).get('rev-old')).toEqual(summarizeReport(report));
+    const [row] = await driver.all<{ summary: string | null }>('SELECT summary FROM reports WHERE review_id = ?', ['rev-old']);
+    expect(JSON.parse(row!.summary!)).toEqual({ generatedAt: report.generatedAt, summary: summarizeReport(report) });
+
+    const regenerated = sampleReport({ ...report, generatedAt: iso(T0_MS + 60_000), findings: [sampleFinding({ classification: 'confirmed_regression' })] });
+    await driver.run('UPDATE reports SET doc = ?, generated_at = ? WHERE review_id = ?', [JSON.stringify(regenerated), regenerated.generatedAt, 'rev-old']);
+    expect((await store.getReportSummaries(['rev-old'])).get('rev-old')).toEqual(summarizeReport(regenerated));
+    await driver.run("UPDATE reports SET summary = '{not json' WHERE review_id = ?", ['rev-old']);
+    expect((await store.getReportSummaries(['rev-old'])).get('rev-old')).toEqual(summarizeReport(regenerated));
+
+    // Written back: the next read takes the summary and not the report.
+    const docs: (string | null)[] = [];
+    const all = driver.all.bind(driver);
+    driver.all = async <T>(sql: string, params?: readonly (string | number | null)[]) => {
+      const rows = await all<T>(sql, params);
+      for (const r of rows as { doc?: string | null }[]) docs.push(r.doc ?? null);
+      return rows;
+    };
+    expect((await store.getReportSummaries(['rev-old'])).get('rev-old')).toEqual(summarizeReport(regenerated));
+    expect(docs).toEqual([null]);
   });
 });

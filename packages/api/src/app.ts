@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { stringify as toYaml } from 'yaml';
-import { DEFAULT_PRICES, iso, monthKey, priceBook, readSpendView, unitPrice, validateConfig, type ApiTokenRecord } from '@yomorai/core';
+import { DEFAULT_PRICES, iso, monthKey, priceBook, readSpendView, unitPrice, validateConfig, type ApiTokenRecord, type MetadataStore } from '@yomorai/core';
 import { acceptNoiseCandidate, dismissNoiseCandidate, rememberFinding, removeMemoryEntry, renewMemoryEntry, setPrecapture } from '@yomorai/engine';
 import { z } from 'zod';
 import {
@@ -19,7 +19,6 @@ import {
   type ApiError,
   type ApiTokenView,
   type ApproveResponse,
-  type AuditInput,
   type AuthProfileView,
   type ConfigResponse,
   type CreateTokenResponse,
@@ -46,11 +45,13 @@ import {
   type TestCandidate,
   type UsageResponse,
   type ValidateConfigResponse,
+  summarizeReport,
 } from '@yomorai/schemas';
 import { encryptBlob, profileAad, sha256Hex, toHex } from '@yomorai/security';
 import { evidenceExpiredAt, exportReview, readVerified, type ReviewDocumentReader } from '@yomorai/storage';
 import { decide } from '@yomorai/testgen';
 import type { ApiHost, Identity, StoredConfig } from './host.ts';
+import { measuredIo, ServerTiming } from './timing.ts';
 
 /**
  * The HTTP API (packages/schemas/src/api.ts). One implementation for every
@@ -96,7 +97,14 @@ interface Access {
   canApprove: boolean;
 }
 
-type Vars = { Variables: { identity: Identity } };
+/** The store and host as one request uses them: every call is counted for its `Server-Timing` header (DASH-011). */
+interface Io {
+  host: ApiHost;
+  store: MetadataStore;
+  documents: MetadataStore & Partial<ReviewDocumentReader>;
+}
+
+type Vars = { Variables: { identity: Identity; io: Io; timing: ServerTiming } };
 type Ctx = Context<Vars>;
 
 const STATUS: Partial<Record<ErrorCode, number>> = {
@@ -135,6 +143,8 @@ const SECRET_KEY = /^(api[-_]?key|password|passwd|passphrase|secret|client[-_]?s
 const CONTENT_CSP = "default-src 'none'; sandbox";
 const API_CSP = "default-src 'none'; frame-ancestors 'none'";
 const MAX_DIFF_FILES = 20;
+/** DASH-011: repositories whose permission and summary are read at the same time for `/api/me` and `/api/repos`. */
+const REPOSITORY_CONCURRENCY = 6;
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
@@ -180,18 +190,23 @@ function routeMatches(pattern: string, route: string): boolean {
   return a.length === b.length;
 }
 
-export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
+export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   const app = new Hono<Vars>();
-  const { store, blobs, clock } = host;
+  const { blobs, clock } = baseHost;
   const corsOrigins = new Set(options.cors?.origins ?? []);
   const heartbeatMs = options.heartbeatMs ?? 15_000;
   const maxBody = options.maxBodyBytes ?? 1024 * 1024;
   const now = () => iso(clock.now());
-  const documents = store as typeof store & Partial<ReviewDocumentReader>;
 
-  const audit = async (record: AuditInput): Promise<void> => {
-    await store.appendAudit(record);
-  };
+  /* ------------------------------------------------- per-request access */
+
+  app.use('*', async (c, next) => {
+    const timing = new ServerTiming();
+    const io = measuredIo(baseHost, timing);
+    c.set('timing', timing);
+    c.set('io', { ...io, documents: io.store as Io['documents'] });
+    await next();
+  });
 
   /* ------------------------------------------------------------ errors */
 
@@ -204,7 +219,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
       if (status < 500 || status === 503) return errorResponse(c, status, error.toJSON());
     }
     // The detail goes to the log; the caller gets nothing that describes the inside of the deployment.
-    host.logger.error('api_request_failed', {
+    baseHost.logger.error('api_request_failed', {
       method: c.req.method,
       path: new URL(c.req.url).pathname,
       error: error instanceof Error ? error.name + ': ' + error.message : String(error),
@@ -248,6 +263,9 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     if (new URL(c.req.url).protocol === 'https:') extra['strict-transport-security'] = 'max-age=31536000; includeSubDomains';
     if (!c.res.headers.has('content-security-policy')) extra['content-security-policy'] = API_CSP;
     if (!c.res.headers.has('cache-control')) extra['cache-control'] = 'no-store';
+    // DASH-011: counts and durations of the store, GitHub and coordinator calls this request made.
+    const timing = c.get('timing') as ServerTiming | undefined;
+    if (timing && new URL(c.req.url).pathname.startsWith('/api/')) extra['server-timing'] = timing.header();
     if (allowed) {
       extra['access-control-allow-origin'] = origin;
       extra['access-control-allow-credentials'] = 'true';
@@ -267,13 +285,13 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* ------------------------------------------------------------- health */
 
   app.get('/healthz', async (c) => {
-    const schema = await store.schemaStatus();
+    const schema = await c.var.io.store.schemaStatus();
     return c.json({ ok: true as const, schema });
   });
 
   /** DEPLOYOPS-005: nothing is served or processed while the schema is behind. */
-  const schemaGuard = async (_c: Ctx, next: () => Promise<void>) => {
-    const status = await store.schemaStatus();
+  const schemaGuard = async (c: Ctx, next: () => Promise<void>) => {
+    const status = await c.var.io.store.schemaStatus();
     if (!status.upToDate) {
       throw new HttpError(503, 'schema_out_of_date', 'The database schema is at version ' + status.current + ' but this release needs ' + status.expected + '. Apply the migrations and try again.', {
         current: status.current,
@@ -287,7 +305,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
 
   /* ----------------------------------------------------- authentication */
 
-  async function tokenIdentity(request: Request): Promise<Identity | null> {
+  async function tokenIdentity({ store }: Io, request: Request): Promise<Identity | null> {
     const header = request.headers.get('authorization') ?? '';
     const m = /^Bearer\s+(yom_[A-Za-z0-9]{20,200})$/.exec(header.trim());
     if (!m) return null;
@@ -298,7 +316,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   }
 
   app.use('/api/*', async (c, next) => {
-    const identity = (await host.authenticate(c.req.raw)) ?? (await tokenIdentity(c.req.raw));
+    const identity = (await c.var.io.host.authenticate(c.req.raw)) ?? (await tokenIdentity(c.var.io, c.req.raw));
     if (!identity) {
       return errorResponse(c, 401, { code: 'not_authorized', message: 'Sign in, or send an API token in the Authorization header.', retryable: false });
     }
@@ -328,6 +346,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
    * it against what the route needs. Runs on every call.
    */
   async function access(c: Ctx, repository: string, need: Need): Promise<Access> {
+    const { host } = c.var.io;
     const identity = c.get('identity');
     const facade = host.coordinator(repository);
     let permission: Permission;
@@ -361,6 +380,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   };
 
   async function reviewAccess(c: Ctx, need: Need): Promise<{ review: Review; access: Access }> {
+    const { store, host } = c.var.io;
     const id = c.req.param('id') ?? '';
     const stored = await store.getReview(id);
     if (!stored) {
@@ -402,7 +422,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
 
   const titles = new Map<string, { at: number; pr: PullRequestInfo | null }>();
   /** Pull-request data from the host, remembered for a few seconds so a list does not ask once per row. */
-  async function pullRequest(repository: string, prNumber: number): Promise<PullRequestInfo | null> {
+  async function pullRequest({ host }: Io, repository: string, prNumber: number): Promise<PullRequestInfo | null> {
     if (!host.pullRequest) return null;
     const key = repository + '#' + prNumber;
     const hit = titles.get(key);
@@ -411,51 +431,53 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     try {
       pr = await host.pullRequest(repository, prNumber);
     } catch (error) {
-      host.logger.warn('pull_request_lookup_failed', { repository, prNumber, error: error instanceof Error ? error.message : String(error) });
+      baseHost.logger.warn('pull_request_lookup_failed', { repository, prNumber, error: error instanceof Error ? error.message : String(error) });
     }
     if (titles.size > 500) titles.clear();
     titles.set(key, { at: clock.now(), pr });
     return pr;
   }
 
-  function completenessOf(report: ReviewReport): number | null {
-    if (report.findings.length > 0) return report.findings.reduce((sum, f) => sum + f.evidenceCompleteness, 0) / report.findings.length;
-    return report.evidenceGaps.length === 0 ? 1 : null;
-  }
-
-  async function summarize(review: Review, a: Access, config: StoredConfig | null, withTitle: boolean): Promise<ReviewSummary> {
-    const report = await store.getReport(review.id);
-    let findings: ReviewSummary['findings'] = null;
-    if (report) {
-      findings = { intended_change: 0, confirmed_regression: 0, unintended_change: 0, environmental_difference: 0, inconclusive: 0 };
-      for (const f of report.findings) findings[f.classification]++;
-    }
-    const pr = withTitle ? await pullRequest(a.repository, review.target.prNumber) : null;
+  /**
+   * DASH-011: the list rows of these reviews with a constant number of store reads: one for the summaries of their
+   * reports (STORE-007), whatever the number of reviews. GitHub is asked only for a review that has no stored title,
+   * once per pull request. `report` is the report of a single review when the caller has read it already.
+   */
+  async function summarize(io: Io, reviews: readonly Review[], a: Access, config: StoredConfig | null, report?: ReviewReport | null): Promise<ReviewSummary[]> {
+    if (reviews.length === 0) return [];
+    const reports = report !== undefined ? new Map(report ? [[reviews[0]!.id, summarizeReport(report)]] : []) : await io.store.getReportSummaries(reviews.map((r) => r.id));
+    const untitled = [...new Set(reviews.filter((r) => !r.prTitle).map((r) => r.target.prNumber))];
+    const prs = new Map(await mapLimit(untitled, 6, async (n) => [n, await pullRequest(io, a.repository, n)] as const));
     // CLI-010: a local review has no pull request; its branch and commit subject name it instead.
-    const source = host.reviewSource ? await host.reviewSource(review) : null;
+    const sources = io.host.reviewSources ? await io.host.reviewSources(reviews) : reviews.map(() => null);
     const selfApproval = config?.config.trust.allowSelfApproval ?? false;
-    return {
-      id: review.id,
-      repository: review.target.repository,
-      prNumber: review.target.prNumber,
-      prTitle: pr?.title || source?.subject || null,
-      branch: source?.branch ?? null,
-      author: review.author,
-      headSha: review.target.headSha,
-      baseSha: review.target.baseSha,
-      state: review.state,
-      createdAt: review.createdAt,
-      updatedAt: review.updatedAt,
-      partial: review.partial,
-      conclusion: report?.conclusion ?? null,
-      findings,
-      evidenceCompleteness: report ? completenessOf(report) : null,
-      costUsd: report?.costUsd ?? null,
-      canApprove: review.state === 'pending_approval' && a.canApprove && (selfApproval || review.author !== a.identity.login),
-    };
+    return reviews.map((review, i) => {
+      const summary = reports.get(review.id) ?? null;
+      const source = sources[i] ?? null;
+      return {
+        id: review.id,
+        repository: review.target.repository,
+        prNumber: review.target.prNumber,
+        prTitle: review.prTitle || prs.get(review.target.prNumber)?.title || source?.subject || null,
+        branch: source?.branch ?? null,
+        author: review.author,
+        headSha: review.target.headSha,
+        baseSha: review.target.baseSha,
+        state: review.state,
+        createdAt: review.createdAt,
+        updatedAt: review.updatedAt,
+        partial: review.partial,
+        conclusion: summary?.conclusion ?? null,
+        findings: summary ? { ...summary.findings } : null,
+        evidenceCompleteness: summary ? summary.evidenceCompleteness : null,
+        costUsd: summary?.costUsd ?? null,
+        canApprove: review.state === 'pending_approval' && a.canApprove && (selfApproval || review.author !== a.identity.login),
+      };
+    });
   }
 
-  async function repositorySummary(a: Access): Promise<RepositorySummary> {
+  async function repositorySummary(io: Io, a: Access): Promise<RepositorySummary> {
+    const { store, host } = io;
     const config = await host.loadConfig(a.repository);
     const month = monthKey(clock.now());
     const [page, live, usage, ledger] = await Promise.all([
@@ -470,7 +492,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
       repository: a.repository,
       configured: config !== null,
       permission: a.permission,
-      lastReview: latest ? await summarize(latest, a, config, true) : null,
+      lastReview: latest ? ((await summarize(io, [latest], a, config))[0] ?? null) : null,
       awaitingApproval: live.filter((r) => r.state === 'pending_approval').length,
       monthSpendUsd: scope ? scope.committedUsd + scope.reservedUsd : usage.totalUsd,
       monthBudgetUsd: config ? config.config.budgets.perRepositoryMonthlyUsd : null,
@@ -497,7 +519,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     contentUrl: '/api/evidence/' + encodeURIComponent(item.id) + '/content',
   });
 
-  async function intentOf(reviewId: string, report: ReviewReport | null): Promise<IntentRecord | null> {
+  async function intentOf({ documents }: Io, reviewId: string, report: ReviewReport | null): Promise<IntentRecord | null> {
     return (documents.getIntent ? await documents.getIntent(reviewId) : null) ?? report?.intent ?? null;
   }
 
@@ -538,17 +560,24 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
 
   /* ----------------------------------------------------------------- me */
 
-  app.get('/api/me', async (c) => {
+  /** Repositories the caller can read, checked a few at a time (DASH-011), in the order the host listed them. */
+  async function readable<T>(c: Ctx, need: Need, then: (a: Access) => Promise<T>): Promise<T[]> {
     const identity = c.get('identity');
-    const names = identity.via === 'token' ? [identity.tokenRepository!] : await host.repositories(identity);
-    const repositories: MeResponse['repositories'] = [];
-    for (const repository of names) {
-      const a = await access(c, repository, { level: 'read', scope: identity.via === 'token' ? (((identity.tokenScopes ?? [])[0] as Scope | undefined) ?? 'read') : 'read' }).catch((error) => {
+    const names = identity.via === 'token' ? [identity.tokenRepository!] : await c.var.io.host.repositories(identity);
+    const rows = await mapLimit(names, REPOSITORY_CONCURRENCY, async (repository): Promise<{ value: T } | null> => {
+      const a = await access(c, repository, need).catch((error) => {
         if (error instanceof HttpError && (error.status === 404 || error.status === 403)) return null;
         throw error;
       });
-      if (a) repositories.push({ repository, permission: a.permission, canApprove: a.canApprove });
-    }
+      return a ? { value: await then(a) } : null;
+    });
+    return rows.flatMap((r) => (r === null ? [] : [r.value]));
+  }
+
+  app.get('/api/me', async (c) => {
+    const identity = c.get('identity');
+    const need: Need = { level: 'read', scope: identity.via === 'token' ? (((identity.tokenScopes ?? [])[0] as Scope | undefined) ?? 'read') : 'read' };
+    const repositories: MeResponse['repositories'] = await readable(c, need, async (a) => ({ repository: a.repository, permission: a.permission, canApprove: a.canApprove }));
     const response: MeResponse = { user: { login: identity.login, avatarUrl: identity.avatarUrl }, via: identity.via, repositories };
     return c.json(response);
   });
@@ -556,22 +585,14 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* -------------------------------------------------------- repositories */
 
   app.get('/api/repos', async (c) => {
-    const identity = c.get('identity');
-    const names = identity.via === 'token' ? [identity.tokenRepository!] : await host.repositories(identity);
-    const out: RepositorySummary[] = [];
-    for (const repository of names) {
-      const a = await access(c, repository, READ).catch((error) => {
-        if (error instanceof HttpError && (error.status === 404 || error.status === 403)) return null;
-        throw error;
-      });
-      if (a) out.push(await repositorySummary(a));
-    }
+    const out: RepositorySummary[] = await readable(c, READ, (a) => repositorySummary(c.var.io, a));
     return c.json(out);
   });
 
   app.get('/api/repos/:owner/:repo', async (c) => {
+    const { host } = c.var.io;
     const a = await access(c, repoOf(c), READ);
-    const [summary, info, integrations] = await Promise.all([repositorySummary(a), host.repositoryInfo(a.repository), host.integrations(a.repository)]);
+    const [summary, info, integrations] = await Promise.all([repositorySummary(c.var.io, a), host.repositoryInfo(a.repository), host.integrations(a.repository)]);
     const detail: RepositoryDetail = { ...summary, isOrgRepo: info.isOrgRepo, defaultBranch: info.defaultBranch, minApproverPermission: a.min, integrations };
     return c.json(detail);
   });
@@ -579,6 +600,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* ------------------------------------------------------ configuration */
 
   app.get('/api/repos/:owner/:repo/config', async (c) => {
+    const { host } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS_READ);
     const stored = await host.loadConfig(a.repository);
     if (!stored) throw notFound('This repository has no configuration yet.');
@@ -597,7 +619,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
       const loaded = await validateConfig(raw);
       // DEPLOY-008: a deployment that discovers previews itself refuses a preview it could never verify; a local
       // server does not (a local review warns instead).
-      const hosted = host.hosted === true ? hostedConfigIssues(loaded.config) : [];
+      const hosted = baseHost.hosted === true ? hostedConfigIssues(loaded.config) : [];
       return hosted.length > 0 ? { ok: false, issues: hosted } : { ok: true, loaded };
     } catch (error) {
       if (error instanceof YomoraiError && error.code === 'invalid_config') {
@@ -617,12 +639,13 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.put('/api/repos/:owner/:repo/config', async (c) => {
+    const { store, host } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS);
     const { config } = await body(c, PutConfigRequest);
     const result = await checkConfig(config);
     if (!result.ok) throw new HttpError(422, 'invalid_config', 'The configuration is invalid.', { issues: result.issues });
     await host.saveConfig(a.repository, result.loaded, a.identity.login);
-    await audit({
+    await store.appendAudit({
       actor: { type: 'user', id: a.identity.login },
       action: 'config_changed',
       target: { repository: a.repository, subject: 'config:' + result.loaded.version },
@@ -637,6 +660,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* ------------------------------------------------------------ reviews */
 
   app.get('/api/repos/:owner/:repo/reviews', async (c) => {
+    const { store, host } = c.var.io;
     const a = await access(c, repoOf(c), READ);
     const q = c.req.query();
     const limit = q.limit === undefined ? 25 : Number(q.limit);
@@ -650,17 +674,19 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     const page = await store.listReviews({ repository: a.repository, ...(prNumber === undefined ? {} : { prNumber }), limit, cursor: q.cursor ?? null });
     const config = await host.loadConfig(a.repository);
     const items = q.state === undefined ? page.items : page.items.filter((r) => r.state === q.state);
-    const response: Page<ReviewSummary> = { items: await mapLimit(items, 6, (r) => summarize(r, a, config, true)), nextCursor: page.nextCursor };
+    const response: Page<ReviewSummary> = { items: await summarize(c.var.io, items, a, config), nextCursor: page.nextCursor };
     return c.json(response);
   });
 
   app.post('/api/repos/:owner/:repo/reviews', async (c) => {
+    const { host } = c.var.io;
     const a = await access(c, repoOf(c), WRITE);
     const request = await body(c, StartReviewRequest);
     return c.json(await host.startReview(a.repository, request, a.identity));
   });
 
   app.get('/api/reviews/:id', async (c) => {
+    const { store, host, documents } = c.var.io;
     const { review, access: a } = await reviewAccess(c, READ);
     const config = await host.loadConfig(a.repository);
     const report = await store.getReport(review.id);
@@ -674,10 +700,10 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     }
     const detail: ReviewDetail = {
       review,
-      summary: await summarize(review, a, config, true),
+      summary: (await summarize(c.var.io, [review], a, config, report))[0]!,
       report,
       deployments: await stored(documents.listDeployments?.bind(documents), review.id, report?.deployments),
-      intent: await intentOf(review.id, report),
+      intent: await intentOf(c.var.io, review.id, report),
       scenarios: await stored(documents.listScenarios?.bind(documents), review.id, report?.scenarios),
       evidenceGaps: await stored(documents.listGaps?.bind(documents), review.id, report?.evidenceGaps),
       humanAuth,
@@ -686,11 +712,13 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.get('/api/reviews/:id/findings', async (c) => {
+    const { store } = c.var.io;
     const { review } = await reviewAccess(c, READ);
     return c.json(await store.listFindings(review.id));
   });
 
   app.get('/api/reviews/:id/findings/:findingId', async (c) => {
+    const { store } = c.var.io;
     const { review, access: a } = await reviewAccess(c, READ);
     const finding = (await store.listFindings(review.id)).find((f) => f.id === c.req.param('findingId'));
     if (!finding) throw notFound('This review has no such finding.');
@@ -705,7 +733,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
       finding,
       productionEvidence: production.views,
       previewEvidence: preview.views,
-      diff: relatedDiff(finding, await intentOf(review.id, report), await pullRequest(a.repository, review.target.prNumber)),
+      diff: relatedDiff(finding, await intentOf(c.var.io, review.id, report), await pullRequest(c.var.io, a.repository, review.target.prNumber)),
       // STORE-002: a finding stands only on evidence that is still there and still matches its hash.
       supported: production.missing + preview.missing === 0 && [...production.views, ...preview.views].every((e) => e.status === 'verified'),
     };
@@ -713,12 +741,14 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.get('/api/reviews/:id/evidence', async (c) => {
+    const { store } = c.var.io;
     const { review } = await reviewAccess(c, READ);
     const items = await store.listEvidence(review.id);
     return c.json(await mapLimit(items, 6, evidenceView));
   });
 
   app.get('/api/reviews/:id/events', async (c) => {
+    const { host } = c.var.io;
     const { review } = await reviewAccess(c, READ);
     if (c.req.header('upgrade')?.toLowerCase() === 'websocket') {
       if (!host.upgradeEvents) throw new HttpError(426, 'invalid_input', 'This deployment serves review events as a server-sent event stream only.');
@@ -764,6 +794,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.get('/api/reviews/:id/export', async (c) => {
+    const { store } = c.var.io;
     const { review } = await reviewAccess(c, READ);
     const tar = await exportReview({ store, blobs, reviewId: review.id, now: clock.now() });
     return new Response(tar as Uint8Array<ArrayBuffer>, {
@@ -788,6 +819,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   };
 
   app.post('/api/reviews/:id/approve', async (c) => {
+    const { host } = c.var.io;
     // Only visibility (and, for a token, the approve scope) is checked here. Whether this caller may
     // approve is decided by the coordinator, the one validator behind every channel (AUTHZ-006),
     // which also writes the audit record when it refuses (AUTHZ-004).
@@ -821,6 +853,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   };
 
   app.post('/api/reviews/:id/revoke', async (c) => {
+    const { host } = c.var.io;
     const { review, access: a } = await reviewAccess(c, MAINTAIN);
     const result = await host.coordinator(a.repository).revoke({ reviewId: review.id, actor: a.identity.login, permission: a.permission });
     if (!result.ok) throw opFailure(result.reason);
@@ -828,6 +861,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.post('/api/reviews/:id/cancel', async (c) => {
+    const { host } = c.var.io;
     const { review, access: a } = await reviewAccess(c, WRITE);
     const { reason } = await body(c, CancelRequest, { optional: true });
     const result = await host.coordinator(a.repository).cancel({ reviewId: review.id, reason, actor: { type: 'user', id: a.identity.login } });
@@ -836,6 +870,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.post('/api/reviews/:id/human-auth/complete', async (c) => {
+    const { host } = c.var.io;
     const { review, access: a } = await reviewAccess(c, MAINTAIN);
     const result = await host.coordinator(a.repository).resumeFromHumanAuth(review.id, a.identity.login);
     if (!result.ok) throw opFailure(result.reason);
@@ -845,7 +880,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* ----------------------------------------------------------- evidence */
 
   async function evidenceAccess(c: Ctx): Promise<EvidenceItem> {
-    const item = await store.getEvidence(c.req.param('id') ?? '');
+    const item = await c.var.io.store.getEvidence(c.req.param('id') ?? '');
     if (!item) throw notFound('No such evidence.');
     await access(c, item.metadata.repository, READ);
     return item;
@@ -885,6 +920,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* ---------------------------------------------------- test candidates */
 
   app.get('/api/repos/:owner/:repo/tests', async (c) => {
+    const { store } = c.var.io;
     const a = await access(c, repoOf(c), READ);
     const q = c.req.query();
     const all = await store.listTestCandidates({ repository: a.repository, ...(q.reviewId === undefined ? {} : { reviewId: q.reviewId }) });
@@ -892,6 +928,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   async function candidateAccess(c: Ctx, need: Need): Promise<{ candidate: TestCandidate; access: Access; review: Review }> {
+    const { store } = c.var.io;
     const candidate = await store.getTestCandidate(c.req.param('id') ?? '');
     const review = candidate ? await store.getReview(candidate.reviewId) : null;
     if (!candidate || !review) throw notFound('No such test candidate.');
@@ -901,11 +938,12 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   app.get('/api/tests/:id', async (c) => c.json((await candidateAccess(c, READ)).candidate));
 
   app.post('/api/tests/:id/decision', async (c) => {
+    const { store } = c.var.io;
     const { candidate, review, access: a } = await candidateAccess(c, MAINTAIN);
     const { decision } = await body(c, TestDecisionRequest);
     // One rule set for every surface: the test-generation package decides, the API stores and audits (TESTGEN-004).
     const result = decide(candidate, { decision, actor: a.identity.login, permission: a.permission, minPermission: a.min, now: now(), repository: a.repository });
-    await audit({ ...result.audit, target: { ...result.audit.target, prNumber: review.target.prNumber, sha: review.target.headSha } });
+    await store.appendAudit({ ...result.audit, target: { ...result.audit.target, prNumber: review.target.prNumber, sha: review.target.headSha } });
     if (!result.ok) {
       if (result.code === 'not_authorized') throw forbidden(result.reason);
       throw conflict('stale_review', 'This test candidate cannot be decided: ' + result.reason + '.', { state: candidate.state });
@@ -915,6 +953,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.post('/api/repos/:owner/:repo/tests/export', async (c) => {
+    const { store, host } = c.var.io;
     const a = await access(c, repoOf(c), MAINTAIN);
     const request = await body(c, TestExportRequest);
     if (request.mode === 'pull_request' && !request.branch)
@@ -928,6 +967,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* -------------------------------------------------------------- usage */
 
   app.get('/api/repos/:owner/:repo/usage', async (c) => {
+    const { store, host } = c.var.io;
     const a = await access(c, repoOf(c), READ);
     const month = c.req.query('month') ?? monthKey(clock.now());
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw invalid('month must be given as YYYY-MM.');
@@ -978,6 +1018,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* -------------------------------------------------------------- audit */
 
   app.get('/api/repos/:owner/:repo/audit', async (c) => {
+    const { store } = c.var.io;
     const a = await access(c, repoOf(c), READ);
     const q = c.req.query();
     const limit = q.limit === undefined ? 100 : Number(q.limit);
@@ -987,7 +1028,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     return c.json(await store.listAudit({ repository: a.repository, limit, ...(beforeSeq === undefined ? {} : { beforeSeq }) }));
   });
 
-  app.get('/api/audit/verify', async (c) => c.json(await store.verifyAudit()));
+  app.get('/api/audit/verify', async (c) => c.json(await c.var.io.store.verifyAudit()));
 
   /* -------------------------------------------------------------- spend */
 
@@ -997,12 +1038,14 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
    * ledger fails its hash-chain check (BUDGET-006).
    */
   app.get('/api/reviews/:id/spend', async (c) => {
+    const { store, host } = c.var.io;
     const { review, access: a } = await reviewAccess(c, READ);
     const config = await host.loadConfig(a.repository);
     return c.json(await readSpendView(store, { kind: 'review', id: review.id, period: null }, priceBook(config?.config.budgets.prices ?? null)));
   });
 
   app.get('/api/repos/:owner/:repo/spend', async (c) => {
+    const { store, host } = c.var.io;
     const a = await access(c, repoOf(c), READ);
     const period = c.req.query('period') ?? monthKey(clock.now());
     if (!/^\d{4}-(0[1-9]|1[0-2])(-\d{2})?$/.test(period)) throw invalid('period must be given as YYYY-MM or YYYY-MM-DD.');
@@ -1016,6 +1059,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* ------------------------------------------------- repository settings */
 
   app.get('/api/repos/:owner/:repo/settings', async (c) => {
+    const { store } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS_READ);
     return c.json(await store.getRepoSettings(a.repository));
   });
@@ -1026,6 +1070,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
    * independently of any pull-request approval.
    */
   app.put('/api/repos/:owner/:repo/settings/precapture', async (c) => {
+    const { store } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS_READ);
     const { enabled } = await body(c, z.strictObject({ enabled: z.boolean() }));
     const r = await setPrecapture({
@@ -1055,6 +1100,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
 
   /** CLASS-014: the repository's memory: maintainer-created entries and proposed noise masks. */
   app.get('/api/repos/:owner/:repo/memory', async (c) => {
+    const { store } = c.var.io;
     const a = await access(c, repoOf(c), READ);
     const now = iso(clock.now());
     const entries = await store.listMemoryEntries(a.repository);
@@ -1070,6 +1116,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   ]);
 
   app.post('/api/repos/:owner/:repo/memory', async (c) => {
+    const { store, host } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS_READ);
     const req = await body(c, RememberRequest);
     const id = host.ids.next('mem');
@@ -1091,6 +1138,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.post('/api/repos/:owner/:repo/memory/:entryId/renew', async (c) => {
+    const { store } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS_READ);
     const req = await body(c, z.strictObject({ days: z.number().int().optional() }), { optional: true });
     return c.json(
@@ -1101,11 +1149,13 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.delete('/api/repos/:owner/:repo/memory/:entryId', async (c) => {
+    const { store } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS_READ);
     return c.json(await memoryErrors(() => removeMemoryEntry(store, { repository: a.repository, id: c.req.param('entryId') ?? '', actor: memoryActor(a), nowMs: clock.now() })));
   });
 
   app.post('/api/repos/:owner/:repo/memory/candidates/:candidateId/dismiss', async (c) => {
+    const { store } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS_READ);
     await memoryErrors(() => dismissNoiseCandidate(store, { repository: a.repository, candidateId: c.req.param('candidateId') ?? '', actor: memoryActor(a) }));
     return c.json({ ok: true });
@@ -1113,7 +1163,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
 
   /* ------------------------------------------------------ auth profiles */
 
-  async function profileViews(repository: string, config: StoredConfig | null): Promise<AuthProfileView[]> {
+  async function profileViews(store: MetadataStore, repository: string, config: StoredConfig | null): Promise<AuthProfileView[]> {
     const stored = await store.listAuthProfiles(repository);
     return Object.entries(config?.config.authProfiles ?? {}).map(([profileId, p]) => ({
       profileId,
@@ -1126,11 +1176,13 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   }
 
   app.get('/api/repos/:owner/:repo/auth-profiles', async (c) => {
+    const { store, host } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS_READ);
-    return c.json(await profileViews(a.repository, await host.loadConfig(a.repository)));
+    return c.json(await profileViews(store, a.repository, await host.loadConfig(a.repository)));
   });
 
   app.put('/api/repos/:owner/:repo/auth-profiles/:environment/:profileId', async (c) => {
+    const { store, host } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS);
     const environment = c.req.param('environment');
     const profileId = c.req.param('profileId') ?? '';
@@ -1147,14 +1199,14 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
     // AUTH-004: encrypted before it is stored, bound to this repository, environment and profile.
     const blob = await encryptBlob(key.keyHex, key.keyVersion, profileAad(a.repository, environment, profileId), JSON.stringify(secret));
     await store.putAuthProfile({ repository: a.repository, environment: environment as Environment, profileId, encrypted: JSON.stringify(blob), keyVersion: key.keyVersion, updatedAt: now() });
-    await audit({
+    await store.appendAudit({
       actor: { type: 'user', id: a.identity.login },
       action: 'credential_accessed',
       target: { repository: a.repository, subject: 'auth-profile:' + environment + '/' + profileId },
       outcome: 'success',
       reason: 'profile_secret_stored',
     });
-    const view = (await profileViews(a.repository, config)).find((p) => p.profileId === profileId);
+    const view = (await profileViews(store, a.repository, config)).find((p) => p.profileId === profileId);
     if (!view) throw new Error('authentication profile was stored but is not listed');
     return c.json(view);
   });
@@ -1162,11 +1214,13 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* --------------------------------------------------------- API tokens */
 
   app.get('/api/repos/:owner/:repo/tokens', async (c) => {
+    const { store } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS);
     return c.json((await store.listApiTokens(a.repository)).map(tokenView));
   });
 
   app.post('/api/repos/:owner/:repo/tokens', async (c) => {
+    const { store, host } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS);
     const request = await body(c, CreateTokenRequest);
     const secret = 'yom_' + toHex(crypto.getRandomValues(new Uint8Array(32)));
@@ -1182,7 +1236,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
       revokedAt: null,
     };
     await store.putApiToken(record);
-    await audit({
+    await store.appendAudit({
       actor: { type: 'user', id: a.identity.login },
       action: 'api_token_created',
       target: { repository: a.repository, subject: 'token:' + record.id },
@@ -1194,13 +1248,14 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.delete('/api/repos/:owner/:repo/tokens/:tokenId', async (c) => {
+    const { store } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS);
     const tokenId = c.req.param('tokenId');
     const token = (await store.listApiTokens(a.repository)).find((t) => t.id === tokenId);
     if (!token) throw notFound('No such API token.');
     if (!token.revokedAt) {
       await store.revokeApiToken(token.id, now());
-      await audit({
+      await store.appendAudit({
         actor: { type: 'user', id: a.identity.login },
         action: 'api_token_revoked',
         target: { repository: a.repository, subject: 'token:' + token.id },
@@ -1214,6 +1269,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   /* ------------------------------------------------- webhooks, sign-in */
 
   app.post('/webhooks/github', async (c) => {
+    const { host } = c.var.io;
     if (!host.handleWebhook) throw notFound('This deployment does not receive webhooks.');
     // The exact bytes: the signature covers them, and it is checked before anything is parsed (LIFE-009).
     const raw = new Uint8Array(await c.req.arrayBuffer());
@@ -1222,6 +1278,7 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
   });
 
   app.all('/auth/*', async (c) => {
+    const { host } = c.var.io;
     const response = host.handleAuth ? await host.handleAuth(c.req.raw) : null;
     if (!response) throw notFound();
     return response;

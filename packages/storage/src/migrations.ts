@@ -146,7 +146,17 @@ const V3: Migration = {
   ],
 };
 
-export const MIGRATIONS: readonly Migration[] = [V1, V2, V3];
+const V4: Migration = {
+  version: 4,
+  name: 'report summaries',
+  statements: [
+    // STORE-007: what a list of reviews shows of a report, written in the same statement as the report. Null for
+    // reports stored before this version until a list reads them.
+    'ALTER TABLE reports ADD COLUMN summary TEXT',
+  ],
+};
+
+export const MIGRATIONS: readonly Migration[] = [V1, V2, V3, V4];
 
 const latest = (migrations: readonly Migration[]): number => migrations.reduce((max, m) => Math.max(max, m.version), 0);
 

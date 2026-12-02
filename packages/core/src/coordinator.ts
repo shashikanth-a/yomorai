@@ -23,6 +23,8 @@ export interface PullRequestSnapshot {
   baseSha: string;
   baseRef: string;
   author: string;
+  /** DASH-011: the title, when the source of the snapshot carries it; kept on the review for lists. */
+  title?: string;
   isFork: boolean;
   isDraft: boolean;
   labels: string[];
@@ -278,6 +280,7 @@ export class Coordinator {
 
     // Out-of-order delivery: a newer event for this pull request was already accepted.
     if (known && event.pr.seq < known.seq) return { outcome: 'stale', ...none, reason: 'older_than_known_head' };
+    this.retitle(event.pr);
 
     if (event.action === 'closed') {
       this.state.prs[key] = { ...(known ?? event.pr), ...event.pr, open: false };
@@ -482,6 +485,14 @@ export class Coordinator {
     return approval;
   }
 
+  /** DASH-011: a newer event's title replaces the one kept on the pull request's reviews (a renamed pull request). */
+  private retitle(pr: PullRequestSnapshot): void {
+    if (!pr.title) return;
+    for (const review of Object.values(this.state.reviews)) {
+      if (review.target.prNumber === pr.number && review.prTitle !== pr.title) review.prTitle = pr.title;
+    }
+  }
+
   private createReview(pr: PullRequestSnapshot, trigger: Review['trigger']): Review {
     const now = iso(this.clock.now());
     const review: Review = {
@@ -501,6 +512,7 @@ export class Coordinator {
       isFork: pr.isFork,
       author: pr.author,
       partial: false,
+      ...(pr.title ? { prTitle: pr.title } : {}),
     };
     this.state.reviews[review.id] = review;
     this.state.byTarget[targetKey(pr.number, pr.headSha)] = review.id;

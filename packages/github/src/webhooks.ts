@@ -172,6 +172,7 @@ function parsePullRequest(deliveryId: string, p: Json, repository: string, insta
         baseSha,
         baseRef: str(base.ref),
         author: str(obj(pr.user).login),
+        ...(str(pr.title) ? { title: str(pr.title) } : {}),
         isFork,
         isDraft: pr.draft === true,
         labels: (Array.isArray(pr.labels) ? pr.labels : []).map((l) => str(obj(l).name)).filter(Boolean),

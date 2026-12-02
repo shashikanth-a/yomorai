@@ -107,6 +107,11 @@ export const Review = z.strictObject({
   author: z.string().default(''),
   /** True when results cover only part of what was planned. */
   partial: z.boolean().default(false),
+  /**
+   * DASH-011: the pull request's title from the event that created the review, kept current by later events of
+   * the pull request, so a list of reviews needs no GitHub call. Absent on reviews created before it was kept.
+   */
+  prTitle: z.string().max(1024).optional(),
 });
 export type Review = z.infer<typeof Review>;
 
@@ -190,6 +195,37 @@ export const ReviewReport = z.strictObject({
   intentLinkProposals: z.array(IntentLinkProposalRecord).optional(),
 });
 export type ReviewReport = z.infer<typeof ReviewReport>;
+
+/**
+ * DASH-011, STORE-007: what a list of reviews shows of a report, stored with the report in the same statement so a
+ * list reads one small row per review instead of every report.
+ */
+export const ReportSummary = z.strictObject({
+  conclusion: ReviewReport.shape.conclusion,
+  findings: z.strictObject({
+    intended_change: z.number().int().nonnegative(),
+    confirmed_regression: z.number().int().nonnegative(),
+    unintended_change: z.number().int().nonnegative(),
+    environmental_difference: z.number().int().nonnegative(),
+    inconclusive: z.number().int().nonnegative(),
+  }),
+  /** Mean evidence completeness of the findings; 1 with no findings and no gaps; null with gaps only. */
+  evidenceCompleteness: z.number().nullable(),
+  costUsd: z.number().nullable(),
+});
+export type ReportSummary = z.infer<typeof ReportSummary>;
+
+/** STORE-007: a summary as stored, with the generation of the report it was made from. */
+export const StoredReportSummary = z.strictObject({ generatedAt: z.string(), summary: ReportSummary });
+export type StoredReportSummary = z.infer<typeof StoredReportSummary>;
+
+/** The one derivation of a report's summary, used when the report is stored and for reports stored before. */
+export function summarizeReport(report: Pick<ReviewReport, 'findings' | 'evidenceGaps' | 'conclusion' | 'costUsd'>): ReportSummary {
+  const findings: ReportSummary['findings'] = { intended_change: 0, confirmed_regression: 0, unintended_change: 0, environmental_difference: 0, inconclusive: 0 };
+  for (const f of report.findings) findings[f.classification]++;
+  const evidenceCompleteness = report.findings.length > 0 ? report.findings.reduce((sum, f) => sum + f.evidenceCompleteness, 0) / report.findings.length : report.evidenceGaps.length === 0 ? 1 : null;
+  return { conclusion: report.conclusion, findings, evidenceCompleteness, costUsd: report.costUsd };
+}
 
 /**
  * CLI-007: a review that gives no assurance, because no scenario was compared in both environments while
