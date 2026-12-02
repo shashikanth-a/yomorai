@@ -1,0 +1,64 @@
+# Tasks
+
+## 1. Trusted authors (AUTHZ-009)
+
+- [ ] 1.1 Amend the AUTHZ-001 statement and its "Maintainer's own PR" scenario in `yomorai-v0-0-1` (the registry does not support MODIFIED deltas) (AUTHZ-009).
+- [ ] 1.2 `trust.autoApproveAuthors` in the schema (default unset); docs (AUTHZ-009).
+- [ ] 1.3 Coordinator: approval by policy on `pull_request` opened/synchronize, with the live permission and the same-repository check; audit record (AUTHZ-009).
+- [ ] 1.4 `formal/approval`: policy approvals bound to a SHA, never for forks; TLC green (AUTHZ-009).
+- [ ] 1.5 Tests: own PR, new commit, fork, permission lost, unreadable permission (AUTHZ-009).
+
+## 2. Preview origin patterns (DEPLOY-007)
+
+- [ ] 2.1 `Origin` pattern type for preview origins only; production patterns rejected (DEPLOY-007).
+- [ ] 2.2 Matching in discovery and redirects; one label, no suffix tricks (DEPLOY-007).
+- [ ] 2.3 Tests, including a real Pages response fixture (DEPLOY-007).
+
+## 3. Unconfigured repository (DEPLOYOPS-011)
+
+- [ ] 3.1 Neutral check with a suggested configuration and the dashboard link (DEPLOYOPS-011).
+- [ ] 3.2 Tests: first PR after install, configured later (DEPLOYOPS-011).
+
+## 4. init (CLI-008, CLI-009)
+
+- [ ] 4.1 Pages detection and the `trust` block (CLI-008).
+- [ ] 4.2 Secret generation in `init --cloudflare --run`, files mode 0600, nothing printed (CLI-009).
+- [ ] 4.3 Tests (CLI-008, CLI-009).
+
+## 5. Deploy configuration (DEPLOYOPS-012)
+
+- [ ] 5.1 `yomorai deploy-config` and the local values file (DEPLOYOPS-012).
+- [ ] 5.2 `doctor` drift report (DEPLOYOPS-012).
+- [ ] 5.3 Tests (DEPLOYOPS-012).
+
+## 6. Approval visible on the pull request (GH-006)
+
+- [ ] 6.1 The consolidated comment shows a waiting review with the SHA, the dashboard Approve link and the command (GH-006).
+- [ ] 6.2 Tests: created waiting, then approved (GH-006).
+
+## 7. Classification (CLASS-017, CLASS-018, CLASS-019)
+
+- [ ] 7.1 Verbatim text links from added or changed elements to intent items (CLASS-017).
+- [ ] 7.2 Model link proposals with quotes, verified before use; refused proposals recorded (CLASS-020).
+- [ ] 7.2a `models.linker` role (default gemma-4-26b-a4b), call site `intent_link` in the ledger, budget reservation and `maxOutputTokens`, refused-proposal rate in the evaluation sets (CLASS-020).
+- [ ] 7.3 Displacement explained by an intended element's height (CLASS-018).
+- [ ] 7.4 Production drift as inconclusive with the fix (CLASS-019).
+- [ ] 7.5 `formal/classification` updated; TLC green (CLASS-017, CLASS-018).
+- [ ] 7.6 Tests, including the trial's findings as a fixture (CLASS-017, CLASS-018, CLASS-019).
+
+## 8. Discovery and reporting (DEPLOY-008, GH-007, GH-008)
+
+- [ ] 8.1 Static preview without `buildIdPath` rejected for hosted reviews, warned locally (DEPLOY-008).
+- [ ] 8.2 Dashboard URL defaults to the deployment's origin (GH-007).
+- [ ] 8.3 Capability-URL image crops in the comment; `report.commentImages` (GH-008).
+- [ ] 8.4 Tests (DEPLOY-008, GH-007, GH-008).
+
+## 9. Local reviews and setup page (CLI-010)
+
+- [ ] 9.1 Repository, branch, author and subject from git for local reviews (CLI-010).
+- [ ] 9.2 The setup page's token field shows no error before input.
+- [ ] 9.3 Tests (CLI-010).
+
+## 10. Docs
+
+- [ ] 10.1 Self-hosting, configuration and quick start updated; the button's secret descriptions give the command.
