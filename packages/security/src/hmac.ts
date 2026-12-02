@@ -8,6 +8,11 @@ async function hmac(secret: string, rawBody: Uint8Array | string): Promise<Uint8
   return new Uint8Array(await crypto.subtle.sign('HMAC', key, body as Bytes));
 }
 
+/** HMAC-SHA256 of `message` under `key`, as lowercase hex. */
+export async function hmacSha256Hex(key: string, message: Uint8Array | string): Promise<string> {
+  return toHex(await hmac(key, message));
+}
+
 /**
  * LIFE-009: verify a GitHub webhook delivery against X-Hub-Signature-256.
  * Must be called on the raw request body before it is parsed or acted on.

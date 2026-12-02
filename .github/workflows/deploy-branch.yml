@@ -1,0 +1,111 @@
+name: Deploy branch
+
+# Rebuilds the `deploy` branch that the README's "Deploy to Cloudflare" button clones (DEPLOYOPS-007).
+# The button needs a self-contained directory, so the branch holds build output only
+# (scripts/build-deploy.ts), one commit, replaced on every push to main whose package changed.
+#
+# Two jobs (design D9): `build` runs the repository's dependencies and has no write token; `publish` holds the
+# token, runs no dependency code, and never sees the build's checkout: it starts from an empty repository and
+# the package as an artifact, with git hooks disabled.
+
+on:
+  push:
+    branches: [main]
+  # Manual runs publish main only (see the jobs' condition).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-branch
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+
+jobs:
+  build:
+    name: Build the deploy package
+    # A dispatch from any other branch would publish that branch to `deploy`.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:deploy
+      - name: Check that the package deploys on its own (dry run, no account)
+        working-directory: dist/deploy
+        run: |
+          # The committed lockfile (scripts/deploy-package-lock.json) pins Wrangler and everything it installs.
+          npm ci --no-audit --no-fund --ignore-scripts
+          npx --no-install wrangler deploy --dry-run --outdir "$RUNNER_TEMP/deploy-check"
+          rm -rf node_modules
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deploy-package
+          # .dev.vars.example and .gitignore are part of the package; a .git directory never is.
+          path: |
+            dist/deploy/
+            !dist/deploy/.git
+            !dist/deploy/**/.git
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish the deploy branch
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Pushes the `deploy` branch, and nothing else.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: deploy-package
+          path: ${{ runner.temp }}/package
+      - name: Refuse anything the package must not contain
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/package"
+          # The artifact was produced by code from the repository's dependencies: no git metadata, and no dot-file
+          # other than the two the package is made with.
+          unexpected="$(find . -mindepth 1 \( -name .git -o -name '.*' \) ! -path ./.dev.vars.example ! -path ./.gitignore -print)"
+          if [ -n "$unexpected" ]; then
+            echo "::error::The deploy package contains unexpected entries:"; echo "$unexpected"
+            exit 1
+          fi
+          # No pipe here: under pipefail a reader that stops early (grep -q) could turn a find into a pass.
+          if [ -n "$(find . -type l -print -quit)" ]; then
+            echo '::error::The deploy package contains symbolic links.'
+            exit 1
+          fi
+      - name: Push the package to the deploy branch
+        run: |
+          set -euo pipefail
+          repo="$RUNNER_TEMP/deploy.git"
+          remote="https://github.com/${GITHUB_REPOSITORY}.git"
+          # The repository lives outside the package; nothing in the package configures git, and hooks and the
+          # file-system monitor are off for every command.
+          g() { git --git-dir="$repo" --work-tree="$RUNNER_TEMP/package" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' "$@"; }
+          git init -q --bare -b deploy "$repo"
+          g config core.bare false
+          g add -A
+          # The repository is public: comparing with the current branch needs no credential.
+          if g fetch --quiet --depth=1 "$remote" deploy && g diff --quiet --cached FETCH_HEAD; then
+            echo 'The deploy package has not changed.'
+            exit 0
+          fi
+          g commit -q -m "Deploy package built from ${GITHUB_SHA}"
+          # The token appears on this command line only.
+          g -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' '${{ github.token }}' | base64 | tr -d '\n')" push --force "$remote" HEAD:refs/heads/deploy

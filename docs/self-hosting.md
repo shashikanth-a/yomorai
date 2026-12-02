@@ -9,6 +9,103 @@ permission and secret, and how to install, check, upgrade and roll back.
 > (`verification/conformance/worker.integration.test.ts`); the Workers runtime
 > pieces are not. See [Status](status.md).
 
+## One-click deploy
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/shashikanth-a/yomorai/tree/deploy)
+
+The button deploys the `deploy` branch: a self-contained package that
+`scripts/build-deploy.ts` builds from `main` (the CI workflow
+`deploy-branch.yml` rebuilds it on every push). It holds the bundled Worker,
+the dashboard, the D1 migrations and a Wrangler configuration; no sources.
+It needs the Workers Paid plan (the CPU limit, Browser Run concurrency).
+
+**What the button does in your account.** It asks for three secrets
+(`.dev.vars.example` describes each; generate each with
+`openssl rand -hex 32`):
+
+| Secret | Purpose |
+|---|---|
+| `SETUP_TOKEN` | Opens the setup page while no GitHub App is configured. At least 32 characters. Remove it after the setup. |
+| `SESSION_SECRET` | Encrypts the dashboard sign-in cookie. |
+| `YOMORAI_CREDENTIALS_KEY` | 64 hex characters: encrypts the GitHub App credentials stored in D1. Keep a copy; without it they cannot be read. |
+
+Then it creates the D1 database (`DB`) and the R2 bucket (`EVIDENCE`) and
+writes their ids into the copied repository, runs the package's `deploy`
+script (`wrangler d1 migrations apply DB --remote && wrangler deploy`) and
+deploys. `wrangler deploy` itself creates the Durable Object classes
+(`REPO_AGENT`, `LEDGER`, `BATCH_RUNNER`, from the configuration's
+migrations) and the Workflow `REVIEW_WORKFLOW`; the button does not provision
+Workflows, but nothing has to exist beforehand. `BROWSER` (Browser Run) and
+`AI` (Workers AI) are bindings to account services. No KV namespace is used.
+
+**The setup page.** Open `https://<your worker>/setup`:
+
+1. Enter `SETUP_TOKEN`. It must be exactly 64 lower-case hex characters, the
+   output of `openssl rand -hex 32`; generate it with that command. The
+   Worker compares it in constant time and sets a
+   30-minute HttpOnly, Secure, SameSite=Lax cookie that holds a MAC, not
+   the token. (Lax, so that GitHub's redirect back to the Worker carries it;
+   the `state` below protects that redirect, and form posts from other sites
+   are refused.)
+2. Choose the App's name and, optionally, an organization. The page posts the
+   default manifest (the permissions and events below; webhook
+   `/webhooks/github`, sign-in callback `/auth/github/callback`) to GitHub,
+   with a `state` bound to your setup cookie.
+3. Create the App on GitHub. GitHub sends you back to
+   `/setup/github/callback`; the Worker checks the `state`, exchanges the
+   one-hour code for the App's id, private key, webhook secret and OAuth
+   client, and stores them in the `app_credentials` table, encrypted with
+   AES-256-GCM under `YOMORAI_CREDENTIALS_KEY` (a random IV per record, the
+   record name and key version as authenticated data). The creation is
+   audited.
+4. Install the App on your repositories and sign in to the dashboard.
+
+From then on every `/setup` route answers 404. Credentials set as Worker
+secrets (`GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`, see
+[Secrets](#3-secrets)) take precedence over stored ones; otherwise each
+secret you set (for example only `GITHUB_WEBHOOK_SECRET`) wins over its
+stored counterpart and the rest come from the database. Stored values are
+redacted from logs, evidence and model input like those secrets.
+
+If GitHub created the App but the Worker could not store its credentials,
+the page says so and shows the App's id, slug and client id, never a secret:
+generate a new private key, webhook secret and client secret on the App's
+settings page and set all five values as Worker secrets. If another tab
+finished the setup first, the page names both Apps; delete the unused one.
+If the database reports a stored App that cannot be read back, the page says
+the outcome is unconfirmed: delete nothing, and check as it describes.
+Nothing outside `/setup` mentions the setup page. A stored
+record that does not decrypt (another key, an altered row) is reported by
+`/healthz` and the API as `invalid_config`; it never reopens the setup page.
+
+**Not included.** The Lighthouse container: the button does not provision
+Containers, so the package has no container and no `PERF_RUNNER` binding.
+Performance is reported as not measured unless you host the runner
+elsewhere and set `PERF_RUNNER_URL` and `PERF_RUNNER_TOKEN`
+([The performance runner](#8-the-performance-runner)). Model API keys,
+`YOMORAI_PROFILE_KEY` and the trace exporters are set later with
+`wrangler secret put`, as for any deployment.
+
+**Rotating the credentials.**
+
+- The App's private key or webhook secret: generate new ones on the App's
+  GitHub settings page and set them as Worker secrets (`GITHUB_APP_ID`,
+  `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID`,
+  `GITHUB_CLIENT_SECRET`), which take precedence. Or start over: delete the
+  stored record with `wrangler d1 execute DB --remote --command "DELETE FROM
+  app_credentials"`, set `SETUP_TOKEN` again and create a new App at `/setup`
+  (delete the old App on GitHub).
+- `YOMORAI_CREDENTIALS_KEY`: the stored record is sealed under the old key, so
+  delete it as above, set the new key and a new
+  `YOMORAI_CREDENTIALS_KEY_VERSION`, and run the setup again.
+- A Worker notices a replaced or deleted record within a minute. If the
+  database cannot be read, a Worker keeps using the App it read for up to 15
+  minutes, so webhooks keep verifying through a short outage.
+- The `deploy` branch is rebuilt only from `main`: one job builds the package
+  without a write token, another pushes it without running any of its code. Its dependencies are pinned
+  by `scripts/deploy-package-lock.json`; after a Wrangler upgrade run
+  `pnpm build:deploy --lock`.
+
 ## Guided installation
 
 ```sh
@@ -98,7 +195,8 @@ the higher Browser Run limits need it).
 
 Variables (`vars`, not secret): `DASHBOARD_URL`, `CORS_ORIGINS`,
 `CLOUDFLARE_ACCOUNT_ID`, `PERF_RUNNER_URL`, `LANGFUSE_BASE_URL`,
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `YOMORAI_PROFILE_KEY_VERSION`. Each is
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `YOMORAI_PROFILE_KEY_VERSION`,
+`YOMORAI_CREDENTIALS_KEY_VERSION`. Each is
 explained in [`apps/worker/README.md`](../apps/worker/README.md).
 
 ## 3. Secrets
@@ -119,6 +217,7 @@ file. The Worker reads them only from its environment.
 | `CLOUDFLARE_API_TOKEN` | optional | Workers AI over REST, and required for `cloudflare-pages` / `cloudflare-workers` discovery |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `OTEL_EXPORTER_OTLP_HEADERS` | optional | [Trace export](observability.md) |
 | `PERF_RUNNER_TOKEN` | for performance analysis | At least 16 characters; passed to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. |
+| `SETUP_TOKEN`, `YOMORAI_CREDENTIALS_KEY` | [one-click deploy](#one-click-deploy) | The setup page's token, and the key of the GitHub App credentials it stores |
 | `SELFTEST_TOKEN` | optional | Enables the [operator self-test](#operator-self-test) routes. Unset: they answer 404. |
 
 <a id="secrets"></a>Generate random values locally, for example
@@ -127,16 +226,17 @@ file. The Worker reads them only from its environment.
 ## 4. Database schema
 
 The schema is defined in TypeScript (`packages/storage/src/migrations.ts`,
-currently version 2) and shared by D1 and local SQLite. The Worker answers
+currently version 3) and shared by D1 and local SQLite. The Worker answers
 **503 `schema_out_of_date`** on every API and webhook route until the database
 is at the version it needs, and `/healthz` reports both versions.
 
 The D1 migrations that `wrangler d1 migrations apply yomorai --remote` runs
 (the step `init --cloudflare` lists) are in `apps/worker/migrations`, one file
-per schema version: `0001_initial.sql` (version 1) and `0002_spend_ledger.sql`
-(version 1 to 2). They are generated from the TypeScript migrations by
+per schema version: `0001_initial.sql` (version 1), `0002_spend_ledger.sql`
+(version 1 to 2) and `0003_app_credentials.sql` (version 2 to 3, the GitHub
+App credentials the [setup page](#one-click-deploy) stores). They are generated from the TypeScript migrations by
 `node_modules/.bin/tsx docs/scripts/d1-schema.ts --write`, and a test fails if
-a committed file is stale. Applied in order to local SQLite they create 24
+a committed file is stale. Applied in order to local SQLite they create 25
 tables and 7 triggers and leave the store at the version the Worker expects.
 
 Wrangler records each file it has applied and applies only the ones it has

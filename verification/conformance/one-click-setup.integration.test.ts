@@ -1,0 +1,934 @@
+/**
+ * The setup page of a one-click deployment (apps/worker/src/setup.ts) and the
+ * GitHub App credentials it stores (apps/worker/src/app-credentials.ts), over
+ * a real SQLite database at the current schema and a scripted GitHub.
+ *
+ * Not covered here: the Worker's fetch entry routing /setup to the handler
+ * (index.ts, workerd only), GitHub's own manifest page, and D1 itself.
+ */
+import { generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { describe, expect, it } from 'vitest';
+import type { GitHubPort } from '@yomorai/core';
+import { appManifest } from '@yomorai/github';
+import { createRedactor } from '@yomorai/security';
+import { SqlMetadataStore, type SqlDriver } from '@yomorai/storage';
+import { YomoraiError, type AuditInput, type StoredAppCredentials } from '@yomorai/schemas';
+import { createLogger, memorySink, type LogEvent } from '@yomorai/telemetry';
+import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/index.ts';
+import { secretValues } from '../../packages/adapters-cloudflare/src/secrets.ts';
+import { d1Driver, type D1DatabaseLike, type D1PreparedStatementLike } from '../../packages/adapters-cloudflare/src/storage/d1.ts';
+import {
+  APP_RECORD,
+  appInSecrets,
+  configurationFailure,
+  liveRedaction,
+  openCredentials,
+  readSealed,
+  rememberSecretValues,
+  sealCredentials,
+  storedAppResolver,
+  storedSecretValues,
+  withStoredSecretValues,
+  writeSealed,
+  type SealedRecord,
+} from '../../apps/worker/src/app-credentials.ts';
+import { lazyGithub, SECRET_NAMES } from '../../apps/worker/src/review-run.ts';
+import { runReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
+import { handleSetup, issueSetupCookie, openSetupCookie, SETUP_COOKIE, SETUP_COOKIE_TTL_MS, setupManifest, setupState, setupTokenProblem, type SetupDeps } from '../../apps/worker/src/setup.ts';
+
+const ORIGIN = 'https://yomorai.acme.workers.dev';
+const TOKEN = '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0';
+const KEY = 'a1'.repeat(32);
+const OTHER_KEY = 'b2'.repeat(32);
+const NOW = Date.UTC(2026, 11, 2, 12, 0, 0);
+const PEM = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+/** D1 on node:sqlite, enough for the Worker's own reads and writes. */
+function d1Of(db: DatabaseSync): D1DatabaseLike {
+  const bound = new WeakMap<D1PreparedStatementLike, { sql: string; values: unknown[] }>();
+  const run = (sql: string, values: unknown[]) => ({ results: [], meta: { changes: Number(db.prepare(sql).run(...(values as SQLInputValue[])).changes) } });
+  const statement = (sql: string, values: unknown[] = []): D1PreparedStatementLike => {
+    const s: D1PreparedStatementLike = {
+      bind: (...v: unknown[]) => statement(sql, v),
+      all: async <T>() => ({ results: db.prepare(sql).all(...(values as SQLInputValue[])) as T[], meta: { changes: 0 } }),
+      run: async () => run(sql, values),
+    };
+    bound.set(s, { sql, values });
+    return s;
+  };
+  return {
+    prepare: (sql) => statement(sql),
+    async batch(statements) {
+      db.exec('BEGIN');
+      try {
+        const results = statements.map((s) => run(bound.get(s)!.sql, bound.get(s)!.values));
+        db.exec('COMMIT');
+        return results;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+}
+
+/** The production resolver (platform.ts appEnvOf), a fresh one per call so nothing is cached between assertions. */
+const appEnv = <E extends object>(env: E, driver: SqlDriver): Promise<E> => storedAppResolver({ now: () => NOW, ttlMs: 60_000, noneTtlMs: 15_000, maxStaleMs: 15 * 60_000 })(env, driver);
+
+const conversion = {
+  id: 123456,
+  slug: 'yomorai-acme',
+  pem: PEM,
+  webhook_secret: 'whsec-from-github-0123456789',
+  client_id: 'Iv23liClientId0001',
+  client_secret: 'client-secret-from-github-0123456789abcdef',
+  html_url: 'https://github.com/apps/yomorai-acme',
+  owner: { login: 'acme' },
+  // GitHub sends more; the schema drops it.
+  permissions: { checks: 'write' },
+};
+
+const credentials = (over: Partial<StoredAppCredentials> = {}): StoredAppCredentials => ({
+  appId: '123456',
+  slug: 'yomorai-acme',
+  privateKeyPem: PEM,
+  webhookSecret: conversion.webhook_secret,
+  clientId: conversion.client_id,
+  clientSecret: conversion.client_secret,
+  htmlUrl: conversion.html_url,
+  owner: 'acme',
+  createdAt: '2026-12-02T12:00:00.000Z',
+  ...over,
+});
+
+interface Harness {
+  deps: SetupDeps;
+  driver: ReturnType<typeof nodeSqliteDriver>;
+  calls: { url: string; method: string }[];
+  logs: LogEvent[];
+  audits: AuditInput[];
+  setNow(ms: number): void;
+  get(path: string, cookie?: string, headers?: Record<string, string>): Promise<Response>;
+  post(path: string, form: Record<string, string>, cookie?: string, headers?: Record<string, string>): Promise<Response>;
+}
+
+interface HarnessOptions {
+  settings?: Record<string, string | undefined>;
+  github?: (url: string, driver: SqlDriver) => Response | Promise<Response>;
+  /** Wraps the database the setup page sees (to make writes fail). */
+  wrap?: (driver: SqlDriver) => SqlDriver;
+  audit?: (record: AuditInput) => Promise<unknown>;
+}
+
+async function harness(opts: HarnessOptions = {}): Promise<Harness> {
+  const driver = nodeSqliteDriver(':memory:');
+  const store = new SqlMetadataStore(driver, { clock: { now: () => NOW } });
+  await store.migrate();
+  const calls: { url: string; method: string }[] = [];
+  // No redaction here: the test shows that the setup code itself never hands a secret to the logger.
+  const { sink, events: logs } = memorySink();
+  const logger = createLogger({ sink });
+  const audits: AuditInput[] = [];
+  let now = NOW;
+  // The resolver production uses (platform.ts appEnvOf): secrets, then the stored record.
+  const resolve = storedAppResolver({ now: () => now, ttlMs: 60_000, noneTtlMs: 15_000, maxStaleMs: 15 * 60_000 });
+  const deps: SetupDeps = {
+    settings: { SETUP_TOKEN: TOKEN, YOMORAI_CREDENTIALS_KEY: KEY, SESSION_SECRET: 's'.repeat(40), ...opts.settings },
+    configured: async () => appInSecrets(await resolve(deps.settings, deps.driver)),
+    onStored: () => resolve.forget(deps.settings),
+    driver: opts.wrap ? opts.wrap(driver) : driver,
+    retryDelayMs: 0,
+    schemaUpToDate: async () => (await store.schemaStatus()).upToDate,
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? 'GET' });
+      return (opts.github ?? (() => Response.json(conversion, { status: 201 })))(url, driver);
+    }) as typeof fetch,
+    now: () => now,
+    logger,
+    audit: opts.audit ?? (async (record) => void audits.push(record)),
+  };
+  const headersOf = (cookie?: string, extra: Record<string, string> = {}) => ({ ...(cookie ? { cookie: SETUP_COOKIE + '=' + cookie } : {}), ...extra });
+  return {
+    deps,
+    driver,
+    calls,
+    logs,
+    audits,
+    setNow: (ms) => void (now = ms),
+    get: (path, cookie, headers = {}) => handleSetup(new Request(ORIGIN + path, { headers: headersOf(cookie, headers) }), deps),
+    post: (path, form, cookie, headers = {}) =>
+      handleSetup(
+        new Request(ORIGIN + path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN, ...headersOf(cookie, headers) },
+          body: new URLSearchParams(form).toString(),
+        }),
+        deps,
+      ),
+  };
+}
+
+/** The setup cookie a successful token entry sets, and the cookie's attributes. */
+async function signIn(h: Harness): Promise<{ value: string; attributes: string }> {
+  const res = await h.post('/setup', { token: TOKEN });
+  expect(res.status).toBe(303);
+  const header = res.headers.get('set-cookie') ?? '';
+  const [pair, ...attributes] = header.split(';');
+  return { value: pair!.slice(SETUP_COOKIE.length + 1), attributes: attributes.join(';') };
+}
+
+const nonceOf = async (cookie: string): Promise<string> => (await openSetupCookie(TOKEN, cookie, NOW))!;
+
+describe('one-click setup: access (DEPLOYOPS-008)', () => {
+  it('[DEPLOYOPS-008] without a SETUP_TOKEN of exactly 64 lower-case hex characters the page is not served', async () => {
+    for (const SETUP_TOKEN of [undefined, '', 'short-token', TOKEN.slice(1), TOKEN + '0', TOKEN.toUpperCase(), 'g' + TOKEN.slice(1), ' ' + TOKEN.slice(1)]) {
+      const h = await harness({ settings: { SETUP_TOKEN } });
+      for (const res of [await h.get('/setup'), await h.post('/setup', { token: SETUP_TOKEN ?? '' })]) {
+        expect(res.status).toBe(503);
+        expect(res.headers.get('set-cookie')).toBeNull();
+        expect(await res.text()).not.toContain('name="token"');
+      }
+    }
+  });
+
+  it('[DEPLOYOPS-008] a wrong token is answered 403 without a cookie; the right one sets a short-lived HttpOnly, Secure, SameSite=Lax cookie that does not hold the token', async () => {
+    const h = await harness();
+    for (const token of ['', TOKEN.slice(0, -1), TOKEN + 'x', TOKEN.toUpperCase()]) {
+      const res = await h.post('/setup', { token });
+      expect(res.status).toBe(403);
+      expect(res.headers.get('set-cookie')).toBeNull();
+    }
+    const { value, attributes } = await signIn(h);
+    expect(attributes).toMatch(/HttpOnly/);
+    expect(attributes).toMatch(/Secure/);
+    // Lax, not Strict: GitHub's redirect back to the callback is a top-level cross-site GET (see the redirect test).
+    expect(attributes).toMatch(/SameSite=Lax/);
+    expect(attributes).toMatch(/Path=\//);
+    expect(Number(/Max-Age=(\d+)/.exec(attributes)?.[1])).toBeLessThanOrEqual(30 * 60);
+    expect(value).not.toContain(TOKEN);
+    // With the cookie, the page offers the App form; without it, the token form.
+    expect(await (await h.get('/setup', value)).text()).toContain('action="/setup/app"');
+    expect(await (await h.get('/setup')).text()).toContain('name="token"');
+    // The token never reaches the logs.
+    expect(JSON.stringify(h.logs)).not.toContain(TOKEN);
+  });
+
+  it('[DEPLOYOPS-008] the cookie stops working after 30 minutes, when altered, and when the token changes', async () => {
+    const cookie = await issueSetupCookie(TOKEN, NOW);
+    expect(await openSetupCookie(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS - 1)).not.toBeNull();
+    expect(await openSetupCookie(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS)).toBeNull();
+    const flipped = cookie.slice(0, -1) + (cookie.endsWith('0') ? '1' : '0');
+    expect(await openSetupCookie(TOKEN, flipped, NOW)).toBeNull();
+    expect(await openSetupCookie(TOKEN + '-rotated', cookie, NOW)).toBeNull();
+    // An expiry pushed past the lifetime is refused even with a valid MAC (a cookie never lives longer than issued).
+    expect(await openSetupCookie(TOKEN, await issueSetupCookie(TOKEN, NOW + 60 * 60_000), NOW)).toBeNull();
+
+    const h = await harness();
+    h.setNow(NOW + SETUP_COOKIE_TTL_MS + 1);
+    const res = await h.post('/setup/app', { name: 'Yomorai acme' }, cookie);
+    expect(res.status).toBe(403);
+  });
+
+  it('[DEPLOYOPS-008] a form posted from another site is refused', async () => {
+    const h = await harness();
+    const res = await h.post('/setup', { token: TOKEN }, undefined, { origin: 'https://evil.example' });
+    expect(res.status).toBe(403);
+    expect(res.headers.get('set-cookie')).toBeNull();
+    const { value } = await signIn(h);
+    expect((await h.post('/setup/app', { name: 'Yomorai acme' }, value, { origin: 'https://evil.example' })).status).toBe(403);
+    // A post without Origin is still refused when the browser marks it cross-site or from a sibling subdomain.
+    for (const site of ['cross-site', 'same-site']) {
+      const res = await handleSetup(
+        new Request(ORIGIN + '/setup/app', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': site, cookie: SETUP_COOKIE + '=' + value },
+          body: 'name=Yomorai+acme',
+        }),
+        h.deps,
+      );
+      expect(res.status).toBe(403);
+    }
+  });
+
+  it('[DEPLOYOPS-008, DEPLOYOPS-009] the redirect back from GitHub, a top-level cross-site GET, carries the Lax cookie and completes; a cross-site POST does not', async () => {
+    const h = await harness();
+    const { value, attributes } = await signIn(h);
+    expect(attributes).toMatch(/SameSite=Lax/);
+    const state = await setupState(TOKEN, await nonceOf(value));
+    // A browser sends a Lax cookie with a top-level cross-site GET, and only with that among cross-site requests.
+    const res = await h.get('/setup/github/callback?code=abc&state=' + state, value, { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', referer: 'https://github.com/' });
+    expect(res.status).toBe(200);
+    expect(await readSealed(h.driver)).not.toBeNull();
+
+    // A cross-site form post is refused by its headers even if a cookie came with it.
+    const other = await harness();
+    const cookie = (await signIn(other)).value;
+    const post = await other.post('/setup/app', { name: 'Yomorai acme' }, cookie, { origin: 'https://github.com', 'sec-fetch-site': 'cross-site' });
+    expect(post.status).toBe(403);
+    expect(await post.text()).not.toContain('name="manifest"');
+  });
+
+  it('[DEPLOYOPS-008] with the App in Worker secrets, /setup answers 404 without touching the database', async () => {
+    let touched = 0;
+    const h = await harness({
+      settings: { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: PEM },
+      wrap: () => ({
+        run: async () => void touched++ as never,
+        all: async () => void touched++ as never,
+        batch: async () => void touched++ as never,
+      }),
+    });
+    h.deps.schemaUpToDate = async () => {
+      touched++;
+      return true;
+    };
+    expect((await h.get('/setup')).status).toBe(404);
+    expect((await h.post('/setup', { token: TOKEN })).status).toBe(404);
+    expect(touched).toBe(0);
+  });
+
+  it('[DEPLOYOPS-008] once the App is configured, by secrets or stored credentials, every setup route answers 404', async () => {
+    const bySecrets = await harness({ settings: { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: PEM } });
+    const stored = await harness();
+    expect(await writeSealed(stored.driver, await sealCredentials(KEY, 'v1', credentials()))).toBe(true);
+    for (const h of [bySecrets, stored]) {
+      const cookie = await issueSetupCookie(TOKEN, NOW);
+      const state = await setupState(TOKEN, await nonceOf(cookie));
+      for (const res of [
+        await h.get('/setup'),
+        await h.get('/setup', cookie),
+        await h.post('/setup', { token: TOKEN }),
+        await h.post('/setup/app', { name: 'x' }, cookie),
+        await h.get('/setup/github/callback?code=abc&state=' + state, cookie),
+      ]) {
+        expect(res.status).toBe(404);
+        expect(res.headers.get('set-cookie')).toBeNull();
+      }
+      expect(h.calls).toHaveLength(0);
+    }
+  });
+
+  it('[DEPLOYOPS-008, DEPLOYOPS-010] a stored record that does not decrypt keeps the page closed', async () => {
+    const h = await harness({ settings: { YOMORAI_CREDENTIALS_KEY: OTHER_KEY } });
+    await writeSealed(h.driver, await sealCredentials(KEY, 'v1', credentials()));
+    expect((await h.get('/setup')).status).toBe(404);
+    expect((await h.post('/setup', { token: TOKEN })).status).toBe(404);
+  });
+});
+
+describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
+  it('[DEPLOYOPS-009, GH-004] the manifest is the default one, pointed at this Worker, with the sign-in callback', () => {
+    const manifest = setupManifest(ORIGIN, 'Yomorai acme');
+    const base = appManifest({ name: 'Yomorai acme', url: ORIGIN, webhookUrl: ORIGIN + '/webhooks/github', variant: 'default' });
+    expect(manifest.default_permissions).toEqual(base.default_permissions);
+    expect(manifest.default_events).toEqual(base.default_events);
+    expect(manifest).toMatchObject({
+      name: 'Yomorai acme',
+      url: ORIGIN,
+      public: false,
+      hook_attributes: { url: ORIGIN + '/webhooks/github', active: true },
+      redirect_url: ORIGIN + '/setup/github/callback',
+      callback_urls: [ORIGIN + '/auth/github/callback'],
+    });
+    expect(manifest.default_permissions.contents).toBe('read');
+  });
+
+  it('[DEPLOYOPS-009] the App form posts the manifest to GitHub with a state bound to this setup session, for an account or an organization', async () => {
+    const h = await harness();
+    const { value } = await signIn(h);
+    const state = await setupState(TOKEN, await nonceOf(value));
+    const decode = (s: string) =>
+      s
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&');
+
+    const personal = await (await h.post('/setup/app', { name: 'Yomorai acme', organization: '' }, value)).text();
+    expect(decode(/<form method="post" action="([^"]+)"/.exec(personal)![1]!)).toBe('https://github.com/settings/apps/new?state=' + state);
+    const manifest = JSON.parse(decode(/name="manifest" value="([^"]+)"/.exec(personal)![1]!)) as { redirect_url: string };
+    expect(manifest).toEqual(setupManifest(ORIGIN, 'Yomorai acme'));
+
+    const org = await h.post('/setup/app', { name: 'Yomorai acme', organization: 'acme-corp' }, value);
+    expect(decode(/<form method="post" action="([^"]+)"/.exec(await org.text())![1]!)).toBe('https://github.com/organizations/acme-corp/settings/apps/new?state=' + state);
+    expect(org.headers.get('content-security-policy')).toContain('form-action');
+    expect(org.headers.get('content-security-policy')).toContain('https://github.com');
+
+    for (const bad of <Record<string, string>[]>[{ name: '' }, { name: 'x'.repeat(35) }, { name: '<script>' }, { name: 'ok', organization: '../../evil' }]) {
+      expect((await h.post('/setup/app', bad, value)).status).toBe(400);
+    }
+    // A second browser's session gets another state.
+    const other = await issueSetupCookie(TOKEN, NOW);
+    expect(await setupState(TOKEN, await nonceOf(other))).not.toBe(state);
+  });
+
+  it('[DEPLOYOPS-009] a callback without the setup cookie or with another state is refused before GitHub is contacted, and nothing is stored', async () => {
+    const h = await harness();
+    const { value } = await signIn(h);
+    const otherCookie = await issueSetupCookie(TOKEN, NOW);
+    const foreignState = await setupState(TOKEN, await nonceOf(otherCookie));
+    const goodState = await setupState(TOKEN, await nonceOf(value));
+    for (const res of [
+      await h.get('/setup/github/callback?code=abc&state=' + goodState),
+      await h.get('/setup/github/callback?code=abc&state=' + foreignState, value),
+      await h.get('/setup/github/callback?code=abc&state=', value),
+      await h.get('/setup/github/callback?code=abc', value),
+    ]) {
+      expect(res.status).toBe(403);
+    }
+    expect(h.calls).toHaveLength(0);
+    expect(await readSealed(h.driver)).toBeNull();
+  });
+
+  it('[DEPLOYOPS-009, DEPLOYOPS-010] the code is converted once, the credentials are stored encrypted and audited, and the page closes', async () => {
+    const h = await harness();
+    const { value } = await signIn(h);
+    const state = await setupState(TOKEN, await nonceOf(value));
+    const res = await h.get('/setup/github/callback?code=code_123-abc&state=' + state, value);
+    expect(res.status).toBe(200);
+    expect(h.calls).toEqual([{ url: 'https://api.github.com/app-manifests/code_123-abc/conversions', method: 'POST' }]);
+    const page = await res.text();
+    expect(page).toContain('https://github.com/apps/yomorai-acme/installations/new');
+    expect(res.headers.get('set-cookie')).toMatch(/Max-Age=0/);
+
+    const sealed = (await readSealed(h.driver))!;
+    expect(sealed).toMatchObject({ name: APP_RECORD, keyVersion: 'v1' });
+    expect(sealed.iv).toMatch(/^[0-9a-f]{24}$/);
+    const raw = JSON.stringify(await h.driver.all('SELECT * FROM app_credentials'));
+    for (const secret of [conversion.pem.split('\n')[1]!, conversion.webhook_secret, conversion.client_secret]) expect(raw).not.toContain(secret);
+    expect(await openCredentials(KEY, sealed)).toEqual(credentials());
+
+    expect(h.audits).toEqual([expect.objectContaining({ action: 'config_changed', outcome: 'success', target: { subject: 'github_app:yomorai-acme' } })]);
+    const logged = JSON.stringify(h.logs) + JSON.stringify(h.audits);
+    for (const secret of [TOKEN, KEY, conversion.webhook_secret, conversion.client_secret, 'code_123-abc', conversion.pem.split('\n')[1]!]) expect(logged).not.toContain(secret);
+
+    expect((await h.get('/setup')).status).toBe(404);
+    expect((await h.get('/setup/github/callback?code=code_123-abc&state=' + state, value)).status).toBe(404);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it('[DEPLOYOPS-009] an answer from GitHub that is not a manifest conversion stores nothing', async () => {
+    for (const reply of [
+      () => Response.json({ message: 'Not Found' }, { status: 404 }),
+      () => Response.json({ ...conversion, pem: 'not a key' }, { status: 201 }),
+      () => Response.json({ ...conversion, html_url: 'javascript:alert(1)' }, { status: 201 }),
+      () => new Response('<html>', { status: 201 }),
+    ]) {
+      const h = await harness({ github: reply });
+      const { value } = await signIn(h);
+      const res = await h.get('/setup/github/callback?code=abc&state=' + (await setupState(TOKEN, await nonceOf(value))), value);
+      expect(res.status).toBe(502);
+      const text = await res.text();
+      // A 2xx answer means GitHub converted the code: the App probably exists and must be deleted before a retry.
+      if (reply().ok) expect(text).toMatch(/probably created the App[\s\S]*Delete the new App/);
+      else expect(text).toMatch(/did not accept the code/);
+      expect(await readSealed(h.driver)).toBeNull();
+      expect((await h.get('/setup', value)).status).toBe(200);
+    }
+  });
+
+  it('[DEPLOYOPS-009] GitHub unreachable: the page says the code is single-use instead of inviting a reload', async () => {
+    const h = await harness({
+      github: () => {
+        throw new TypeError('network down');
+      },
+    });
+    const { value } = await signIn(h);
+    const res = await h.get('/setup/github/callback?code=abc&state=' + (await setupState(TOKEN, await nonceOf(value))), value);
+    expect(res.status).toBe(502);
+    const text = await res.text();
+    expect(text).not.toMatch(/reload/i);
+    expect(text).toMatch(/used only once/);
+  });
+
+  /** A database whose writes to app_credentials fail `failures` times (Infinity: always). */
+  const failingWrites =
+    (failures: number) =>
+    (driver: SqlDriver): SqlDriver & { attempts: number } => {
+      const wrapped = {
+        attempts: 0,
+        all: driver.all.bind(driver),
+        batch: driver.batch.bind(driver),
+        run: async (sql: string, params?: readonly (string | number | null)[]) => {
+          if (sql.startsWith('INSERT INTO app_credentials') && wrapped.attempts++ < failures) throw new Error('D1_ERROR: network connection lost');
+          return driver.run(sql, params);
+        },
+      };
+      return wrapped;
+    };
+
+  it('[DEPLOYOPS-009] a failed write of the credentials is retried, and the setup completes', async () => {
+    const h = await harness({ wrap: failingWrites(2) });
+    const { value } = await signIn(h);
+    const res = await h.get('/setup/github/callback?code=abc&state=' + (await setupState(TOKEN, await nonceOf(value))), value);
+    expect(res.status).toBe(200);
+    expect(await openCredentials(KEY, (await readSealed(h.driver))!)).toEqual(credentials());
+    expect(h.logs.filter((e) => e.event === 'setup_store_failed')).toHaveLength(2);
+  });
+
+  it('[DEPLOYOPS-009] when the credentials cannot be stored, a no-store page says how to finish with Worker secrets and shows no credential', async () => {
+    const h = await harness({ wrap: failingWrites(Infinity) });
+    const { value } = await signIn(h);
+    const res = await h.get('/setup/github/callback?code=abc&state=' + (await setupState(TOKEN, await nonceOf(value))), value);
+    expect(res.status).toBe(500);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const text = await res.text();
+    expect(text).toContain('123456');
+    expect(text).toContain('yomorai-acme');
+    expect(text).toContain(conversion.client_id);
+    for (const name of ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET']) expect(text).toContain(name);
+    for (const secret of [conversion.pem.split('\n')[1]!, conversion.webhook_secret, conversion.client_secret]) expect(text).not.toContain(secret);
+    expect(await readSealed(h.driver)).toBeNull();
+    expect(JSON.stringify(h.logs)).not.toContain(conversion.client_secret);
+  });
+
+  it('[DEPLOYOPS-009] when another tab stored an App first, the page names both and changes nothing', async () => {
+    const h = await harness({
+      // While GitHub converts this code, a setup in another tab stores its own App.
+      github: async (_url, driver) => {
+        await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials({ appId: '999', slug: 'yomorai-other' })));
+        return Response.json(conversion, { status: 201 });
+      },
+    });
+    const { value } = await signIn(h);
+    const res = await h.get('/setup/github/callback?code=abc&state=' + (await setupState(TOKEN, await nonceOf(value))), value);
+    expect(res.status).toBe(409);
+    const text = await res.text();
+    expect(text).toContain('yomorai-other');
+    expect(text).toContain('yomorai-acme');
+    expect(await openCredentials(KEY, (await readSealed(h.driver))!)).toMatchObject({ appId: '999' });
+    expect(h.audits).toHaveLength(0);
+  });
+
+  it('[DEPLOYOPS-009] a failed audit write after the credentials are stored is logged, not turned into an error', async () => {
+    const h = await harness({
+      audit: async () => {
+        throw new Error('audit chain busy');
+      },
+    });
+    const { value } = await signIn(h);
+    const res = await h.get('/setup/github/callback?code=abc&state=' + (await setupState(TOKEN, await nonceOf(value))), value);
+    expect(res.status).toBe(200);
+    expect(await readSealed(h.driver)).not.toBeNull();
+    expect(h.logs.map((e) => e.event)).toContain('setup_audit_failed');
+  });
+});
+
+describe('one-click setup: encrypted credentials (DEPLOYOPS-010)', () => {
+  it('[DEPLOYOPS-010] a sealed record opens with its key, and every seal uses a fresh IV', async () => {
+    const a = await sealCredentials(KEY, 'v1', credentials());
+    const b = await sealCredentials(KEY, 'v1', credentials());
+    expect(a.iv).not.toBe(b.iv);
+    expect(a.ciphertext).not.toBe(b.ciphertext);
+    expect(await openCredentials(KEY, a)).toEqual(credentials());
+    expect(await openCredentials(KEY, b)).toEqual(credentials());
+  });
+
+  it('[DEPLOYOPS-010] an altered ciphertext or IV, another key, another record name or a relabelled key version fails as invalid_config', async () => {
+    const sealed = await sealCredentials(KEY, 'v1', credentials());
+    const flip = (hex: string, at: number) => hex.slice(0, at) + (hex[at] === '0' ? '1' : '0') + hex.slice(at + 1);
+    const variants: [string, string, SealedRecord][] = [
+      ['ciphertext', KEY, { ...sealed, ciphertext: flip(sealed.ciphertext, 10) }],
+      ['tag', KEY, { ...sealed, ciphertext: flip(sealed.ciphertext, sealed.ciphertext.length - 1) }],
+      ['iv', KEY, { ...sealed, iv: flip(sealed.iv, 0) }],
+      ['key', OTHER_KEY, sealed],
+      ['name', KEY, { ...sealed, name: 'other_record' }],
+      ['version', KEY, { ...sealed, keyVersion: 'v2' }],
+    ];
+    for (const [, key, record] of variants) await expect(openCredentials(key, record)).rejects.toMatchObject({ code: 'invalid_config' });
+
+    // Stored, the damaged record is a configuration error, never "not configured".
+    const driver = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+    await writeSealed(driver, variants[0]![2]);
+    await expect(appEnv({ YOMORAI_CREDENTIALS_KEY: KEY }, driver)).rejects.toMatchObject({ code: 'invalid_config' });
+  });
+
+  it('[DEPLOYOPS-010] the key must be 32 bytes of hex; without one, stored credentials are not read', async () => {
+    const driver = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+    await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials()));
+    for (const YOMORAI_CREDENTIALS_KEY of [undefined, '', 'abc', 'zz'.repeat(32), KEY + '00']) {
+      await expect(appEnv({ YOMORAI_CREDENTIALS_KEY }, driver)).rejects.toMatchObject({ code: 'invalid_config' });
+    }
+  });
+
+  it('[DEPLOYOPS-010] a record is written once; a second setup cannot replace it', async () => {
+    const driver = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+    expect(await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials()))).toBe(true);
+    expect(await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials({ appId: '999' })))).toBe(false);
+    expect(await appEnv({ YOMORAI_CREDENTIALS_KEY: KEY }, driver)).toMatchObject({ GITHUB_APP_ID: '123456' });
+    expect(await openCredentials(KEY, (await readSealed(driver))!)).toMatchObject({ appId: '123456' });
+  });
+
+  it('[DEPLOYOPS-010] secrets take precedence: with GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY set, nothing stored is read', async () => {
+    const driver = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+    await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials()));
+    const env = { GITHUB_APP_ID: '42', GITHUB_APP_PRIVATE_KEY: 'env-key', GITHUB_WEBHOOK_SECRET: 'env-webhook-secret', YOMORAI_CREDENTIALS_KEY: OTHER_KEY };
+    // The other key would fail to decrypt the record: it is never tried.
+    expect(await appEnv(env, driver)).toBe(env);
+
+    const fromStore = await appEnv({ YOMORAI_CREDENTIALS_KEY: KEY, SESSION_SECRET: 'session' }, driver);
+    expect(fromStore).toMatchObject({
+      GITHUB_APP_ID: '123456',
+      GITHUB_APP_PRIVATE_KEY: PEM,
+      GITHUB_WEBHOOK_SECRET: conversion.webhook_secret,
+      GITHUB_CLIENT_ID: conversion.client_id,
+      GITHUB_CLIENT_SECRET: conversion.client_secret,
+      SESSION_SECRET: 'session',
+    });
+  });
+
+  it('[DEPLOYOPS-010] secrets win field by field: an operator-set webhook secret or client is kept, only unset names are filled', async () => {
+    const driver = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+    await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials()));
+    const env = { YOMORAI_CREDENTIALS_KEY: KEY, GITHUB_WEBHOOK_SECRET: 'operator-webhook-secret', GITHUB_CLIENT_ID: 'operator-client', GITHUB_CLIENT_SECRET: '' };
+    const derived = await appEnv(env, driver);
+    expect(derived).toMatchObject({
+      GITHUB_APP_ID: '123456',
+      GITHUB_APP_PRIVATE_KEY: PEM,
+      GITHUB_WEBHOOK_SECRET: 'operator-webhook-secret',
+      GITHUB_CLIENT_ID: 'operator-client',
+      // Empty counts as unset.
+      GITHUB_CLIENT_SECRET: conversion.client_secret,
+    });
+    expect(env.GITHUB_WEBHOOK_SECRET).toBe('operator-webhook-secret');
+  });
+
+  it('[DEPLOYOPS-010] the resolver returns the same derived environment while the record is unchanged, and a new one after it is replaced or removed', async () => {
+    const driver = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+    await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials()));
+    let now = NOW;
+    const resolve = storedAppResolver({ now: () => now, ttlMs: 60_000, noneTtlMs: 15_000, maxStaleMs: 15 * 60_000 });
+    const env = { YOMORAI_CREDENTIALS_KEY: KEY };
+    const first = await resolve(env, driver);
+    expect(first).not.toBe(env);
+    now += 30_000;
+    expect(await resolve(env, driver)).toBe(first);
+    now += 10 * 60_000;
+    // Past the TTL the record is read again; unchanged, the same object comes back (caches keyed by it survive).
+    expect(await resolve(env, driver)).toBe(first);
+
+    await driver.run('DELETE FROM app_credentials');
+    await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials({ appId: '777' })));
+    now += 61_000;
+    const second = await resolve(env, driver);
+    expect(second).not.toBe(first);
+    expect(second).toMatchObject({ GITHUB_APP_ID: '777' });
+
+    await driver.run('DELETE FROM app_credentials');
+    now += 61_000;
+    expect(await resolve(env, driver)).toBe(env);
+    // With the App in secrets the database is not read.
+    const secrets = { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: 'k' };
+    expect(await resolve(secrets, { all: () => Promise.reject(new Error('read')) } as unknown as SqlDriver)).toBe(secrets);
+  });
+
+  it('[DEPLOYOPS-010] once stored credentials are read, loggers and stores built from the base environment (the agent, retention, self-test) redact them too', async () => {
+    const db = new DatabaseSync(':memory:');
+    const driver = d1Driver(d1Of(db));
+    await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+    const secret = { webhookSecret: 'webhook-secret-for-redaction-test', clientSecret: 'client-secret-for-redaction-test' };
+    await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials(secret)));
+    // What platform.ts appEnvOf does, through the D1 driver.
+    const derived = await storedAppResolver({ now: () => NOW, ttlMs: 60_000, noneTtlMs: 15_000, maxStaleMs: 15 * 60_000 })({ YOMORAI_CREDENTIALS_KEY: KEY }, driver);
+    expect(derived).toMatchObject({ GITHUB_WEBHOOK_SECRET: secret.webhookSecret });
+    // A base environment, as a Durable Object or the cron trigger holds it: no App names at all.
+    const base = { SESSION_SECRET: 'session-secret-value-0123456789abcdef' };
+    // platform.ts: redactedValues(env) = withStoredSecretValues(secretValues(env, SECRET_NAMES)), used by loggerOf and storeOf.
+    const values = withStoredSecretValues(secretValues(base, SECRET_NAMES));
+    for (const value of [base.SESSION_SECRET, secret.webhookSecret, secret.clientSecret, PEM, PEM.split('\n')[1]!]) expect(values).toContain(value);
+    const { sink, events } = memorySink();
+    const redactor = createRedactor(values);
+    const logger = createLogger({ sink, redact: (t) => redactor.redact(t) });
+    logger.error('github_failed', { message: 'webhook ' + secret.webhookSecret + ' key line ' + PEM.split('\n')[2] + ' client ' + secret.clientSecret });
+    const logged = JSON.stringify(events);
+    for (const value of [secret.webhookSecret, secret.clientSecret, PEM.split('\n')[2]!]) expect(logged).not.toContain(value);
+    expect(storedSecretValues()).toContain(secret.clientSecret);
+  });
+
+  it('[DEPLOYOPS-010] configuration failures keep their codes; a failed database read is transient and retryable', () => {
+    expect(configurationFailure(new YomoraiError('schema_out_of_date', 'behind'))).toMatchObject({ code: 'schema_out_of_date' });
+    expect(configurationFailure(new YomoraiError('invalid_config', 'bad key'))).toEqual({ code: 'invalid_config', message: 'bad key', retryable: false });
+    expect(configurationFailure(new Error('D1_ERROR: network connection lost'))).toMatchObject({ code: 'provider_unavailable', retryable: true });
+  });
+
+  it('[DEPLOYOPS-010] stored credential values are redacted like the secrets they stand for, and so are the setup token and the key', async () => {
+    const driver = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+    await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials()));
+    const env = await appEnv({ YOMORAI_CREDENTIALS_KEY: KEY, SETUP_TOKEN: TOKEN }, driver);
+    const values = secretValues(env, SECRET_NAMES);
+    for (const secret of [PEM, conversion.webhook_secret, conversion.client_secret, TOKEN, KEY]) expect(values).toContain(secret);
+    const redactor = createRedactor(values);
+    const text = redactor.redact('webhook ' + conversion.webhook_secret + ' client ' + conversion.client_secret + ' token ' + TOKEN + ' key ' + KEY);
+    for (const secret of [conversion.webhook_secret, conversion.client_secret, TOKEN, KEY]) expect(text).not.toContain(secret);
+  });
+
+  it('[DEPLOYOPS-010, DEPLOYOPS-005] on a database behind schema version 3, stored credentials are a schema error and the setup page waits for the migration', async () => {
+    const driver = nodeSqliteDriver(':memory:');
+    const store = new SqlMetadataStore(driver, { clock: { now: () => NOW } });
+    await driver.run('CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+    await expect(appEnv({ YOMORAI_CREDENTIALS_KEY: KEY }, driver)).rejects.toMatchObject({ code: 'schema_out_of_date' });
+    const h = await harness();
+    const res = await handleSetup(new Request(ORIGIN + '/setup'), { ...h.deps, driver, schemaUpToDate: async () => (await store.schemaStatus()).upToDate });
+    expect(res.status).toBe(503);
+  });
+});
+
+describe('one-click setup: hardening', () => {
+  const callback = async (h: Harness, cookie: string) => h.get('/setup/github/callback?code=abc&state=' + (await setupState(TOKEN, await nonceOf(cookie))), cookie);
+
+  it('[DEPLOYOPS-009] a record that exists but cannot be read back is reported as unconfirmed, and no App is called unused', async () => {
+    let inserted = false;
+    const h = await harness({
+      wrap: (driver) => ({
+        // The insert finds a record (another tab's, or an earlier attempt of ours), and every read of it after that fails.
+        run: async (sql, params) => {
+          if (!sql.startsWith('INSERT INTO app_credentials')) return driver.run(sql, params);
+          inserted = true;
+          return { changes: 0 };
+        },
+        all: async <T>(sql: string, params?: readonly (string | number | null)[]) => {
+          if (inserted && sql.includes('FROM app_credentials')) throw new Error('D1_ERROR: network connection lost');
+          return driver.all<T>(sql, params);
+        },
+        batch: (statements) => driver.batch(statements),
+      }),
+    });
+    const { value } = await signIn(h);
+    const res = await callback(h, value);
+    expect(res.status).toBe(500);
+    const text = await res.text();
+    expect(text).toMatch(/could not be read back/);
+    expect(text).toMatch(/Do not delete/);
+    expect(text).not.toMatch(/is not used by anything/);
+    expect(h.logs.filter((e) => e.event === 'setup_readback_failed')).toHaveLength(3);
+    expect(h.audits).toHaveLength(0);
+  });
+
+  it('[DEPLOYOPS-009] a read-back that finds this App (an earlier attempt landed) completes the setup', async () => {
+    let inserts = 0;
+    const h = await harness({
+      wrap: (driver) => ({
+        run: async (sql, params) => {
+          // The first insert lands but its answer is lost; the retry then finds the record.
+          if (sql.startsWith('INSERT INTO app_credentials') && inserts++ === 0) {
+            await driver.run(sql, params);
+            throw new Error('D1_ERROR: network connection lost');
+          }
+          return driver.run(sql, params);
+        },
+        all: <T>(sql: string, params?: readonly (string | number | null)[]) => driver.all<T>(sql, params),
+        batch: (statements) => driver.batch(statements),
+      }),
+    });
+    const { value } = await signIn(h);
+    expect((await callback(h, value)).status).toBe(200);
+    expect(h.audits).toHaveLength(1);
+  });
+
+  it('[DEPLOYOPS-008] the token rule is a format, the output of openssl rand -hex 32, and a wrong token is logged and refused without any record', async () => {
+    expect(setupTokenProblem(TOKEN)).toBeNull();
+    expect(setupTokenProblem('')).toMatch(/not set/);
+    for (const bad of [TOKEN.toUpperCase(), TOKEN.slice(2), TOKEN + 'ab', 'z'.repeat(64)]) expect(setupTokenProblem(bad)).toMatch(/64 lower-case hex/);
+    const h = await harness();
+    for (let i = 0; i < 20; i++) expect((await h.post('/setup', { token: 'wrong-' + i })).status).toBe(403);
+    expect(h.logs.filter((e) => e.event === 'setup_token_rejected')).toHaveLength(20);
+    // Nothing is written for unauthenticated requests, and the right token is accepted at once.
+    expect(await h.driver.all("SELECT key FROM host_state WHERE key LIKE 'setup%'")).toEqual([]);
+    expect((await h.post('/setup', { token: TOKEN })).status).toBe(303);
+  });
+
+  it('[DEPLOYOPS-008] the setup cookie follows the session cookie rules: __Host- and Secure on HTTPS, neither on a plain-HTTP development server', async () => {
+    const h = await harness();
+    expect((await signIn(h)).attributes).toMatch(/Secure/);
+    const local = await handleSetup(
+      new Request('http://localhost:8787/setup', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://localhost:8787' }, body: 'token=' + TOKEN }),
+      h.deps,
+    );
+    const header = local.headers.get('set-cookie') ?? '';
+    expect(header).toMatch(/^yomorai_setup=/);
+    expect(header).not.toMatch(/Secure/);
+    expect(header).toMatch(/HttpOnly/);
+    expect(header).toMatch(/SameSite=Lax/);
+  });
+
+  it('[DEPLOYOPS-008] unauthenticated answers of the Worker do not point at the setup page', () => {
+    for (const file of ['index.ts', 'host.ts', 'app-credentials.ts', 'platform.ts']) {
+      const source = readFileSync(new URL('../../apps/worker/src/' + file, import.meta.url), 'utf8');
+      expect(
+        (source.match(/['"`][^'"`\n]*\/setup\b[^'"`\n]*['"`]/g) ?? []).filter((s) => !s.includes('./setup.ts')),
+        file,
+      ).toEqual([]);
+    }
+  });
+
+  it('[DEPLOYOPS-010] a malformed stored row is a schema error: invalid_config, never decrypted', async () => {
+    for (const bad of [{ iv: 'zz'.repeat(12) }, { iv: 'ab' }, { ciphertext: 'abc' }, { key_version: 'v 1' }, { created_at: 'yesterday' }]) {
+      const driver = nodeSqliteDriver(':memory:');
+      await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+      const sealed = await sealCredentials(KEY, 'v1', credentials());
+      const row = { name: sealed.name, iv: sealed.iv, ciphertext: sealed.ciphertext, key_version: sealed.keyVersion, created_at: sealed.createdAt, ...bad };
+      await driver.run('INSERT INTO app_credentials (name, iv, ciphertext, key_version, created_at) VALUES (?, ?, ?, ?, ?)', [row.name, row.iv, row.ciphertext, row.key_version, row.created_at]);
+      await expect(appEnv({ YOMORAI_CREDENTIALS_KEY: KEY }, driver)).rejects.toMatchObject({ code: 'invalid_config', message: expect.stringContaining('malformed') });
+    }
+  });
+
+  it('[DEPLOYOPS-010] a store and a logger built before the credentials arrived reject and redact them once known', async () => {
+    const driver = nodeSqliteDriver(':memory:');
+    const store = new SqlMetadataStore(driver, { clock: { now: () => NOW }, secretValues: () => withStoredSecretValues([]) });
+    await store.migrate();
+    const { sink, events } = memorySink();
+    const logger = createLogger({ sink, redact: liveRedaction([]) });
+    const fresh = { privateKeyPem: PEM, webhookSecret: 'late-webhook-secret-0123456789', clientSecret: 'late-client-secret-0123456789' };
+    logger.info('before', { note: 'nothing secret' });
+    rememberSecretValues(fresh);
+    await expect(store.appendAudit({ actor: { type: 'system', id: 'setup' }, action: 'config_changed', target: {}, outcome: 'success', reason: 'leaked ' + fresh.clientSecret })).rejects.toMatchObject(
+      {
+        code: 'invalid_input',
+      },
+    );
+    logger.warn('after', { detail: 'webhook ' + fresh.webhookSecret });
+    expect(JSON.stringify(events)).not.toContain(fresh.webhookSecret);
+  });
+
+  it('[DEPLOYOPS-010] the resolver serves a found App through a failed re-read for at most maxStaleMs, never through a decryption failure', async () => {
+    const real = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(real, { clock: { now: () => NOW } }).migrate();
+    await writeSealed(real, await sealCredentials(KEY, 'v1', credentials()));
+    let failing = false;
+    const driver: SqlDriver = {
+      run: (sql, params) => real.run(sql, params),
+      batch: (s) => real.batch(s),
+      all: async <T>(sql: string, params?: readonly (string | number | null)[]) => {
+        if (failing) throw new Error('D1_ERROR: network connection lost');
+        return real.all<T>(sql, params);
+      },
+    };
+    let now = NOW;
+    const stale: number[] = [];
+    const resolve = storedAppResolver({ now: () => now, ttlMs: 60_000, noneTtlMs: 15_000, maxStaleMs: 15 * 60_000, onStale: (_e, age) => void stale.push(age) });
+    const env = { YOMORAI_CREDENTIALS_KEY: KEY };
+    const first = await resolve(env, driver);
+    failing = true;
+    now += 5 * 60_000;
+    expect(await resolve(env, driver)).toBe(first);
+    expect(stale).toEqual([5 * 60_000]);
+    now = NOW + 16 * 60_000;
+    await expect(resolve(env, driver)).rejects.toThrow(/D1_ERROR/);
+
+    // A record that no longer decrypts is not bridged.
+    failing = false;
+    const other = storedAppResolver({ now: () => now, ttlMs: 60_000, noneTtlMs: 15_000, maxStaleMs: 15 * 60_000 });
+    const env2 = { YOMORAI_CREDENTIALS_KEY: KEY };
+    await other(env2, driver);
+    await real.run('DELETE FROM app_credentials');
+    await writeSealed(real, await sealCredentials(OTHER_KEY, 'v1', credentials()));
+    now += 61_000;
+    await expect(other(env2, driver)).rejects.toMatchObject({ code: 'invalid_config' });
+  });
+
+  it('[DEPLOYOPS-010] before setup, "no App" is cached too, and forgetting it makes a newly stored App visible at once', async () => {
+    const real = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(real, { clock: { now: () => NOW } }).migrate();
+    let reads = 0;
+    const driver: SqlDriver = {
+      run: (s, p) => real.run(s, p),
+      batch: (s) => real.batch(s),
+      all: <T>(s: string, p?: readonly (string | number | null)[]) => {
+        reads++;
+        return real.all<T>(s, p);
+      },
+    };
+    let now = NOW;
+    const resolve = storedAppResolver({ now: () => now, ttlMs: 60_000, noneTtlMs: 15_000, maxStaleMs: 15 * 60_000 });
+    const env = { YOMORAI_CREDENTIALS_KEY: KEY };
+    expect(await resolve(env, driver)).toBe(env);
+    expect(await resolve(env, driver)).toBe(env);
+    expect(reads).toBe(1);
+    await writeSealed(real, await sealCredentials(KEY, 'v1', credentials()));
+    now += 5_000;
+    expect(await resolve(env, driver)).toBe(env);
+    resolve.forget(env);
+    expect(await resolve(env, driver)).toMatchObject({ GITHUB_APP_ID: '123456' });
+  });
+});
+
+describe('one-click setup: stored credentials in a review run', () => {
+  it("[DEPLOYOPS-010] credentials are resolved inside the step that needs them; a failed read is that step's error, retried and thrown like any other; a self-test never reads them", async () => {
+    let reads = 0;
+    const failing = lazyGithub(false, async () => {
+      reads++;
+      throw new Error('D1_ERROR: network connection lost');
+    });
+    // Nothing is read until a step asks.
+    expect(reads).toBe(0);
+    // A step runtime that retries like Workflows (the limit from review-steps.ts), and the review's real orchestration.
+    const attempts = new Map<string, number>();
+    const runtime: StepRuntime = {
+      async do(name, config, run) {
+        for (let attempt = 1; ; attempt++) {
+          attempts.set(name, attempt);
+          try {
+            return await run();
+          } catch (error) {
+            if (attempt > config.retries.limit) throw error;
+          }
+        }
+      },
+      sleep: async () => {},
+    };
+    const probeFailingWith = (resolve: () => Promise<GitHubPort | null>) =>
+      runReviewSteps(runtime, {
+        probeDeployments: async () => {
+          await resolve();
+          return { ready: true };
+        },
+        runUntil: async () => ({ status: 'succeeded' }),
+        planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
+        runBatch: async () => ({ derived: {} }),
+        chooseDerived: () => [],
+        now: () => NOW,
+      });
+    // The credential read failure surfaces as the probe step's error, after the step's retries...
+    await expect(probeFailingWith(failing)).rejects.toThrow(/D1_ERROR/);
+    expect(reads).toBe(attempts.get('deployments:probe:1'));
+    expect(reads).toBeGreaterThan(1);
+    // ...exactly as any other error of that step does.
+    attempts.clear();
+    await expect(probeFailingWith(() => Promise.reject(new Error('GitHub answered 502')))).rejects.toThrow(/502/);
+    expect(attempts.get('deployments:probe:1')).toBe(reads);
+    // A self-test review never resolves credentials.
+    let selftestReads = 0;
+    expect(await lazyGithub(true, async () => (selftestReads++, {} as GitHubPort))()).toBeNull();
+    expect(selftestReads).toBe(0);
+  });
+
+  it('[DEPLOYOPS-010] a logger built before an isolate reads the stored credentials (the repository agent wakes without reading them) redacts them once read', async () => {
+    const driver = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+    const secret = { webhookSecret: 'agent-webhook-secret-0123456789', clientSecret: 'agent-client-secret-0123456789' };
+    await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials(secret)));
+    // The agent's logger and store: built from the base environment, before anything was read.
+    const { sink, events } = memorySink();
+    const logger = createLogger({ sink, redact: liveRedaction(secretValues({ SESSION_SECRET: 'session-secret-0123456789abcdef' }, SECRET_NAMES)) });
+    const store = new SqlMetadataStore(driver, { clock: { now: () => NOW }, secretValues: () => withStoredSecretValues([]) });
+    // Something in the isolate reads the record (a review step, the API).
+    await appEnv({ YOMORAI_CREDENTIALS_KEY: KEY }, driver);
+    logger.error('rpc_failed', { message: 'webhook ' + secret.webhookSecret + ' session session-secret-0123456789abcdef' });
+    expect(JSON.stringify(events)).not.toContain(secret.webhookSecret);
+    expect(JSON.stringify(events)).not.toContain('session-secret-0123456789abcdef');
+    await expect(store.appendAudit({ actor: { type: 'system', id: 'agent' }, action: 'config_changed', target: {}, outcome: 'success', reason: secret.clientSecret })).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+  });
+});

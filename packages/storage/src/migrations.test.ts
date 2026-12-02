@@ -18,6 +18,7 @@ describe('migrations', () => {
     const tables = (await driver.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")).map((r) => r.name);
     expect(tables).toEqual([
       'api_tokens',
+      'app_credentials',
       'audit_head',
       'audit_log',
       'auth_profiles',

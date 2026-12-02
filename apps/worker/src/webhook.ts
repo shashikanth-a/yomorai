@@ -39,7 +39,7 @@ export interface WebhookContext {
   clock: Clock;
   logger: Logger;
   /** A GitHub client acting as the App installation. */
-  githubFor(installationId: string): GitHubPort;
+  githubFor(installationId: string): GitHubPort | Promise<GitHubPort>;
   agent(repository: string): RepoAgentPort;
   dashboardUrl: string | null;
   /** AUTHZ-008: start the production-baseline pre-capture of a default-branch deployment. */
@@ -169,7 +169,7 @@ async function prepare(ctx: WebhookContext, repository: string, installationId: 
   const known = installationId === null ? await ctx.store.getState(installationKey(repository)) : String(installationId);
   if (!known) return null;
   if (installationId !== null && (await ctx.store.getState(installationKey(repository))) !== known) await ctx.store.putState(installationKey(repository), known);
-  const github = ctx.githubFor(known);
+  const github = await ctx.githubFor(known);
   const effective = await effectiveConfig(github, ctx.store, repository);
   if (!effective) return null;
   const setup = setupFrom(repository, effective, known);

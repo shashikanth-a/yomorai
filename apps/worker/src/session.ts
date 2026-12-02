@@ -78,11 +78,12 @@ export function cookieOf(request: Request, name: string): string | null {
   return null;
 }
 
-const secureOf = (request: Request): boolean => new URL(request.url).protocol === 'https:';
+export const secureOf = (request: Request): boolean => new URL(request.url).protocol === 'https:';
 export const sessionCookieName = (request: Request): string => (secureOf(request) ? '__Host-yomorai_session' : 'yomorai_session');
 const stateCookieName = (request: Request): string => (secureOf(request) ? '__Host-yomorai_oauth' : 'yomorai_oauth');
 
-function setCookie(request: Request, name: string, value: string, maxAgeSeconds: number): string {
+/** A Set-Cookie value: Path=/, HttpOnly, SameSite=Lax, and Secure on HTTPS (where the name carries the `__Host-` prefix). */
+export function setCookie(request: Request, name: string, value: string, maxAgeSeconds: number): string {
   return name + '=' + value + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + maxAgeSeconds + (secureOf(request) ? '; Secure' : '');
 }
 

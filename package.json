@@ -31,7 +31,8 @@
     "fmt:check": "oxfmt --check .",
     "test:e2e": "tsx scripts/test.ts e2e",
     "test:timings": "tsx scripts/test.ts unit acceptance contract property integration security e2e --update-timings",
-    "build:npm": "tsx scripts/build-npm.ts"
+    "build:npm": "tsx scripts/build-npm.ts",
+    "build:deploy": "tsx scripts/build-deploy.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261129.1",

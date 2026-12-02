@@ -6,6 +6,12 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- "Deploy to Cloudflare": a button in the README deploys the Worker and the dashboard from the `deploy` branch, a
+  self-contained package that `scripts/build-deploy.ts` builds from `main` (without the Lighthouse container). A setup
+  page at `/setup`, behind `SETUP_TOKEN` (64 hex characters), creates the GitHub App with GitHub's manifest flow and
+  stores its credentials in the deployment's D1 database, encrypted with AES-256-GCM under `YOMORAI_CREDENTIALS_KEY`.
+  Schema version 3 adds the `app_credentials` table; the deploy command applies it.
+
 ## [0.0.2]
 
 - The GitHub Action is at the repository root (`shashikanth-a/yomorai@v0.0.2`), so GitHub Marketplace can list it; `apps/github-action@v0.0.1` still works at that tag.

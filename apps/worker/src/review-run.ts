@@ -159,7 +159,18 @@ export const SECRET_NAMES = [
   'LANGFUSE_PUBLIC_KEY',
   'OTEL_EXPORTER_OTLP_HEADERS',
   'PERF_RUNNER_TOKEN',
+  // DEPLOYOPS-008, DEPLOYOPS-010: the setup page's token and the key of the stored App credentials.
+  'SETUP_TOKEN',
+  'YOMORAI_CREDENTIALS_KEY',
 ] as const;
+
+/**
+ * DEPLOYOPS-010: the App's GitHub client as a function that a step calls when it needs the client, instead of a
+ * value resolved at the top of the run. Credentials may now come from D1 (the setup page's stored record), and a
+ * read there can fail; called inside the step, the failure is that step's error, handled as any other error of
+ * the step is. A self-test review never resolves them.
+ */
+export const lazyGithub = (selftest: boolean, resolve: () => Promise<GitHubPort | null>): (() => Promise<GitHubPort | null>) => (selftest ? () => Promise.resolve(null) : () => resolve());
 
 export interface EnginePorts {
   store: MetadataStore;

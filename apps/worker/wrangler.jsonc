@@ -28,7 +28,7 @@
     "directory": "../web/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/webhooks/*", "/auth/*", "/healthz", "/healthz/*"]
+    "run_worker_first": ["/api/*", "/webhooks/*", "/auth/*", "/healthz", "/healthz/*", "/setup", "/setup/*"]
   },
 
   // Metadata: reviews, findings, evidence records, usage, audit log, configuration (STORE-001).
@@ -83,6 +83,8 @@
     "LANGFUSE_BASE_URL": "",
     "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "",
     // Label stored with each encrypted authentication profile; change it when you rotate YOMORAI_PROFILE_KEY.
-    "YOMORAI_PROFILE_KEY_VERSION": "v1"
+    "YOMORAI_PROFILE_KEY_VERSION": "v1",
+    // Label stored with the GitHub App credentials the setup page encrypts (DEPLOYOPS-010); change it when you rotate YOMORAI_CREDENTIALS_KEY.
+    "YOMORAI_CREDENTIALS_KEY_VERSION": "v1"
   }
 }

@@ -48,6 +48,7 @@ Set in `wrangler.jsonc` under `vars`. None of them is secret.
 | `LANGFUSE_BASE_URL` | Langfuse host, for example `https://us.cloud.langfuse.com`. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full OTLP/HTTP traces URL of any OpenTelemetry backend. |
 | `YOMORAI_PROFILE_KEY_VERSION` | Label stored with each encrypted authentication profile. Change it when you rotate the key. |
+| `YOMORAI_CREDENTIALS_KEY_VERSION` | Label stored with the GitHub App credentials the setup page encrypts. Change it when you rotate `YOMORAI_CREDENTIALS_KEY`. |
 | `BROWSER_ACCOUNT_LIMIT` | The account's Browser Run concurrency (Workers Paid: 200, Free: 3). Default 3. |
 | `BROWSERS_PER_REPOSITORY` | Remote browsers one repository may hold at once, never above `BROWSER_ACCOUNT_LIMIT`. Default 12 (measured on Workers Paid; with the Free plan's limit of 3, 3). A review fans its scenario batches out up to this many at once, down to one scenario per browser (BROWSER-016); on Workers Paid 12 lets the second wave of a typical review (12 interaction scenarios) run all at once. Browser time is billed per browser-hour, and Browser Run bills concurrent browsers above 10 (monthly average) separately. |
 | `BROWSER_LAUNCH_INTERVAL_MS` | Least time between two new browser launches of one repository, so a wide fan-out stays under Browser Run's 3 new browsers per second. Default 400. Warm sessions are reconnected without a launch. |
@@ -59,7 +60,7 @@ Set each with `wrangler secret put <NAME>`. None belongs in `wrangler.jsonc` or 
 
 | Secret | Needed | What it is for |
 |---|---|---|
-| `GITHUB_APP_ID` | Always | Id of your GitHub App. Used to sign the App's tokens. |
+| `GITHUB_APP_ID` | Always (or created by `/setup`) | Id of your GitHub App. Used to sign the App's tokens. |
 | `GITHUB_APP_PRIVATE_KEY` | Always | The App's private key (PEM). Exchanged for short-lived installation tokens, which read pull requests and publish check runs and comments. |
 | `GITHUB_WEBHOOK_SECRET` | Always | Verifies the `X-Hub-Signature-256` of every webhook delivery. A delivery that does not verify is answered 401 and audited. |
 | `GITHUB_CLIENT_ID` | Always | Client id of the same GitHub App, for dashboard sign-in. |
@@ -72,6 +73,8 @@ Set each with `wrangler secret put <NAME>`. None belongs in `wrangler.jsonc` or 
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional | Export one trace per review to Langfuse (with `LANGFUSE_BASE_URL`). |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Optional | `name=value` pairs, comma-separated, sent with OTLP exports (for example an authorization header). |
 | `PERF_RUNNER_TOKEN` | For performance analysis | At least 16 characters. The bearer token the performance runner requires; the Worker passes it to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. |
+| `SETUP_TOKEN` | One-click deploy only | At least 32 random characters. Opens the setup page (`/setup`) that creates the GitHub App while none is configured. Remove it after the setup. |
+| `YOMORAI_CREDENTIALS_KEY` | One-click deploy only | 64 hex characters (32 bytes). Encrypts the GitHub App credentials the setup page stores in D1 (AES-256-GCM). Without the same key they cannot be read. |
 | `SELFTEST_TOKEN` | Optional | Enables the operator self-test routes (`/healthz/deep`, `/healthz/review`, `/healthz/models`). Unset: they answer 404. |
 
 With no trace destination set, no trace data leaves the deployment.
@@ -83,7 +86,7 @@ The Worker reads `yomorai.config.yaml` (or `.yml`, `.json`, `.github/yomorai.yam
 ## Deploy
 
 1. Create the D1 database and the R2 bucket, and put the database id in `wrangler.jsonc`.
-2. Apply the database migrations: `wrangler d1 migrations apply yomorai --remote` runs the files in `migrations/` that the database has not had yet, one per schema version (`0001_initial.sql`, `0002_spend_ledger.sql`; listed by `yomorai init --cloudflare`). The Worker answers 503 `schema_out_of_date` on API routes until the schema is current.
+2. Apply the database migrations: `wrangler d1 migrations apply yomorai --remote` runs the files in `migrations/` that the database has not had yet, one per schema version (`0001_initial.sql`, `0002_spend_ledger.sql`, `0003_app_credentials.sql`; listed by `yomorai init --cloudflare`). The Worker answers 503 `schema_out_of_date` on API routes until the schema is current.
 3. Build the dashboard: `pnpm --filter @yomorai/web build`.
 4. Set the secrets listed above.
 5. From this directory: `wrangler deploy`. Building the container image needs Docker; `--containers-rollout=none` deploys the Worker without it, and performance analysis then needs `PERF_RUNNER_URL`.

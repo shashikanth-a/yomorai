@@ -111,9 +111,17 @@ yomorai:
 ```
 
 **Self-hosted on Cloudflare**: a GitHub App, reviews on Workers, Durable
-Objects and Browser Run, a dashboard. It deploys from a clone of this
-repository: `node apps/cli/src/bin.ts init --cloudflare` walks through the
-installation ([`docs/self-hosting.md`](docs/self-hosting.md)). Several teams,
+Objects and Browser Run, a dashboard.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/shashikanth-a/yomorai/tree/deploy)
+
+The button deploys the Worker and the dashboard into your Cloudflare account
+(D1, R2, Durable Objects, the review Workflow); then open `/setup` on it to
+create your GitHub App, whose credentials stay encrypted in your own database.
+Performance analysis (the Lighthouse container) is not part of it
+([One-click deploy](docs/self-hosting.md#one-click-deploy)). Or deploy from a
+clone of this repository: `node apps/cli/src/bin.ts init --cloudflare` walks
+through the installation ([`docs/self-hosting.md`](docs/self-hosting.md)). Several teams,
 each with their own Cloudflare account, each run their own deployment
 ([Several teams](docs/self-hosting.md#several-teams)).
 

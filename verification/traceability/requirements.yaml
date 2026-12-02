@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 197
-critical: 71
+count: 201
+critical: 74
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -1292,6 +1292,7 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[GH-004]"
     tasks:
+      - "2.2"
       - "17.2"
   - id: GH-005
     title: Comment enrichment without changing the check
@@ -3281,6 +3282,7 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[DEPLOYOPS-005]"
     tasks:
+      - "3.1"
       - "10.1"
   - id: DEPLOYOPS-006
     title: Placement and CPU limits configured
@@ -3302,6 +3304,116 @@ requirements:
         ref: "[DEPLOYOPS-006]"
     tasks:
       - "3.9"
+  - id: DEPLOYOPS-007
+    title: One-click deploy package
+    capability: self-hosted-deployment
+    critical: false
+    statement: "The build SHALL produce a self-contained deploy package: the bundled Worker, the dashboard as static assets, every D1 migration, and a Wrangler configuration with every binding of the Worker except the container. Its `deploy` script SHALL apply the D1 migrations before deploying. It SHALL describe every binding, name exactly the secrets the setup needs, and contain no secret value, account identifier or commit identifier."
+    spec: openspec/changes/one-click-deploy/specs/self-hosted-deployment/spec.md
+    acceptance:
+      - Building the package
+      - Nothing changed
+      - Publishing
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOYOPS-007]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOYOPS-007]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "4.7"
+  - id: DEPLOYOPS-008
+    title: Setup page access
+    capability: self-hosted-deployment
+    critical: true
+    statement: The setup page SHALL be served only while no GitHub App is configured. It SHALL refuse a `SETUP_TOKEN` that is not exactly 64 lower-case hex characters, compare tokens in constant time, and log a wrong token without writing anything. The proof SHALL be an HttpOnly, SameSite=Lax cookie, Secure on HTTPS, expiring within 30 minutes. Cross-site form posts SHALL be refused, and no unauthenticated answer SHALL name the page.
+    spec: openspec/changes/one-click-deploy/specs/self-hosted-deployment/spec.md
+    acceptance:
+      - Wrong token
+      - Already configured
+      - Return from GitHub
+      - Token of the wrong form
+      - Secrets configure the App
+      - Cross-site form post
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOYOPS-008]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOYOPS-008]"
+    tasks:
+      - "2.1"
+      - "4.1"
+      - "4.5"
+      - "4.6"
+  - id: DEPLOYOPS-009
+    title: App created from a manifest
+    capability: self-hosted-deployment
+    critical: true
+    statement: The setup page SHALL create the App through GitHub's manifest flow with the default manifest (GH-004), the Worker's webhook URL and the sign-in callback. The flow SHALL carry a `state` bound to the setup cookie, checked before GitHub is contacted, and validate the conversion with a schema. Storing SHALL be retried; when it fails, or another setup stored first, the page SHALL say so and how to recover, and never show a credential.
+    spec: openspec/changes/one-click-deploy/specs/self-hosted-deployment/spec.md
+    acceptance:
+      - Forged callback
+      - Successful conversion
+      - Storage keeps failing
+      - Outcome cannot be confirmed
+      - Audit write fails
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOYOPS-009]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOYOPS-009]"
+    tasks:
+      - "2.2"
+      - "4.1"
+      - "4.2"
+  - id: DEPLOYOPS-010
+    title: Encrypted App credentials
+    capability: self-hosted-deployment
+    critical: true
+    statement: Stored App credentials SHALL be encrypted with AES-256-GCM under `YOMORAI_CREDENTIALS_KEY`, with a random 96-bit IV per record and the record name and key version as additional authenticated data. A record that fails to decrypt SHALL be a configuration error, never absent. Worker secrets SHALL win field by field. Stored values SHALL be redacted by every logger and store of the deployment once read.
+    spec: openspec/changes/one-click-deploy/specs/self-hosted-deployment/spec.md
+    acceptance:
+      - Tampered record
+      - Secrets set as well
+      - Some secrets set
+      - Database unavailable
+      - A review needs the credentials
+      - Malformed record
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOYOPS-010]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOYOPS-010]"
+    tasks:
+      - "3.1"
+      - "3.2"
+      - "3.3"
+      - "4.3"
+      - "4.4"
+      - "4.6"
+      - "4.8"
   - id: AUTH-001
     title: Authentication modes
     capability: test-authentication
@@ -3727,6 +3839,7 @@ requirements:
       - "1.10"
       - "3.1"
       - "3.2"
+      - "3.4"
   - id: VERIFY-002
     title: Status derived from evidence
     capability: verification-assurance

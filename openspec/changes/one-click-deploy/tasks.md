@@ -1,0 +1,31 @@
+# Tasks
+
+## 1. Deploy package
+
+- [x] 1.1 `scripts/build-deploy.ts` (`pnpm build:deploy`) writes `dist/deploy`: the Worker bundled by `wrangler deploy --dry-run`, the dashboard in `public/`, the D1 migrations, a Wrangler configuration without the container and the `PERF_RUNNER` binding, `package.json` with the `deploy` script and `cloudflare.bindings`, `.dev.vars.example`, a README (DEPLOYOPS-007). Verify: `[DEPLOYOPS-007]` tests in `scripts/build-deploy.test.ts` and `verification/conformance/deploy-package.integration.test.ts`; `wrangler deploy --dry-run` inside the built package.
+- [x] 1.2 `.github/workflows/deploy-branch.yml` rebuilds the package on every push to `main`, dry-runs it on its own and force-pushes it to the `deploy` branch when it changed (DEPLOYOPS-007).
+- [x] 1.3 The README's "Deploy to Cloudflare" button points at `tree/deploy`; `docs/self-hosting.md` gains "One-click deploy" (what is provisioned, the setup page, what is not included, rotation) (DEPLOYOPS-007).
+
+## 2. Setup page
+
+- [x] 2.1 `apps/worker/src/setup.ts`: `/setup`, `/setup/app` and `/setup/github/callback`, closed (404) once an App is configured, gated by `SETUP_TOKEN` (constant-time comparison, a 30-minute HttpOnly, Secure, SameSite=Lax cookie that holds a MAC, not the token) (DEPLOYOPS-008). Verify: `[DEPLOYOPS-008]` tests in `verification/conformance/one-click-setup.integration.test.ts`.
+- [x] 2.2 The manifest flow: the default manifest (GH-004) with the webhook URL, `redirect_url` and the sign-in `callback_urls`; a `state` that is a MAC of the cookie's nonce; the conversion validated with `ManifestConversion` before anything is stored; an audit record (DEPLOYOPS-009). Verify: `[DEPLOYOPS-009]` tests.
+- [x] 2.3 Route `/setup` and `/setup/*` to the Worker before the static assets (`run_worker_first`).
+
+## 3. Stored credentials
+
+- [x] 3.1 Schema version 3: table `app_credentials`, generated into `apps/worker/migrations/0003_app_credentials.sql` (DEPLOYOPS-010, DEPLOYOPS-005).
+- [x] 3.2 `apps/worker/src/app-credentials.ts`: AES-256-GCM under `YOMORAI_CREDENTIALS_KEY`, random IV per record, AAD of record name and key version, written once; secrets take precedence field by field; a record that does not decrypt is `invalid_config` (DEPLOYOPS-010). Verify: `[DEPLOYOPS-010]` tests.
+- [x] 3.3 `appEnvOf` fills the stored credentials in under the secrets' names for the API, the Workflow and the batch runner; `githubOf` becomes asynchronous. `SETUP_TOKEN` and `YOMORAI_CREDENTIALS_KEY` join `SECRET_NAMES`, and the stored values are redacted through the names they fill (DEPLOYOPS-010). Verify: the redaction test.
+- [x] 3.4 Regenerate `verification/traceability/requirements.yaml` (VERIFY-001). Verify: `pnpm traceability`.
+
+## 4. Hardening (from reviews)
+
+- [x] 4.1 The setup cookie is SameSite=Lax, so GitHub's redirect to the callback carries it; form posts are refused by `Origin` and `Sec-Fetch-Site`; the cookie follows the session cookie rules (`__Host-` and Secure on HTTPS) (DEPLOYOPS-008, design D2). Verify: the `[DEPLOYOPS-008, DEPLOYOPS-009]` redirect and cross-site tests.
+- [x] 4.2 Storing the converted credentials is retried; another tab's record, a storage failure, a record that cannot be read back, a failed audit write, a 2xx answer that is not a conversion and an unreachable GitHub each get their own page, and no page shows a credential (DEPLOYOPS-009, designs D3, D10). Verify: the `[DEPLOYOPS-009]` tests.
+- [x] 4.3 Stored secret values are redacted by every logger and store of the isolate once read, by a version counter of the values (DEPLOYOPS-010, design D5). Verify: the redaction and late-credentials tests.
+- [x] 4.4 One resolver (`storedAppResolver`, production's `appEnvOf`, also used by the setup page): one derived environment per stored record, "no App" cached for 15 seconds, a found App served through a failed re-read for up to 15 minutes, a failed read a retryable `provider_unavailable`; secrets win field by field (DEPLOYOPS-010, designs D4, D6, D8). Verify: the resolver tests.
+- [x] 4.5 `SETUP_TOKEN` must be exactly 64 lower-case hex characters; a wrong token is logged and refused, nothing is written; no unauthenticated answer names `/setup` (DEPLOYOPS-008, design D7). Verify: the token-format and source tests.
+- [x] 4.6 Schemas for the setup forms, the callback query and the stored row (DEPLOYOPS-008, DEPLOYOPS-010). Verify: the malformed-row test.
+- [x] 4.7 The deploy-branch workflow runs for `main` only, in two jobs: build without a write token and install from the committed lockfile with `npm ci`; publish from the artifact, refusing git metadata, stray dot-files and links without pipes, with git hooks and the file-system monitor off, and the token on the push line only (DEPLOYOPS-007, design D9). Verify: the `[DEPLOYOPS-007]` workflow, lockfile and package-check tests.
+- [x] 4.8 Resolve the App's credentials inside the steps of the review Workflow and the batch runner that use GitHub (`lazyGithub`); a failure there is that step's error, handled as on main (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` test that a credential read failure surfaces as the probe step's error after its retries, like any other error.

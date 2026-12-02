@@ -25,7 +25,7 @@ export interface WorkerHostParts {
   agent(repository: string): RepoAgentPort;
   ledgerUsage(installationId: string, scopes: string[]): Promise<Record<string, ScopeUsage | null>>;
   /** A GitHub client acting as the App installation; null when the App is not configured. */
-  githubFor(installationId: string): GitHubPort | null;
+  githubFor(installationId: string): Promise<GitHubPort | null>;
   /** Which bindings exist. */
   has: { browser: boolean; ai: boolean; performance: boolean };
   dashboardUrl: string | null;
@@ -56,14 +56,14 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
   const installationOf = (repository: string): Promise<string | null> => store.getState(installationKey(repository));
   async function githubOf(repository: string): Promise<GitHubPort | null> {
     const installation = await installationOf(repository);
-    return installation ? p.githubFor(installation) : null;
+    return installation ? await p.githubFor(installation) : null;
   }
 
   /** Give the agent the configuration in force before it decides anything. */
   async function ensure(repository: string): Promise<{ agent: RepoAgentPort; github: GitHubPort | null }> {
     const agent = p.agent(repository);
     const installation = await installationOf(repository);
-    const github = installation ? p.githubFor(installation) : null;
+    const github = installation ? await p.githubFor(installation) : null;
     if (github) {
       await cached('setup:' + repository, 30_000, async () => {
         const effective = await effectiveConfig(github, store, repository);
@@ -349,8 +349,8 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
             const agent = p.agent(input.repository);
             if (agent.startPrecapture) await agent.startPrecapture(input);
           },
-          githubFor: (installationId) => {
-            const github = p.githubFor(installationId);
+          githubFor: async (installationId) => {
+            const github = await p.githubFor(installationId);
             if (!github) throw new YomoraiError('invalid_config', 'The GitHub App credentials are not set.');
             return github;
           },

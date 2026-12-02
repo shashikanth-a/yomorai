@@ -60,7 +60,7 @@ async function deployment() {
     settings: {},
     agent: () => agent,
     ledgerUsage: async () => ({}),
-    githubFor: () => github,
+    githubFor: async () => github,
     has: { browser: true, ai: false, performance: false },
     dashboardUrl: DEPLOYMENT,
   });

@@ -10,7 +10,10 @@ import { createWorkerHost, withRequest, type WorkerHostParts } from './host.ts';
 import { BatchRunner } from './engine-ports.ts';
 import { LedgerObject } from './ledger.ts';
 import { PerfRunner } from './perf-container.ts';
-import { agentName, clock, evidenceOf, githubOf, inputsOf, loggerOf, storeOf } from './platform.ts';
+import { d1Driver } from '@yomorai/adapters-cloudflare';
+import { agentName, appEnvOf, appEnvOrBase, clock, forgetStoredApp, evidenceOf, githubOf, inputsOf, loggerOf, storeOf } from './platform.ts';
+import { handleSetup, isSetupPath, type SetupDeps } from './setup.ts';
+import { appInSecrets, configurationFailure } from './app-credentials.ts';
 import { RepoAgent } from './repo-agent.ts';
 import { createSessions } from './session.ts';
 import type { RepoAgentPort } from './webhook.ts';
@@ -103,6 +106,7 @@ function partsOf(env: Env): WorkerHostParts {
   const logger = loggerOf(env, { component: 'api' });
   const settings = settingsOf(env);
   for (const name of ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'SESSION_SECRET'] as const) {
+    // Unauthenticated answers say only what is missing, never where the setup page is (DEPLOYOPS-008).
     if (!env[name]) throw new YomoraiError('invalid_config', 'Secret ' + name + ' is not set; the dashboard sign-in needs it.');
   }
   return {
@@ -134,6 +138,23 @@ function partsOf(env: Env): WorkerHostParts {
   };
 }
 
+/** The setup page's ports (setup.ts, DEPLOYOPS-008). */
+function setupDepsOf(env: Env): SetupDeps {
+  const store = storeOf(env);
+  return {
+    settings: settingsOf(env),
+    driver: d1Driver(env.DB),
+    schemaUpToDate: async () => (await store.schemaStatus()).upToDate,
+    fetch: (input, init) => fetch(input, init),
+    now: () => clock.now(),
+    logger: loggerOf(env, { component: 'setup' }),
+    audit: (record) => store.appendAudit(record),
+    // The resolver production uses: secrets, then the stored record.
+    configured: async () => appInSecrets((await appEnvOf(env)) as unknown as Record<string, unknown>),
+    onStored: () => forgetStoredApp(env),
+  };
+}
+
 const hosts = new WeakMap<Env, { host: ApiHost; parts: WorkerHostParts }>();
 function hostOf(env: Env): { host: ApiHost; parts: WorkerHostParts } {
   let entry = hosts.get(env);
@@ -149,23 +170,32 @@ const API_PATH = /^\/(api|webhooks|auth)(\/|$)/;
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === '/healthz/deep') return handleSelfTest(request, env);
     if (url.pathname === '/healthz/page') return selfTestPage();
-    if (url.pathname === '/healthz/models' || url.pathname === '/healthz/review' || url.pathname.startsWith('/healthz/review/')) return handleSelfTestRoutes(request, env, url.pathname);
+    if (url.pathname === '/healthz/deep' || url.pathname === '/healthz/models' || url.pathname === '/healthz/review' || url.pathname.startsWith('/healthz/review/')) {
+      // The token first: an unauthenticated request reads nothing from the database.
+      const refused = selfTestRefusal(request, env);
+      if (refused) return refused;
+      // DEPLOYOPS-010: then the stored App credentials, so the loggers and stores built below redact them.
+      const derived = await appEnvOrBase(env);
+      return url.pathname === '/healthz/deep' ? handleSelfTest(request, derived) : handleSelfTestRoutes(request, derived, url.pathname);
+    }
+    if (isSetupPath(url.pathname)) return handleSetup(request, setupDepsOf(env));
     if (url.pathname === '/healthz' || API_PATH.test(url.pathname)) {
       let entry: ReturnType<typeof hostOf>;
       try {
-        entry = hostOf(env);
+        // The App's credentials come from secrets or, once the setup page has run, from the database (DEPLOYOPS-010).
+        entry = hostOf(await appEnvOf(env));
       } catch (error) {
-        const message = error instanceof YomoraiError ? error.message : 'The deployment is not configured.';
+        // Not configured and schema behind keep their codes; a failed database read is transient and retryable.
+        const failure = configurationFailure(error);
         // The health check always answers: it reports what is missing instead of failing.
         if (url.pathname === '/healthz') {
           const schema = await storeOf(env)
             .schemaStatus()
             .catch(() => null);
-          return Response.json({ ok: false, configured: false, reason: message, schema }, { status: 503 });
+          return Response.json({ ok: false, configured: false, code: failure.code, reason: failure.message, retryable: failure.retryable, schema }, { status: 503 });
         }
-        return Response.json({ code: 'invalid_config', message, retryable: false }, { status: 503 });
+        return Response.json(failure, { status: 503, headers: failure.retryable ? { 'retry-after': '5' } : {} });
       }
       const cors = (env.CORS_ORIGINS ?? '')
         .split(',')
@@ -182,8 +212,10 @@ export default {
   /** STORE-004: the retention run. Evidence past its retention period is removed and the removal is audited. */
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const run = async () => {
-      const logger = loggerOf(env, { component: 'retention' });
-      const store = storeOf(env);
+      // DEPLOYOPS-010: read the stored App credentials first, so this logger and store redact them.
+      const derived = await appEnvOrBase(env);
+      const logger = loggerOf(derived, { component: 'retention' });
+      const store = storeOf(derived);
       if (!(await store.schemaStatus()).upToDate) {
         logger.warn('retention_skipped', { reason: 'schema_out_of_date' });
         return;

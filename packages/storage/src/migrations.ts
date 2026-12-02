@@ -135,7 +135,18 @@ const V2: Migration = {
   ],
 };
 
-export const MIGRATIONS: readonly Migration[] = [V1, V2];
+const V3: Migration = {
+  version: 3,
+  name: 'app credentials',
+  statements: [
+    // DEPLOYOPS-010: the GitHub App created by the setup page, sealed with AES-256-GCM under YOMORAI_CREDENTIALS_KEY.
+    // A record is written once; rotating it is a delete and a new setup.
+    `CREATE TABLE app_credentials (
+      name TEXT PRIMARY KEY, iv TEXT NOT NULL, ciphertext TEXT NOT NULL, key_version TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  ],
+};
+
+export const MIGRATIONS: readonly Migration[] = [V1, V2, V3];
 
 const latest = (migrations: readonly Migration[]): number => migrations.reduce((max, m) => Math.max(max, m.version), 0);
 

@@ -15,6 +15,8 @@ export interface AppManifestInput {
   variant: ManifestVariant;
   description?: string;
   redirectUrl?: string;
+  /** OAuth callback URLs of the App's user sign-in (the dashboard's `/auth/github/callback`). */
+  callbackUrls?: string[];
 }
 
 export interface AppManifest {
@@ -22,6 +24,7 @@ export interface AppManifest {
   url: string;
   description?: string;
   redirect_url?: string;
+  callback_urls?: string[];
   hook_attributes: { url: string; active: true };
   public: false;
   default_permissions: {
@@ -41,6 +44,7 @@ export function appManifest(input: AppManifestInput): AppManifest {
     url: input.url,
     ...(input.description === undefined ? {} : { description: input.description }),
     ...(input.redirectUrl === undefined ? {} : { redirect_url: input.redirectUrl }),
+    ...(input.callbackUrls === undefined ? {} : { callback_urls: [...input.callbackUrls] }),
     hook_attributes: { url: input.webhookUrl, active: true },
     public: false,
     default_permissions: {

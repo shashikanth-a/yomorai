@@ -27,6 +27,7 @@ export const MIGRATIONS_DIR = fileURLToPath(new URL('../../apps/worker/migration
 const FILE_NAMES: Readonly<Record<number, string>> = {
   1: '0001_initial.sql',
   2: '0002_spend_ledger.sql',
+  3: '0003_app_credentials.sql',
 };
 
 /** Fixed timestamp so the generated files are reproducible. */

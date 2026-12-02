@@ -37,8 +37,11 @@ export interface StorageClock {
 
 export interface SqlMetadataStoreOptions {
   clock: StorageClock;
-  /** Values that must never reach the audit log (AUDIT-002, defence in depth). */
-  secretValues?: readonly string[];
+  /**
+   * Values that must never reach the audit log (AUDIT-002, defence in depth). A function is asked at every
+   * append, so values that become known after the store was built (DEPLOYOPS-010) are covered too.
+   */
+  secretValues?: readonly string[] | (() => readonly string[]);
   /** Migration set to apply and expect; defaults to the built-in set. */
   migrations?: readonly Migration[];
   /** Waits between attempts when another writer appended to the audit log first; defaults to a timer. */
@@ -160,7 +163,7 @@ const spendHash = (entry: Omit<SpendEntry, 'hash'>): Promise<string> => sha256He
 export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   private readonly db: SqlDriver;
   private readonly clock: StorageClock;
-  private readonly secrets: readonly string[];
+  private readonly secrets: () => readonly string[];
   private readonly migrations: readonly Migration[];
   private readonly sleep: (ms: number) => Promise<void>;
   /** Serialises audit appends made through this instance. */
@@ -171,7 +174,14 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   constructor(driver: SqlDriver, options: SqlMetadataStoreOptions) {
     this.db = driver;
     this.clock = options.clock;
-    this.secrets = (options.secretValues ?? []).filter((s) => s.length > 0);
+    const values = options.secretValues ?? [];
+    this.secrets =
+      typeof values === 'function'
+        ? () => values().filter((s) => s.length > 0)
+        : (() => {
+            const fixed = values.filter((s) => s.length > 0);
+            return () => fixed;
+          })();
     this.migrations = options.migrations ?? MIGRATIONS;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
@@ -491,7 +501,8 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   }
 
   private async appendAuditNow(input: AuditInput): Promise<AuditRecord> {
-    if (this.secrets.length > 0 && containsSecret(input, this.secrets)) {
+    const secrets = this.secrets();
+    if (secrets.length > 0 && containsSecret(input, secrets)) {
       // AUDIT-002. The message deliberately does not echo the record.
       throw new YomoraiError('invalid_input', 'audit record rejected: it contains a secret value');
     }
