@@ -355,6 +355,7 @@ describe('yomorai init and doctor', () => {
       'price:reasoning',
       'price:linker',
       'model:profiles',
+      'tracing:limits',
       'tracing',
       'deployment',
       'java',
