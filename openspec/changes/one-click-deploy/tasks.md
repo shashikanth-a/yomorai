@@ -76,3 +76,10 @@
 - [x] 10.1 The readiness deadline is computed once, by the first probe inside its step, and recorded with its answer; every later probe, on every replay of `run()`, is given it, and only the first probe reads the review input for it (LIFE-013, DEPLOYOPS-010, design D8). Verify: the replaying-runtime tests, a database outage and a preview that never appears.
 - [x] 10.2 `finish` cleans up (idempotent) and `finish:check` publishes the final check with its own retries; a `finish:check` that still fails is logged (`check_not_published`) and the Workflow ends with its outcome (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` final-check test.
 - [x] 10.3 Design D8 states that resolver errors that are not a `YomoraiError` count as transient, bounded by the fixed deadline in the probe.
+
+## 11. Before the pull request
+
+- [x] 11.1 `finish` and `finish:check` are independent: each is caught on its own (`release_failed`, `check_not_published`), and the check runs even when the cleanup failed (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` independence test.
+- [x] 11.2 The error code crosses the Workflows step boundary in a `[yomorai:<code>]` message prefix; the test runtime keeps only an error's name and message, as the real one does. Verify: the `[DEPLOYOPS-010]` final-check tests.
+- [x] 11.3 Publishing the check again is safe: `publishReviewCheck` upserts by the review's external id (`GitHubPort.upsertCheckRun`).
+- [x] 11.4 The readiness deadline is anchored at the first probe, recorded once, and taken in one form (`readinessDeadlineOf`) by the probe and the deployment check.

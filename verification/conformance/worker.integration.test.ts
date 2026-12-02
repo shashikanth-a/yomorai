@@ -33,7 +33,9 @@ import {
   permanentlyFailing,
   plannedScenarios,
   prepareReview,
+  probeDeadline,
   probeDeployments,
+  readinessDeadlineOf,
   runPrepared,
   runPreparedBatch,
   runPreparedUntil,
@@ -882,7 +884,13 @@ describe('worker: review as Workflow steps', () => {
     return { review, inputKey: prepared.inputKey };
   }
   const steps = (inputKey: string, portsFor: (holder: string) => EnginePorts, batches: string[] = []): ReviewSteps => ({
-    probeDeployments: (deadlineMs) => probeDeployments({ github: w.github, secrets: { get: async () => null }, fetch: w.ports().fetch, clock: w.clock }, w.inputs, inputKey, w.clock.now(), deadlineMs),
+    probeDeployments: (recordedMs) =>
+      probeDeployments(
+        { github: w.github, secrets: { get: async () => null }, fetch: w.ports().fetch, clock: w.clock },
+        w.inputs,
+        inputKey,
+        readinessDeadlineOf(recordedMs, () => probeDeadline(w.inputs, inputKey, w.clock.now())),
+      ),
     runUntil: (stage) => runPreparedUntil(portsFor('stage:' + stage), w.inputs, inputKey, stage),
     planned: async () => {
       const { scenarios, config } = await plannedScenarios(portsFor('plan'), w.inputs, inputKey);
@@ -1293,7 +1301,7 @@ describe('worker: operator self-test review', () => {
     expect(input.config.routes.include).toEqual([expect.objectContaining({ path: '/', critical: true }), expect.objectContaining({ path: '/checkout', critical: true })]);
     expect(input.config.environments.production.readiness.buildIdPath).toBe('/build-id');
     expect(input.pr).toMatchObject({ number: 102, title: 'Tidy footer spacing', files: [expect.objectContaining({ path: 'src/styles/base.css' })] });
-    expect(await probeDeployments({ github: null, secrets: { get: async () => null }, fetch: t.deps.fetch, clock: w.clock }, w.inputs, inputKey, w.clock.now())).toEqual({ ready: true });
+    expect(await probeDeployments({ github: null, secrets: { get: async () => null }, fetch: t.deps.fetch, clock: w.clock }, w.inputs, inputKey, async () => w.clock.now())).toEqual({ ready: true });
 
     const coordinator = {
       checkpoint: (id: string) => agent.checkpoint(id),

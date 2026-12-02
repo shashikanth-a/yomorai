@@ -251,17 +251,11 @@ export const PROBE_RETRY_MS = 10_000;
 /**
  * The deployment probe. Missing credentials or a permanent credential problem probe without a client, as main
  * probes without credentials (logged as `probe_without_client`). A transient one is "not ready yet": the durable wait
- * polls again after PROBE_RETRY_MS and the next poll resolves the client afresh, until the readiness deadline. That
- * deadline is `deadlineMs`, fixed by the first probe; only the first probe computes it (`firstDeadline`). Any error
- * that is not a YomoraiError counts as transient (a driver error cannot be told from a bug), bounded by the deadline.
+ * polls again after PROBE_RETRY_MS and the next poll resolves the client afresh, until the readiness `deadline`
+ * (`readinessDeadlineOf`). Any error that is not a YomoraiError counts as transient (a driver error cannot be told
+ * from a bug), bounded by that deadline.
  */
-export async function probeStep(
-  resolve: ResolveGithub,
-  logger: Logger,
-  probe: (github: GitHubPort | null) => Promise<ProbeAnswer>,
-  deadlineMs: number | undefined,
-  firstDeadline: () => Promise<number>,
-): Promise<ProbeAnswer> {
+export async function probeStep(resolve: ResolveGithub, logger: Logger, probe: (github: GitHubPort | null) => Promise<ProbeAnswer>, deadline: () => Promise<number>): Promise<ProbeAnswer> {
   let github: GitHubPort | null;
   try {
     github = await githubClient(resolve);
@@ -269,7 +263,7 @@ export async function probeStep(
     const code = (error as YomoraiError).code;
     if (!isPermanent(error)) {
       logger.warn('probe_credentials_unavailable', { code });
-      return { ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs: deadlineMs ?? (await firstDeadline()) };
+      return { ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs: await deadline() };
     }
     logger.warn('probe_without_client', { code });
     github = null;
@@ -486,13 +480,27 @@ export async function runPreparedBatch(
   return { derived: outcome.derived ?? {}, status: outcome.status };
 }
 
-/** When the durable wait for deployments ends: the longer of the two readiness timeouts after the review started. */
-export const readinessDeadline = (config: RepoConfig, startedAtMs: number): number =>
-  startedAtMs + Math.max(config.environments.preview.readiness.timeoutSeconds, config.environments.production.readiness.timeoutSeconds) * 1000;
+/**
+ * When the durable wait for deployments ends: the longer of the two readiness timeouts after `anchorMs`, the time of
+ * the first probe (which runs after `prepare` and the steps before it). Computed once, inside the first probe's step,
+ * and recorded with its answer.
+ */
+export const readinessDeadline = (config: RepoConfig, anchorMs: number): number =>
+  anchorMs + Math.max(config.environments.preview.readiness.timeoutSeconds, config.environments.production.readiness.timeoutSeconds) * 1000;
 
-/** The readiness deadline of a prepared review probed first now: read once, by the first probe only. */
-export async function probeDeadline(inputs: BlobStore, inputKey: string, startedAtMs: number): Promise<number> {
-  return readinessDeadline((await loadPrepared(inputs, inputKey)).config, startedAtMs);
+/** The readiness deadline of a prepared review whose first probe runs at `anchorMs`. */
+export async function probeDeadline(inputs: BlobStore, inputKey: string, anchorMs: number): Promise<number> {
+  return readinessDeadline((await loadPrepared(inputs, inputKey)).config, anchorMs);
+}
+
+/**
+ * The readiness deadline in its one form, for the probe and the deployment check alike: the value the first probe
+ * recorded (`recordedMs`, given by `runReviewSteps` to every later probe, on every replay), or, for the first probe,
+ * `compute()`, called at most once.
+ */
+export function readinessDeadlineOf(recordedMs: number | undefined, compute: () => Promise<number>): () => Promise<number> {
+  let computed: Promise<number> | undefined;
+  return () => (recordedMs !== undefined ? Promise.resolve(recordedMs) : (computed ??= compute()));
 }
 
 /**
@@ -503,15 +511,15 @@ export async function probeDeployments(
   p: Pick<EnginePorts, 'github' | 'secrets' | 'fetch' | 'clock'>,
   inputs: BlobStore,
   inputKey: string,
-  startedAtMs: number,
-  fixedDeadlineMs?: number,
+  /** The readiness deadline (`readinessDeadlineOf`). */
+  deadline: () => Promise<number>,
 ): Promise<ProbeAnswer> {
   const input = await loadPrepared(inputs, inputKey);
   const { target, config } = input;
   // Deployments given with the input (an operator self-test) are not discovered; without GitHub the stage decides.
   if (input.deployments || !p.github) return { ready: true };
   const github = p.github;
-  const deadlineMs = fixedDeadlineMs ?? readinessDeadline(config, startedAtMs);
+  const deadlineMs = await deadline();
   class NotYet extends Error {}
   for (const environment of ['preview', 'production'] as const) {
     try {

@@ -20,6 +20,7 @@ import {
   runPreparedVision,
   precaptureStep,
   probeDeadline,
+  readinessDeadlineOf,
   prepareStep,
   probeStep,
   type ResolveGithub,
@@ -134,16 +135,16 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     } else {
       const inputKey = prepared.inputKey;
       outcome = await runReviewSteps(runtime, {
-        // Date.now() inside the step: only the first probe uses it, to fix the deadline it records; later probes,
-        // and replays, are given that recorded deadline.
-        probeDeployments: (deadlineMs) =>
-          probeStep(
+        // One deadline: the one the first probe recorded, or, in the first probe's step, computed once from now.
+        probeDeployments: (recordedMs) => {
+          const deadline = readinessDeadlineOf(recordedMs, () => probeDeadline(inputs, inputKey, Date.now()));
+          return probeStep(
             resolveGithub,
             logger,
-            (github) => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, Date.now(), deadlineMs),
-            deadlineMs,
-            () => probeDeadline(inputs, inputKey, Date.now()),
-          ),
+            (github) => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, deadline),
+            deadline,
+          );
+        },
         runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage)),
         runPerformance: () => withPorts('stage:measure_performance', (ports) => runPreparedPerformance(ports, inputs, inputKey)),
         runVision: () => withPorts('stage:describe_visual', (ports) => runPreparedVision(ports, inputs, inputKey)),
@@ -169,6 +170,8 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
           await ledger.closeReview(reviewId);
           if (prepared.ok) await inputs.delete(prepared.inputKey);
         },
+        // Safe to run again (a replay across a deploy after the old combined finish step, a retry): publishReviewCheck
+        // upserts by the review's external id (GitHubPort.upsertCheckRun), so it never adds a second check run.
         check: async () => {
           const review = await agent.getReview(reviewId);
           // A finished review was published by the engine. Any other ending is shown as what it is, never as a result (LIFE-007).

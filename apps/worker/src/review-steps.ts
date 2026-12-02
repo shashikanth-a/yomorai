@@ -15,8 +15,8 @@ import type { Logger } from '@yomorai/telemetry';
  * - Deployments that are not ready yet are polled between steps with durable sleep: no step stays open
  *   while waiting. The readiness deadline is fixed by the first probe, a step result, so it is the same on
  *   every replay of the Workflow; later probes are given it.
- * - `finish` cleans up in one step and publishes the final check in another, `finish:check`, whose failure
- *   after its retries is logged: the Workflow still ends with its outcome.
+ * - `finish` cleans up in one step and publishes the final check in another, `finish:check`; they are
+ *   independent, and either failing after its retries is logged: the Workflow still ends with its outcome.
  * - Performance measurement runs in its own step beside the browser work (PERF-006). When the other
  *   stages are done first, the report is published with performance pending, and a final publication
  *   step updates it once the measurement step has finished.
@@ -91,17 +91,40 @@ export const chunk = <T>(list: T[], size: number): T[][] => Array.from({ length:
 const FINISH_CONFIG: StepConfig = { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' };
 
 /**
- * The end of every review: `finish` cleans up (idempotent, so a retried step is safe); `finish:check` publishes the
- * final check, with its own retries for a transient failure. A check that still fails is given up and logged
- * (`check_not_published`): the Workflow ends with its outcome either way.
+ * An error as it may cross the Workflows step boundary, which keeps only `name` and `message`: its code goes in a
+ * `[yomorai:<code>]` prefix of the message.
+ */
+export function withCodeInMessage(error: unknown): Error {
+  const code = (error as { code?: unknown } | null)?.code;
+  const message = error instanceof Error ? error.message : String(error);
+  if (typeof code !== 'string' || message.startsWith('[yomorai:')) return error instanceof Error ? error : new Error(message);
+  return new Error('[yomorai:' + code + '] ' + message);
+}
+
+/** The code of an error that crossed the step boundary (`withCodeInMessage`); `error` when it has none. */
+export const codeOfStepError = (error: unknown): string => /^\[yomorai:([a-z_]+)\]/.exec(error instanceof Error ? error.message : '')?.[1] ?? 'error';
+
+/**
+ * The end of every review, as two independent steps. `finish` cleans up (idempotent, so a retried step is safe);
+ * `finish:check` publishes the final check, with its own retries for a transient failure, and runs whether or not the
+ * cleanup succeeded. Either one still failing after its retries is logged (`release_failed`, `check_not_published`):
+ * the Workflow ends with its outcome either way.
  */
 export async function finishReview(step: StepRuntime, r: { cleanup(): Promise<void>; check(): Promise<void> }, logger: Logger): Promise<void> {
-  await step.do('finish', FINISH_CONFIG, () => r.cleanup());
   await step
-    .do('finish:check', FINISH_CONFIG, () => r.check())
-    .catch((error: unknown) => {
-      logger.warn('check_not_published', { code: (error as { code?: string } | null)?.code ?? 'error' });
-    });
+    .do('finish', FINISH_CONFIG, async () => {
+      await r.cleanup().catch((error: unknown) => {
+        throw withCodeInMessage(error);
+      });
+    })
+    .catch((error: unknown) => logger.warn('release_failed', { code: codeOfStepError(error) }));
+  await step
+    .do('finish:check', FINISH_CONFIG, async () => {
+      await r.check().catch((error: unknown) => {
+        throw withCodeInMessage(error);
+      });
+    })
+    .catch((error: unknown) => logger.warn('check_not_published', { code: codeOfStepError(error) }));
 }
 
 export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise<StageRun> {

@@ -43,11 +43,12 @@ import {
   prepareStep,
   PROBE_RETRY_MS,
   probeStep,
+  readinessDeadlineOf,
   SECRET_NAMES,
   withResolvedGithub,
   type Prepared,
 } from '../../apps/worker/src/review-run.ts';
-import { finishReview, runReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
+import { codeOfStepError, finishReview, runReviewSteps, withCodeInMessage, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import {
   handleSetup,
   issueSetupCookie,
@@ -1143,8 +1144,7 @@ describe('one-click setup: stored credentials in a review run', () => {
             resolve,
             logger,
             async (github) => (probedWith.push(github), { ready: true as const }),
-            deadlineMs,
-            async () => deadline,
+            readinessDeadlineOf(deadlineMs, async () => deadline),
           ),
         runUntil: async () => (stages++, { status: 'succeeded' }),
         planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
@@ -1167,8 +1167,7 @@ describe('one-click setup: stored credentials in a review run', () => {
         d1Blip,
         logger,
         async () => ({ ready: true as const }),
-        undefined,
-        async () => deadline,
+        readinessDeadlineOf(undefined, async () => deadline),
       ),
     ).toEqual({ ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs: deadline });
     // A permanent problem, or no credentials: probe without a client, at once, as main does.
@@ -1213,8 +1212,7 @@ describe('one-click setup: stored credentials in a review run', () => {
             d1Blip,
             logger,
             async () => ({ ready: true as const }),
-            deadlineMs,
-            async () => (firstDeadlines++, now + READINESS_MS),
+            readinessDeadlineOf(deadlineMs, async () => (firstDeadlines++, now + READINESS_MS)),
           ),
         runUntil: async () => ({ status: 'failed', reason: 'deployments not found' }),
         planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
@@ -1240,7 +1238,19 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(events.filter((e) => e.event === 'probe_credentials_unavailable')).toHaveLength(probes.length);
   });
 
-  it('[DEPLOYOPS-010] the final check is its own step after the cleanup: an outage longer than its retries is given up, logged, and the review still ends with its outcome', async () => {
+  /** The step runtime with the Workflows boundary: a step's error comes back with only its name and message. */
+  const boundaryRuntime = (attempts: Map<string, number>): StepRuntime => {
+    const inner = workflowRuntime(attempts);
+    return {
+      do: (name, config, run) =>
+        inner.do(name, config, run).catch((error: unknown) => {
+          throw Object.assign(new Error((error as Error).message), { name: (error as Error).name });
+        }),
+      sleep: (name, ms) => inner.sleep(name, ms),
+    };
+  };
+
+  it('[DEPLOYOPS-010] the final check is its own step after the cleanup: an outage longer than its retries is given up, logged with its code across the step boundary, and the review still ends with its outcome', async () => {
     const { sink, events } = memorySink();
     const logger = createLogger({ sink });
     const attempts = new Map<string, number>();
@@ -1249,7 +1259,7 @@ describe('one-click setup: stored credentials in a review run', () => {
     // The database stays down for longer than finish:check retries.
     await expect(
       finishReview(
-        workflowRuntime(attempts),
+        boundaryRuntime(attempts),
         {
           cleanup: async () => void cleanups++,
           check: () => finishStep(d1Blip, logger, async (github) => void published.push(github)),
@@ -1265,10 +1275,43 @@ describe('one-click setup: stored credentials in a review run', () => {
     // A blip shorter than the retries: the check is published; the cleanup is not repeated.
     attempts.clear();
     const blip = flaky(2);
-    await finishReview(workflowRuntime(attempts), { cleanup: async () => void cleanups++, check: () => finishStep(blip.resolve, logger, async (github) => void published.push(github)) }, logger);
+    await finishReview(boundaryRuntime(attempts), { cleanup: async () => void cleanups++, check: () => finishStep(blip.resolve, logger, async (github) => void published.push(github)) }, logger);
     expect(cleanups).toBe(2);
     expect(attempts.get('finish:check')).toBe(3);
     expect(published).toEqual([client]);
+  });
+
+  it('[DEPLOYOPS-010] finish and finish:check are independent: a cleanup that fails past its retries is logged and the check is still published', async () => {
+    const { sink, events } = memorySink();
+    const logger = createLogger({ sink });
+    const attempts = new Map<string, number>();
+    const published: GitHubPort[] = [];
+    // What run() does: finish the review, then return its outcome.
+    const run = async () => {
+      await finishReview(
+        boundaryRuntime(attempts),
+        {
+          cleanup: () => Promise.reject(new YomoraiError('provider_unavailable', 'ledger unreachable', { retryable: true })),
+          check: () =>
+            finishStep(
+              async () => client,
+              logger,
+              async (github) => void published.push(github),
+            ),
+        },
+        logger,
+      );
+      return { status: 'failed', reason: 'stage failed' };
+    };
+    expect(await run()).toEqual({ status: 'failed', reason: 'stage failed' });
+    expect(attempts.get('finish')).toBe(5);
+    expect(attempts.get('finish:check')).toBe(1);
+    expect(published).toEqual([client]);
+    expect(events.filter((e) => e.event === 'release_failed').map((e) => (e as unknown as { code: string }).code)).toEqual(['provider_unavailable']);
+    expect(events.filter((e) => e.event === 'check_not_published')).toEqual([]);
+    // The code travels in the message, the only part besides the name that crosses the boundary.
+    expect(codeOfStepError(withCodeInMessage(new YomoraiError('invalid_config', 'x')))).toBe('invalid_config');
+    expect(codeOfStepError(new Error('plain'))).toBe('error');
   });
 
   it('[DEPLOYOPS-010] a stage step resolves the client eagerly: a database blip is retried by the stage runner, never turned into an internal or permanent failure', async () => {
