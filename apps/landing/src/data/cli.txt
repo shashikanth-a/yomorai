@@ -1,4 +1,4 @@
-Yomorai review rev_1m8vgd8tf5qpycv1jv9
+Yomorai review rev_1m8vgj4g11kh83p5r30
 larkspur/shop#102  commit 961b18a  base c1b843d  (production matches the base commit)
 
 ● No blocking findings - No confirmed regression or unintended change at or above the failing threshold in the 8 scenarios compared.
@@ -26,16 +26,16 @@ Findings (31)
   F-028  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×2652 to 390×2668 CSS pixels
   F-030  info      ● Intended change           visual    /checkout  desktop-1440  Page size changed from 1440×1306 to 1440×1322 CSS pixels
   F-031  info      ● Intended change           visual    /checkout  mobile-390    Page size changed from 390×1910 to 390×1926 CSS pixels
-  F-006  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:51:53" to "13:51:52"
-  F-013  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:51:55" to "13:51:52"
-  F-015  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:51:58" to "13:51:53"
-  F-017  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:51:59" to "13:51:54"
-  F-019  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:52:00" to "13:51:55"
-  F-021  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:52:00" to "13:51:56"
-  F-023  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:51:57" to "13:51:53"
-  F-025  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:51:59" to "13:51:55"
-  F-027  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:51:58" to "13:51:54"
-  F-029  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:51:59" to "13:51:56"
+  F-006  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:54:33" to "13:54:32"
+  F-013  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:54:34" to "13:54:32"
+  F-015  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:54:38" to "13:54:33"
+  F-017  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:54:38" to "13:54:34"
+  F-019  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:54:40" to "13:54:34"
+  F-021  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:54:40" to "13:54:35"
+  F-023  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:54:37" to "13:54:33"
+  F-025  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:54:38" to "13:54:35"
+  F-027  info      ≈ Environmental difference  dom       /checkout  desktop-1440  Text of [data-testid="now"] changed from "13:54:37" to "13:54:34"
+  F-029  info      ≈ Environmental difference  dom       /checkout  mobile-390    Text of [data-testid="now"] changed from "13:54:39" to "13:54:35"
 
 AI assessments (separate from what was observed)
   F-002  AI assessment (fixture-reasoning-model): The pull request says only the footer padding changes; this difference is elsewhere.

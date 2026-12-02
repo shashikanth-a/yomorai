@@ -228,6 +228,11 @@ const changes = (n: number) => plural(n, 'change');
  * One plain sentence first (GH-009). It agrees with the check's conclusion and with the counts: a green
  * sentence is written only when nothing needs a look, and it says what was found.
  */
+/** GH-009: changes counted as a reader counts them (one change on two viewports is one), for the verdict and the check title. */
+export function readerCounts(report: ReviewReport, view: ReportView = viewOf(report)): { attention: number; intended: number } {
+  return { attention: groupFindings(view.primary).length, intended: groupFindings(view.secondary.filter((f) => f.classification === 'intended_change')).length };
+}
+
 export function verdictSentence(report: ReviewReport, view: ReportView = viewOf(report)): string {
   const c = view.counts;
   // Counted as a reader counts them: one change seen on two viewports is one change.

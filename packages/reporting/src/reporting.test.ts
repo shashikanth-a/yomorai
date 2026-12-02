@@ -438,6 +438,18 @@ describe('check run', () => {
       renderCheck(sampleReport({ findings: [sampleFinding({ classification, severity: 'low' })], conclusion: 'success' }), { state: 'succeeded' }).title;
     expect(minor('unintended_change')).toBe('Worth a look: 1 change not in the description');
     expect(minor('intended_change')).toBe('Looks as intended');
+    // The title counts like the comment: one change seen on desktop and mobile is one change.
+    const twoViewports = sampleReport({
+      findings: [
+        sampleFinding({ id: 'F-1', classification: 'unintended_change', severity: 'low' }),
+        sampleFinding({ id: 'F-2', classification: 'unintended_change', severity: 'low', viewport: 'mobile-390' }),
+      ],
+      conclusion: 'success',
+    });
+    const title = renderCheck(twoViewports, { state: 'succeeded' }).title;
+    const verdict = renderComment(twoViewports);
+    const n = /Worth a look: (\d+) change/.exec(title)?.[1];
+    expect(verdict).toContain(`${n} change${n === '1' ? '' : 's'} the pull request doesn't describe`);
 
     const neutral = renderCheck(sampleReport({ findings: [sampleFinding({ classification: 'inconclusive' })], conclusion: 'neutral' }), { state: 'succeeded' });
     expect(neutral).toMatchObject({ conclusion: 'neutral', title: 'No verdict: 1 inconclusive' });

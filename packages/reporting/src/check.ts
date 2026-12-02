@@ -4,7 +4,7 @@
  */
 import type { CheckRunInput } from '@yomorai/core';
 import type { Review, ReviewReport, ReviewState } from '@yomorai/schemas';
-import { renderDetails, renderSummary, type CommentOptions } from './comment.ts';
+import { readerCounts, renderDetails, renderSummary, type CommentOptions } from './comment.ts';
 import { code, link, md, reviewLink, safeUrl, type LinkOptions } from './markdown.ts';
 import { plural, shortSha, viewOf } from './model.ts';
 
@@ -155,9 +155,9 @@ function finishedTitle(report: ReviewReport, conclusion: ReviewReport['conclusio
   if (conclusion === 'failure') return `${plural(view.counts.confirmed_regression, 'confirmed regression')}, ${plural(view.counts.unintended_change, 'unintended change')}`;
   if (conclusion === 'neutral') return report.partial ? 'No verdict: partial review' : `No verdict: ${view.counts.inconclusive} inconclusive`;
   // GH-009: the title agrees with the comment's verdict sentence.
-  const undescribed = view.counts.unintended_change + view.counts.inconclusive;
-  if (undescribed > 0) return `Worth a look: ${plural(undescribed, 'change')} not in the description`;
-  if (view.counts.intended_change > 0) return 'Looks as intended';
+  const counted = readerCounts(report, view);
+  if (counted.attention > 0) return `Worth a look: ${plural(counted.attention, 'change')} not in the description`;
+  if (counted.intended > 0) return 'Looks as intended';
   return 'No differences';
 }
 
