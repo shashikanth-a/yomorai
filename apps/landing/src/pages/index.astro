@@ -208,7 +208,7 @@ const structuredData = {
   offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
   codeRepository: repoUrl,
   downloadUrl: 'https://www.npmjs.com/package/yomorai',
-  installUrl: docs.quick,
+  installUrl: new URL(docs.quick, site).href,
   softwareHelp: repoUrl + '#readme',
   image: ogImage,
 };
