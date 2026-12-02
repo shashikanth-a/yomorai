@@ -1,5 +1,5 @@
 import type { CoordinatorFacade } from '@yomorai/api';
-import { iso, type Clock, type DeliveryResult, type GitHubPort, type MetadataStore, type OpResult, type PullRequestEvent, type PullRequestSnapshot } from '@yomorai/core';
+import { iso, policyMayApprove, type Clock, type DeliveryResult, type GitHubPort, type MetadataStore, type OpResult, type PullRequestEvent, type PullRequestSnapshot } from '@yomorai/core';
 import { receiveWebhook, type WebhookEvent } from '@yomorai/github';
 import { COMMENT_MARKER, tickedApproval } from '@yomorai/reporting';
 import { hostedConfigIssues, YomoraiError, permissionAtLeast, type AuditInput, type ConfigIssue, type Permission, type Review } from '@yomorai/schemas';
@@ -221,17 +221,17 @@ async function publish(ctx: WebhookContext, p: Prepared, reviewId: string | null
   return review;
 }
 
-/** The actions after which a new head may be approved by the trust policy (AUTHZ-009). */
-const POLICY_ACTIONS: ReadonlySet<PullRequestEvent['action']> = new Set(['opened', 'reopened', 'ready_for_review', 'synchronize']);
-
 /**
  * AUTHZ-009: the permissions of the author and of the delivery's sender (who opened the pull request or pushed
  * the head), read live from GitHub for this delivery, when the trust policy could approve it: the policy is
- * on, and the head branch is in this repository. A permission that could not be read is null, which never
+ * on, the head branch is in this repository, and the action is one the setting allows (policyMayApprove: any
+ * of opened, reopened, ready_for_review and synchronize under `write`; only synchronize, whose sender is the
+ * pusher, under `maintain` or `admin`). The agent checks the action again. A permission that could not be read is null, which never
  * approves anything. When the sender is the author, one read serves both.
  */
 async function policyPermissions(p: Prepared, repository: string, event: PullRequestEvent, senderLogin: string, log: Logger): Promise<Pick<PullRequestEvent, 'author' | 'sender'> | undefined> {
-  if (!p.setup.policy.trust.autoApproveAuthors || event.pr.isFork || !POLICY_ACTIONS.has(event.action)) return undefined;
+  const min = p.setup.policy.trust.autoApproveAuthors;
+  if (!min || event.pr.isFork || !policyMayApprove(min, event.action)) return undefined;
   const read = async (login: string, who: 'author' | 'sender'): Promise<Permission | null> => {
     if (login === '') return null;
     try {

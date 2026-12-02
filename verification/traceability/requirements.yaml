@@ -1450,12 +1450,13 @@ requirements:
     title: Model link proposals are verified
     capability: finding-classification
     critical: true
-    statement: A model MAY propose a link from a difference to an intent item, with a quote and the element. It SHALL count only when code verifies the quote is in the item, the element in the difference, and the item shares a content word with the element's text, name, id, test id or classes. No model link SHALL count for a fork, over a classifier's `confirmed_regression`, or seed a consequence. A proposal alone SHALL never classify.
+    statement: A model MAY propose linking a difference to an intent item, with a quote and the element. It SHALL count only when code verifies the quote is in the item, the element in the difference, and the item shares a word, not a generic UI word, with the element's text (a container's own only), name, id, test id or classes. No model link SHALL count for a fork, over a classifier's `confirmed_regression`, or seed a consequence. A proposal alone SHALL never classify.
     spec: openspec/changes/onboarding/specs/finding-classification/spec.md
     acceptance:
       - A model's unverifiable proposal
       - An injected instruction in the description
       - A fork
+      - A description of generic words
       - A regression the classifier named
       - A verified proposal
       - Budget exhausted
@@ -2773,13 +2774,16 @@ requirements:
     title: Trusted authors run without a separate approval
     capability: review-authorization
     critical: true
-    statement: When `trust.autoApproveAuthors` names a permission, a review SHALL be authorized for its exact head SHA without a maintainer's command if, and only if, the head branch is in this repository and both the author and the event's sender (who opened or pushed) hold at least that permission, read live for that SHA. It SHALL be audited as an approval by policy and cover no other SHA. Without the setting, AUTHZ-001 applies.
+    statement: When `trust.autoApproveAuthors` names a permission, a review SHALL be authorized for its exact head SHA without a maintainer's command if, and only if, the head branch is in this repository, the author and the event's sender hold at least that permission, read live for that SHA, and, under `maintain` or `admin`, the event is a push. It SHALL be audited as an approval by policy for that SHA alone. Without the setting, AUTHZ-001 applies.
     spec: openspec/changes/onboarding/specs/review-authorization/spec.md
     acceptance:
       - The maintainer's own pull request
       - A new commit
       - A fork
       - A push by someone below the setting
+      - Opened or marked ready under maintain or admin
+      - A draft, pushed by a collaborator, then ready for review
+      - A push by a bot
       - Permission lost
     methods:
       - acceptance
@@ -2791,7 +2795,7 @@ requirements:
         ref: "[AUTHZ-009]"
       - kind: model
         where: formal/approval/Approval.tla
-        ref: PolicyApprovalOnlyTrustedSameRepo, NoForkExecWithoutMaintainer
+        ref: PolicyApprovalOnlyTrustedSameRepo, PolicyApprovalAuthorAndSenderTrusted, PolicyApprovalWriterTrusted, NoForkExecWithoutMaintainer
       - kind: property
         where: verification/model-based/
         ref: "[AUTHZ-009]"
@@ -2801,6 +2805,7 @@ requirements:
       - "1.3"
       - "1.4"
       - "1.5"
+      - "1.6"
   - id: DASH-001
     title: Access control
     capability: review-dashboard

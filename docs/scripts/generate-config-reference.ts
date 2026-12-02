@@ -63,7 +63,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   trust: 'Who may approve a review. Only `autoApproveAuthors` runs a review without a maintainer approving it, and never for a fork.',
   'trust.minApproverPermission': 'Lowest repository permission that may approve. When omitted: `maintain` on organization repositories, `admin` on user-owned ones.',
   'trust.autoApproveAuthors':
-    'A pull request from a branch of the repository itself, whose author holds at least this permission (read live from GitHub), starts without a separate approval; the run is recorded as an approval by policy. Never for forks. Unset: every review waits for an approval. `yomorai init` writes `write`.',
+    "A pull request from a branch of the repository itself starts without a separate approval when its author and the event's sender (who opened it, or the pusher of the commit) hold at least this permission, read live from GitHub; the run is recorded as an approval by policy. With `maintain` or `admin`, only a push is approved this way: opening, reopening or marking ready for review waits, because that sender may not be who pushed the commit (anyone who can push holds `write`). Pushes by bots such as Dependabot do not meet it and wait. Never for forks. Unset: every review waits for an approval. `yomorai init` writes `write`.",
   'trust.allowSelfApproval': 'Let the author of a pull request approve its review.',
   'trust.forks': 'Policy for pull requests from forks.',
   'trust.forks.allow': 'Allow reviews of fork pull requests (they still need approval). `false` refuses the approval.',

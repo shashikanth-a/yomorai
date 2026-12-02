@@ -15,8 +15,9 @@ The first real self-hosted trial (a Cloudflare Pages site, a hand-deployed Worke
 ## What changes
 
 1. **Trusted authors run without a separate approval (AUTHZ-009; modifies AUTHZ-001).** With `trust.autoApproveAuthors` set to a permission (`write`, `maintain` or `admin`), a review of a pull request starts without a comment, if:
-   - its author holds at least that permission, read live from GitHub at the head SHA;
-   - its head branch is in the same repository, never a fork.
+   - its author, and the event's sender (who opened the pull request or pushed the head), hold at least that permission, read live from GitHub at the head SHA;
+   - its head branch is in the same repository, never a fork;
+   - under `maintain` or `admin`, the event is a push (`synchronize`), whose sender is the pusher. On opened, reopened and ready for review the sender may not be who pushed the head (a collaborator's commits on a draft a maintainer marks ready), so those wait for a maintainer. Under `write` this does not matter: anyone who can push to a branch of the repository holds write.
 
    The run is recorded as an approval by policy: the author, the permission read and the head SHA, audited like any approval. Everyone else still needs a maintainer's approval of the exact SHA, and budgets and the production guard apply to every run.
 

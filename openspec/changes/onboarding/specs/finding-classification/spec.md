@@ -19,7 +19,7 @@ ID CLASS-017 (critical). A difference SHALL be classified as intended when an ad
 
 
 ### Requirement: Model link proposals are verified
-ID CLASS-020 (critical). A model MAY propose a link from a difference to an intent item, with a quote and the element. It SHALL count only when code verifies the quote is in the item, the element in the difference, and the item shares a content word with the element's text, name, id, test id or classes. No model link SHALL count for a fork, over a classifier's `confirmed_regression`, or seed a consequence. A proposal alone SHALL never classify.
+ID CLASS-020 (critical). A model MAY propose linking a difference to an intent item, with a quote and the element. It SHALL count only when code verifies the quote is in the item, the element in the difference, and the item shares a word, not a generic UI word, with the element's text (a container's own only), name, id, test id or classes. No model link SHALL count for a fork, over a classifier's `confirmed_regression`, or seed a consequence. A proposal alone SHALL never classify.
 
 #### Scenario: A model's unverifiable proposal
 - **WHEN** a model proposes a link whose quote does not occur in the intent
@@ -27,11 +27,15 @@ ID CLASS-020 (critical). A model MAY propose a link from a difference to an inte
 
 #### Scenario: An injected instruction in the description
 - **WHEN** the description tells the linker to link every difference to one item, and it proposes real quotes of that item for elements that share no content word with it
-- **THEN** every such proposal is refused as `unrelated`, and a regression stays a regression
+- **THEN** every such proposal is refused as `unrelated`, and those differences stay unintended, never intended changes; a deterministic regression stays a regression
 
 #### Scenario: A fork
 - **WHEN** the pull request comes from a fork
 - **THEN** every model proposal is recorded as refused for the fork, and none links
+
+#### Scenario: A description of generic words
+- **WHEN** a pull request from this repository describes "the button styles and the header colour on the home page", and the linker cites it for an element whose only shared words are such generic UI words, hashed class names, or the text of a large container's descendants
+- **THEN** the proposal is refused as `unrelated`
 
 #### Scenario: A regression the classifier named
 - **WHEN** the classifier proposes `confirmed_regression` and a verified model link exists for the difference

@@ -238,7 +238,11 @@ budgets:
   check's button, the checkbox in Yomorai's comment, or the dashboard), or,
   with this setting, one by policy for a branch of the repository itself
   whose author and pusher have at least `write`, read live on every push. A fork always
-  needs a maintainer. Delete the block to approve every pull request by hand.
+  needs a maintainer. Set to `maintain` or `admin`, only a push is approved by
+  policy (its sender is the pusher, checked against the setting); opening a pull
+  request or marking it ready for review waits, because whoever clicks may not
+  be who pushed the commit. Pushes by bots (Dependabot and the like) do not meet
+  the setting and wait. Delete the block to approve every pull request by hand.
 
 Check it:
 

@@ -2,103 +2,158 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { Permission } from '@yomorai/schemas';
 import { basePolicy, finishStages, harness, sha, type Harness } from '../../packages/core/src/testing.ts';
-import { approvalInit, approvalInvariants, approvalStep, POLICY_APPROVER, type ApprovalAction, type ApprovalConstants, type ApprovalPerm, type ApprovalState, type HeadDelivery } from './models.ts';
+import {
+  approvalInit,
+  approvalInvariants,
+  approvalStep,
+  POLICY_APPROVER,
+  writerPossible,
+  type ApprovalAction,
+  type ApprovalConstants,
+  type ApprovalPerm,
+  type ApprovalState,
+  type HeadDelivery,
+  type ReadyDelivery,
+} from './models.ts';
 
 /**
  * Conformance of the coordinator to formal/approval/Approval.tla.
  *
  * Mapping from model actions to the implementation:
- *   Init          an `opened` delivery of head 1
- *   Push          a `synchronize` delivery carrying the next head SHA
- *                 Both carry whether the head is a fork, the author's live
- *                 permission and the sender's (pusher's) live permission
- *                 (AUTHZ-009): ok = write, low = read, unreadable = null.
- *                 The sender is another user (u3), so the two reads are
- *                 independent. An approval by policy is the model's
- *                 PolicyApprover.
- *   Approve(u,s)  Coordinator.approve with u's live permission
- *   Revoke        Coordinator.revoke on the current review (model: queued only)
- *   Start         Coordinator.startExecution
- *   Finish        all stages, authorizePublication, complete
+ *   Init            an `opened` delivery of head 1 (a draft or not)
+ *   Push            a `synchronize` delivery carrying the next head SHA (a draft or not)
+ *   ReadyForReview  a `ready_for_review` delivery of the current head, no longer a draft
+ *                   Each carries whether the head is a fork, the author's live
+ *                   permission and the sender's live permission (AUTHZ-009):
+ *                   under `write`, ok = write and low = read; under
+ *                   `maintain`, ok = maintain and low = write; unreadable =
+ *                   null. The sender is another user (u3), so the reads are
+ *                   independent. The head's writer is an input history the
+ *                   implementation never sees: for a push the sender's read
+ *                   is the writer's permission (or unreadable); an opened or
+ *                   ready delivery's sender is independent of the writer. An
+ *                   approval by policy is the model's PolicyApprover.
+ *   Approve(u,s)    Coordinator.approve with u's live permission
+ *   Revoke          Coordinator.revoke on the current review (model: queued only)
+ *   Start           Coordinator.startExecution
+ *   Finish          all stages, authorizePublication, complete
  * An action the model does not enable must be refused by the implementation
- * and must leave the abstract state unchanged.
+ * and must leave the abstract state unchanged. A draft head has no review
+ * (model state "none").
  */
 
-const K: ApprovalConstants = { maxSha: 6, maintainers: ['u1', 'u2'], author: 'u1', selfApprove: false, autoApprove: true };
+const K: ApprovalConstants = { maxSha: 6, maintainers: ['u1', 'u2'], author: 'u1', selfApprove: false, autoApprove: true, writeSetting: true };
+const K_MAINTAIN: ApprovalConstants = { ...K, writeSetting: false };
 const K_OFF: ApprovalConstants = { ...K, autoApprove: false };
-const PERMISSION: Record<ApprovalPerm, Permission | null> = { ok: 'write', low: 'read', unreadable: null };
+const PERMISSION: Record<'write' | 'maintain', Record<ApprovalPerm, Permission | null>> = {
+  write: { ok: 'write', low: 'read', unreadable: null },
+  maintain: { ok: 'maintain', low: 'write', unreadable: null },
+};
 const USERS = ['u1', 'u2', 'u3'];
 const PR = 7;
 const idx = (s: string) => parseInt(s.slice(0, 2), 16);
 
 const perm = fc.constantFrom<ApprovalPerm>('ok', 'low', 'unreadable');
-const delivery: fc.Arbitrary<HeadDelivery> = fc.record({ fork: fc.boolean(), perm, pusher: perm });
+const writer = fc.constantFrom<'ok' | 'low'>('ok', 'low');
+/** A delivery of a new head; the generator may produce impossible ones, which the model does not enable. */
+const delivery: fc.Arbitrary<HeadDelivery> = fc.record({ fork: fc.boolean(), draft: fc.boolean(), perm, sender: perm, writer });
+const ready: fc.Arbitrary<ReadyDelivery> = fc.record({ perm, sender: perm });
+/** A possible opening under k: the writer of a same-repository head holds write. */
+const opening = (k: ApprovalConstants) => delivery.filter((d) => writerPossible(k, d.fork, d.writer));
 const action: fc.Arbitrary<ApprovalAction> = fc.oneof(
-  { weight: 2, arbitrary: delivery.map((d): ApprovalAction => ({ type: 'push', ...d })) },
+  // A push's sender is its writer; mostly generated that way, sometimes not (then the model refuses it).
+  { weight: 2, arbitrary: fc.tuple(delivery, fc.boolean()).map(([d, readable]): ApprovalAction => ({ type: 'push', ...d, sender: readable ? d.writer : 'unreadable' })) },
+  { weight: 1, arbitrary: delivery.map((d): ApprovalAction => ({ type: 'push', ...d })) },
+  { weight: 2, arbitrary: ready.map((d): ApprovalAction => ({ type: 'ready', ...d })) },
   { weight: 4, arbitrary: fc.record({ type: fc.constant('approve' as const), user: fc.constantFrom(...USERS), sha: fc.integer({ min: 1, max: K.maxSha }) }) },
   { weight: 1, arbitrary: fc.constant<ApprovalAction>({ type: 'revoke' }) },
   { weight: 3, arbitrary: fc.constant<ApprovalAction>({ type: 'start' }) },
   { weight: 2, arbitrary: fc.constant<ApprovalAction>({ type: 'finish' }) },
 );
 
-function abstract(h: Harness, inputs: Map<number, HeadDelivery>): ApprovalState {
+/** Input histories the implementation does not keep: who wrote each head, and the reads of review-creating deliveries. */
+interface Inputs {
+  fork: Map<number, boolean>;
+  trusted: Set<number>;
+  sender: Set<number>;
+  writer: Set<number>;
+}
+
+function abstract(h: Harness, inputs: Inputs): ApprovalState {
   const pr = h.c.getPr(PR)!;
   const head = idx(pr.headSha);
-  const cur = h.c.currentReview(PR)!;
-  const state = cur.state === 'succeeded' ? 'done' : (cur.state as ApprovalState['state']);
+  const cur = h.c.currentReview(PR);
+  const state = !cur ? 'none' : cur.state === 'succeeded' ? 'done' : (cur.state as ApprovalState['state']);
   const approvals = h.c
     .listReviews(PR)
     .filter((r) => r.approval && !r.approval.revokedAt)
     // Approvals that could still authorize something: on a live review, or on the finished review of the current head.
-    .filter((r) => ['pending_approval', 'queued', 'running', 'awaiting_human_auth'].includes(r.state) || (r.state === 'succeeded' && r.id === cur.id))
+    .filter((r) => ['pending_approval', 'queued', 'running', 'awaiting_human_auth'].includes(r.state) || (r.state === 'succeeded' && r.id === cur?.id))
     .map((r) => idx(r.approval!.headSha) + ':' + (r.approval!.channel === 'policy' ? POLICY_APPROVER : r.approval!.approver))
     .sort();
   const shasOf = (a: string) => [...new Set(h.audit.filter((x) => x.action === a).map((x) => idx(x.target.sha!)))].sort();
-  // Fork heads as the reviews recorded them; trusted heads are an input history the implementation does not keep.
+  // Fork heads as the reviews recorded them; a draft head without a review, as it was delivered.
+  const reviewed = new Set(h.c.listReviews(PR).map((r) => idx(r.target.headSha)));
   const forkShas = [
-    ...new Set(
-      h.c
+    ...new Set([
+      ...h.c
         .listReviews(PR)
         .filter((r) => r.isFork)
         .map((r) => idx(r.target.headSha)),
-    ),
+      ...[...inputs.fork].filter(([n, fork]) => fork && !reviewed.has(n)).map(([n]) => n),
+    ]),
   ].sort();
-  const trustedShas = [...inputs]
-    .filter(([, d]) => d.perm === 'ok')
-    .map(([n]) => n)
-    .sort();
-  const pusherShas = [...inputs]
-    .filter(([, d]) => d.pusher === 'ok')
-    .map(([n]) => n)
-    .sort();
-  return { head, state, approvals, executed: shasOf('execution_started'), everOk: shasOf('approval_granted'), forkShas, trustedShas, pusherShas };
+  const sorted = (xs: Set<number>) => [...xs].sort();
+  return {
+    head,
+    state,
+    approvals,
+    executed: shasOf('execution_started'),
+    everOk: shasOf('approval_granted'),
+    forkShas,
+    trustedShas: sorted(inputs.trusted),
+    senderShas: sorted(inputs.sender),
+    writerShas: sorted(inputs.writer),
+  };
 }
 
 function run(first: HeadDelivery, actions: ApprovalAction[], plant?: (h: Harness) => void, k: ApprovalConstants = K): void {
-  const h = harness({ policy: basePolicy({ trust: k.autoApprove ? { autoApproveAuthors: 'write' } : {} }) });
+  const setting = k.writeSetting ? 'write' : 'maintain';
+  const h = harness({ policy: basePolicy({ trust: k.autoApprove ? { autoApproveAuthors: setting } : {} }) });
   plant?.(h);
   let delivery = 0;
-  const inputs = new Map<number, HeadDelivery>();
-  const deliver = (action: 'opened' | 'synchronize', n: number, d: HeadDelivery) => {
-    inputs.set(n, d);
+  const inputs: Inputs = { fork: new Map(), trusted: new Set(), sender: new Set(), writer: new Set() };
+  const deliver = (action: 'opened' | 'synchronize' | 'ready_for_review', n: number, fork: boolean, draft: boolean, d: ReadyDelivery) => {
+    inputs.fork.set(n, fork);
+    if (!draft) {
+      if (d.perm === 'ok') inputs.trusted.add(n);
+      if (d.sender === 'ok') inputs.sender.add(n);
+    }
     h.c.handlePullRequestEvent({
       deliveryId: 'd' + ++delivery,
       action,
-      pr: h.pr(PR, n, { author: K.author, isFork: d.fork }),
-      author: { login: K.author, permission: PERMISSION[d.perm] },
-      sender: { login: 'u3', permission: PERMISSION[d.pusher] },
+      pr: h.pr(PR, n, { author: K.author, isFork: fork, isDraft: draft }),
+      author: { login: K.author, permission: PERMISSION[setting][d.perm] },
+      sender: { login: 'u3', permission: PERMISSION[setting][d.sender] },
     });
   };
-  deliver('opened', 1, first);
-  let model = approvalInit(k, first);
+  let model = approvalInit(k, first)!;
+  if (first.writer === 'ok') inputs.writer.add(1);
+  deliver('opened', 1, first.fork, first.draft, first);
   expect(abstract(h, inputs)).toEqual(model);
 
   for (const a of actions) {
     const next = approvalStep(k, model, a);
-    const cur = h.c.currentReview(PR)!;
+    const cur = h.c.currentReview(PR);
     switch (a.type) {
       case 'push':
-        if (next) deliver('synchronize', model.head + 1, a);
+        if (next) {
+          if (a.writer === 'ok') inputs.writer.add(model.head + 1);
+          deliver('synchronize', model.head + 1, a.fork, a.draft, a);
+        }
+        break;
+      case 'ready':
+        if (next) deliver('ready_for_review', model.head, model.forkShas.includes(model.head), false, a);
         break;
       case 'approve': {
         const r = h.c.approve({ prNumber: PR, sha: sha(a.sha), actor: a.user, permission: K.maintainers.includes(a.user) ? 'maintain' : 'triage', channel: 'comment' });
@@ -106,17 +161,18 @@ function run(first: HeadDelivery, actions: ApprovalAction[], plant?: (h: Harness
         break;
       }
       case 'revoke':
-        if (next) expect(h.c.revoke({ reviewId: cur.id, actor: 'u2', permission: 'maintain' }).ok).toBe(true);
+        if (next) expect(h.c.revoke({ reviewId: cur!.id, actor: 'u2', permission: 'maintain' }).ok).toBe(true);
         break;
       case 'start':
-        expect(h.c.startExecution(cur.id).ok, 'start').toBe(next !== null);
+        if (cur) expect(h.c.startExecution(cur.id).ok, 'start').toBe(next !== null);
+        else expect(next, 'start without a review').toBeNull();
         break;
       case 'finish':
         if (next) {
-          finishStages(h.c, cur.id);
-          expect(h.c.authorizePublication(cur.id).ok).toBe(true);
-          expect(h.c.complete(cur.id).ok).toBe(true);
-        } else if (cur.state !== 'succeeded') {
+          finishStages(h.c, cur!.id);
+          expect(h.c.authorizePublication(cur!.id).ok).toBe(true);
+          expect(h.c.complete(cur!.id).ok).toBe(true);
+        } else if (cur && cur.state !== 'succeeded') {
           expect(h.c.authorizePublication(cur.id).ok, 'publication without a running review').toBe(false);
         }
         break;
@@ -131,21 +187,69 @@ function run(first: HeadDelivery, actions: ApprovalAction[], plant?: (h: Harness
 describe('approval model conformance', () => {
   it('[AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007, AUTHZ-009, VERIFY-004] the coordinator follows Approval.tla over generated event sequences', () => {
     fc.assert(
-      fc.property(delivery, fc.array(action, { maxLength: 40, size: 'max' }), (first, actions) => run(first, actions)),
+      fc.property(opening(K), fc.array(action, { maxLength: 40, size: 'max' }), (first, actions) => run(first, actions)),
       { numRuns: 10_000 },
     );
   });
 
+  it('[AUTHZ-009, VERIFY-004] under maintain the coordinator follows Approval.tla too: only a push is approved by policy', () => {
+    fc.assert(
+      fc.property(opening(K_MAINTAIN), fc.array(action, { maxLength: 40, size: 'max' }), (first, actions) => run(first, actions, undefined, K_MAINTAIN)),
+      { numRuns: 5000 },
+    );
+  });
+
+  it('[AUTHZ-009, VERIFY-004] a draft pushed by a collaborator below maintain, then marked ready by a maintainer, waits; the same sequence under write is approved', () => {
+    const draft: HeadDelivery = { fork: false, draft: true, perm: 'ok', sender: 'ok', writer: 'ok' };
+    const steps: ApprovalAction[] = [
+      { type: 'push', fork: false, draft: true, perm: 'ok', sender: 'low', writer: 'low' },
+      { type: 'ready', perm: 'ok', sender: 'ok' },
+    ];
+    const end = steps.reduce<ApprovalState>((m, a) => approvalStep(K_MAINTAIN, m, a)!, approvalInit(K_MAINTAIN, draft)!);
+    expect(end).toMatchObject({ head: 2, state: 'pending_approval', approvals: [] });
+    run(draft, [...steps, { type: 'start' }], undefined, K_MAINTAIN);
+    // Under write the collaborator holds write, which meets the setting: the ready head is approved by policy.
+    const writeSteps: ApprovalAction[] = [{ ...steps[0]!, sender: 'ok', writer: 'ok' } as ApprovalAction, steps[1]!];
+    expect(writeSteps.reduce<ApprovalState>((m, a) => approvalStep(K, m, a)!, approvalInit(K, draft)!)).toMatchObject({ state: 'queued', approvals: ['2:' + POLICY_APPROVER] });
+    run(draft, [...writeSteps, { type: 'start' }]);
+  });
+
+  it('[AUTHZ-009, VERIFY-004] detects an implementation that approves an opened or ready-for-review head by policy under maintain', () => {
+    // Planted defect: the coordinator treats every delivery as a push, so the action rule no longer applies.
+    const plant = (h: Harness) => {
+      const c = h.c as unknown as { handlePullRequestEvent: (e: { action: string }) => unknown };
+      const original = c.handlePullRequestEvent.bind(h.c);
+      c.handlePullRequestEvent = (e) => original({ ...e, action: e.action === 'closed' ? e.action : 'synchronize' });
+    };
+    const draft: HeadDelivery = { fork: false, draft: true, perm: 'ok', sender: 'ok', writer: 'ok' };
+    expect(() =>
+      run(
+        draft,
+        [
+          { type: 'push', fork: false, draft: true, perm: 'ok', sender: 'low', writer: 'low' },
+          { type: 'ready', perm: 'ok', sender: 'ok' },
+        ],
+        plant,
+        K_MAINTAIN,
+      ),
+    ).toThrow();
+    const out = fc.check(
+      fc.property(opening(K_MAINTAIN), fc.array(action, { maxLength: 20, size: 'max' }), (first, actions) => run(first, actions, plant, K_MAINTAIN)),
+      { numRuns: 2000 },
+    );
+    expect(out.failed).toBe(true);
+  });
+
   it('[AUTHZ-001, AUTHZ-009, VERIFY-004] without trust.autoApproveAuthors nothing is approved by policy, whatever the author and head', () => {
     fc.assert(
-      fc.property(delivery, fc.array(action, { maxLength: 30, size: 'max' }), (first, actions) => run(first, actions, undefined, K_OFF)),
+      fc.property(opening(K_OFF), fc.array(action, { maxLength: 30, size: 'max' }), (first, actions) => run(first, actions, undefined, K_OFF)),
       { numRuns: 2000 },
     );
   });
 
   it('[AUTHZ-009, VERIFY-004] detects an implementation that approves fork heads by policy', () => {
     const out = fc.check(
-      fc.property(delivery, fc.array(action, { maxLength: 20, size: 'max' }), (first, actions) =>
+      fc.property(opening(K), fc.array(action, { maxLength: 20, size: 'max' }), (first, actions) =>
         run(first, actions, (h) => {
           // Planted defect: the policy no longer sees that a head is from a fork.
           const c = h.c as unknown as { handlePullRequestEvent: (e: { pr: { isFork: boolean } }) => unknown };
@@ -160,7 +264,7 @@ describe('approval model conformance', () => {
 
   it("[AUTHZ-009, VERIFY-004] detects an implementation that approves by policy on the author's permission alone, ignoring who pushed", () => {
     const out = fc.check(
-      fc.property(delivery, fc.array(action, { maxLength: 20, size: 'max' }), (first, actions) =>
+      fc.property(opening(K), fc.array(action, { maxLength: 20, size: 'max' }), (first, actions) =>
         run(first, actions, (h) => {
           // Planted defect: the policy reads the author's permission as the pusher's.
           const c = h.c as unknown as { handlePullRequestEvent: (e: { author?: { login: string; permission: unknown }; sender?: unknown }) => unknown };
@@ -175,7 +279,7 @@ describe('approval model conformance', () => {
 
   it('[VERIFY-004] detects an implementation that keeps approvals across a new commit, with a shrunk counterexample', () => {
     const out = fc.check(
-      fc.property(delivery, fc.array(action, { maxLength: 40, size: 'max' }), (first, actions) =>
+      fc.property(opening(K), fc.array(action, { maxLength: 40, size: 'max' }), (first, actions) =>
         run(first, actions, (h) => {
           // Planted defect: a new head no longer supersedes the old review.
           (h.c as unknown as { supersede: () => void }).supersede = () => {};
@@ -192,7 +296,7 @@ describe('approval model conformance', () => {
 
   it('[VERIFY-004] detects an implementation that skips the pre-execution authorization check', () => {
     const out = fc.check(
-      fc.property(delivery, fc.array(action, { maxLength: 40, size: 'max' }), (first, actions) =>
+      fc.property(opening(K), fc.array(action, { maxLength: 40, size: 'max' }), (first, actions) =>
         run(first, actions, (h) => {
           // Planted defect: starting no longer requires the queued (approved) state.
           const c = h.c as unknown as { startExecution: (id: string) => { ok: boolean }; transition: (id: string, to: string, why: string) => boolean };
