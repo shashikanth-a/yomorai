@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Undescribed changes
-ID INTENT-010. The intent record SHALL list, by area and with a summary, the changed files the title, description and labels do not cover. A file SHALL be covered when the author's text names its path, a word of its file name, component, changed style selectors or changed package.json scripts or dependencies, or a route it reaches; a stylesheet also when a component changed with it is covered. Documentation and tests SHALL NOT be listed; model output SHALL NOT change the list.
+ID INTENT-010. The intent record SHALL list, by area and with a summary, the changed files the title, description and labels do not cover. A file SHALL be covered when what the author affirms names it (its path, file name, a distinctive word of its name, component, changed selectors, scripts or dependencies) or a route it reaches, or, for a stylesheet, when a covered component changed with it imports or uses it. Documentation and tests SHALL NOT be listed; model output SHALL NOT change the list.
 
 #### Scenario: A build script the description leaves out
 - **WHEN** a pull request described as adding a note under the hero changes the hero component and its stylesheet, changes the build script in package.json and adds `tools/build-id.mjs`
@@ -18,8 +18,28 @@ ID INTENT-010. The intent record SHALL list, by area and with a summary, the cha
 - **THEN** the item stays an intent item and the stylesheet is not listed as undescribed
 
 #### Scenario: A stylesheet changed with a described component
-- **WHEN** a stylesheet whose changed rules select classes the description does not name changes together with a component the description names
+- **WHEN** a stylesheet whose changed rules select classes the description does not name changes together with a component the description names, and the component imports the stylesheet or uses one of those classes
 - **THEN** the stylesheet is not listed as undescribed
+
+#### Scenario: An unrelated stylesheet changed with a described page
+- **WHEN** a pull request titled "Add Pricing page" adds `src/Pricing.tsx` and also changes `src/styles/global.css`, which the page neither imports nor uses a changed class of
+- **THEN** `src/styles/global.css` is listed as undescribed, and a stylesheet `src/Pricing.tsx` imports is not
+
+#### Scenario: Common code words
+- **WHEN** the description says "Shows the user avatar from the API data in the header" and the pull request changes `src/api/userService.ts`
+- **THEN** the file is listed as undescribed
+
+#### Scenario: A file reaching several routes
+- **WHEN** a changed file reaches `/about` and `/team` and the description says "about" but never "/about"
+- **THEN** the file is listed as undescribed; with "Fixes the heading on /about" it is not, and "/about-us" does not name `/about`
+
+#### Scenario: What the change does not touch
+- **WHEN** the description says "Moves the hero links. It doesn't touch the site footer." and the pull request changes `src/SiteFooter.tsx`
+- **THEN** the file is listed as undescribed
+
+#### Scenario: A declaration-only style change
+- **WHEN** a stylesheet hunk `@@ -334,7 +334,7 @@ .pricing-banner {` changes only the rule's padding and the description mentions the pricing banner
+- **THEN** the change selects `.pricing-banner` and the stylesheet is not listed as undescribed; a changed colour such as `#fff` selects nothing
 
 #### Scenario: A file named by its path
 - **WHEN** the description says "`src/styles/base.css`: footer vertical padding goes from 24px to 32px" and the pull request changes `src/styles/base.css`
@@ -30,7 +50,7 @@ ID INTENT-010. The intent record SHALL list, by area and with a summary, the cha
 - **THEN** the build script is still listed as undescribed
 
 ### Requirement: Audience of uncertainty diagnostics
-ID INTENT-011. Every uncertainty reason and open question SHALL be recorded with its audience: `author` when the pull request's author can act on or answer it, `internal` when it concerns Yomorai's own analysis (routes reached, modules rendered, what could not be linked or resolved), whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description.
+ID INTENT-011. Every uncertainty reason and open question SHALL be recorded with its audience: `internal` only when it concerns Yomorai's own analysis and names no subject of the pull request (a path, route, identifier, component or user-facing concept), else `author`, whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description.
 
 #### Scenario: Unplaced files and a build script
 - **WHEN** the changed files reach no route and the build script change is undescribed
@@ -39,3 +59,7 @@ ID INTENT-011. Every uncertainty reason and open question SHALL be recorded with
 #### Scenario: A model's question about routes
 - **WHEN** the model asks "Which routes render the changed modules?"
 - **THEN** the question is recorded as internal
+
+#### Scenario: A model's sentence about the analysis that names the change
+- **WHEN** the model writes "No route for /login enforces auth.", "Affected routes may include the checkout flow, which the description does not mention." or "The change removes deterministic rate limiting from the sign-up form."
+- **THEN** each is recorded for the author

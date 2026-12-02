@@ -16,3 +16,7 @@ ID CLASS-021 (critical). A DOM count of elements removed and added SHALL be clas
 #### Scenario: Something else counted too
 - **WHEN** the same count also includes a hidden element added outside the hero
 - **THEN** the count is classified as before
+
+#### Scenario: A truncated snapshot
+- **WHEN** the DOM snapshot of either environment was truncated, so the count's evidence is incomplete
+- **THEN** the count is classified as before (inconclusive on incomplete evidence) and is not linked to the note

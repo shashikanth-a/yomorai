@@ -314,6 +314,36 @@ describe('aggregate DOM counts of intended elements', () => {
     expect(aggregateLinkFor(count({}, { kind: 'text_change' }), intended)).toBeNull();
   });
 
+  it('[CLASS-021] a count from a truncated snapshot is never made intended: the gate refuses the link on incomplete evidence', async () => {
+    // compareDom gives a count from a truncated snapshot completeness 0.5: it cannot prove what was added.
+    const partial = count({}, { completeness: 0.5 });
+    const link = aggregateLinkFor(partial, intended);
+    const d = gate(partial, { link });
+    expect(d.classification).toBe('inconclusive');
+    expect(d.rules).toContain('incomplete_evidence');
+    expect(d.intentLink ?? null).toBeNull();
+    // Nor does a note from a truncated snapshot seed one: it is not intended itself.
+    const proposalFor = (o: Observation) => ({
+      observationId: o.id,
+      classification: 'unintended_change' as const,
+      severity: 'low' as const,
+      confidence: 0.6,
+      intentRef: null,
+      explanation: '',
+      recommendedAction: '',
+      evidenceRefs: [],
+    });
+    const steps = await linkAndDecide({
+      observations: [note({ completeness: 0.5 }), count({})],
+      ctx: ctx(),
+      decideOne: (o, l) => gate(o, { proposal: proposalFor(o), link: l }),
+      findingId: (o) => o.id,
+      linkable: () => true,
+    });
+    expect(steps.decisions.map((x) => x.classification)).toEqual(['inconclusive', 'unintended_change']);
+    expect(steps.decisions[1]!.intentLink ?? null).toBeNull();
+  });
+
   it('[CLASS-021] the link steps make a count intended only from an intended element not linked by a model', async () => {
     const proposalFor = (o: Observation) => ({
       observationId: o.id,

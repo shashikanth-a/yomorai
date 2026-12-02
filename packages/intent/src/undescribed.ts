@@ -1,34 +1,86 @@
 /**
  * Changes the pull request makes that its title, description and labels do not mention (INTENT-010).
  *
- * Deterministic: a changed file is described when the author's own text names it (its path, a word of its file name, of
- * the component it defines, of a class or id its changed style rules select, or of a package.json script it
- * changes), names a route it reaches, or, for a stylesheet, when a component changed with it is described (the
- * diff's expected visual change follows the described change). Every other changed file that can reach the
- * running site, the build or its configuration is undescribed. Documentation and tests are never listed. A model
- * neither adds nor removes an entry: its items are not author text.
+ * Deterministic: a changed file is described when the author's own text names it (its path, its file name, a word
+ * of its file name, of the component it defines, of a class or id its changed style rules select, or of a
+ * package.json script it changes), names a route it reaches (by the route's path when the file reaches several),
+ * or, for a stylesheet, when a described component changed with it imports it or uses a class its changed rules
+ * select (the diff's expected visual change follows the described change). Words too common in code to point at
+ * one file never name it, and what the author says a change does not touch names nothing. Every other changed
+ * file that can reach the running site, the build or its configuration is undescribed. Documentation and tests
+ * are never listed. A model neither adds nor removes an entry: its items are not author text.
  */
 import type { ChangedFile, PullRequestInfo, UndescribedChange } from '@yomorai/schemas';
+import { cssPatchChanges } from './css.ts';
 import type { ImpactAnalysis } from './impact.ts';
 import { isInertFile } from './impact.ts';
+import type { ImportGraph } from './source-graph.ts';
 import { isAppModule, isStylePath, normalizePath } from './source-graph.ts';
 
 export type UndescribedArea = UndescribedChange['area'];
 
-/** Whether `text` (lower case) mentions `route`: the route itself, or its last literal segment as a word. */
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Whether `text` (lower case) writes out the path of `route` ("/about", "/products/42" for "/products/:id"): the
+ * whole path, never as part of a longer one ("/about" is not named by "/about-us" or "/aboutus"). The root route
+ * "/" is never named this way: a bare slash names nothing.
+ */
+export function namesRoutePath(text: string, route: string): boolean {
+  if (route.length <= 1) return false;
+  const pattern = route
+    .toLowerCase()
+    .replace(/\/+$/, '')
+    .split('/')
+    .map((seg) => (seg.startsWith(':') ? '[^\\s/]+' : seg === '*' ? '\\S*' : escapeRegExp(seg)))
+    .join('/');
+  return new RegExp(`(?<![\\w/.-])${pattern}/?(?![\\w/-])`).test(text);
+}
+
+/** Whether `text` (lower case) mentions `route`: its path written out, or its last literal segment as a word. */
 export const mentions = (text: string, route: string): boolean => {
-  if (route.length > 1 && text.includes(route.toLowerCase())) return true;
+  if (namesRoutePath(text, route)) return true;
   const words = route.split('/').filter((s) => s !== '' && !s.startsWith(':') && s !== '*');
   const last = words[words.length - 1];
   return last !== undefined && last.length > 2 && new RegExp(`\\b${last.replace(/[^\w-]/g, '').toLowerCase()}\\b`).test(text);
 };
 
-/** Words of a file, component or class name too common to show the author meant this file. */
+/** Quoted text and code spans: what the author quotes (UI copy, a path) is not the author's own negation. */
+const QUOTED = /"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g;
+/**
+ * A negated clause: a negation and what follows it up to the end of the clause, or to a "but", "instead" or
+ * "rather" that turns it back ("doesn't touch the footer, but moves the header").
+ */
+const NEGATED = /\b(?:not|no|never|without|nothing|neither|nor|cannot|\w+n['’]t)\b(?:(?!\b(?:but|instead|rather)\b)[^.,;:!?()\n])*/gi;
+
+/**
+ * The author's text without what it says the change does not do (INTENT-010): "not about pricing", "doesn't touch
+ * the footer", "no changes to /about". A negation inside quotes or a code span is quoted text, not the author's,
+ * and is left alone; a negated clause is removed with everything in it, quotes included.
+ */
+export function affirmedText(text: string): string {
+  const masked = text.replace(QUOTED, (q) => q[0]! + '_'.repeat(Math.max(0, q.length - 2)) + q[q.length - 1]!);
+  let out = '';
+  let pos = 0;
+  for (const m of masked.matchAll(NEGATED)) {
+    out += text.slice(pos, m.index) + ' ';
+    pos = m.index + m[0].length;
+  }
+  return out + text.slice(pos);
+}
+
+/**
+ * Words of a file, component or class name too common to show the author meant this file: framework and
+ * project-structure words, and the words of ordinary application code ("user", "button", "header") that an
+ * author writes about many files at once.
+ */
 const GENERIC = new Set(
   (
     'index main app src lib libs util utils helper helpers common shared global globals style styles css scss page pages ' +
     'component components layout layouts root base theme types type config configs json package module modules file files ' +
-    'test tests spec new old tmp misc core view views script scripts default the and for with lock'
+    'test tests spec new old tmp misc core view views script scripts default the and for with lock ' +
+    'api auth user users data button buttons header footer form forms card cards build dev env deploy server client hook hooks ' +
+    'store stores state service services handler handlers route routes'
   ).split(' '),
 );
 
@@ -105,13 +157,92 @@ export function packageJsonChange(patch: string): PackageJsonChange {
   return out;
 }
 
-/** Class and id names selected by the changed lines of a stylesheet patch. */
-function changedSelectorNames(patch: string): string[] {
+/**
+ * Class and id names of one selector. Strings, attribute selectors and `url(...)` are removed first, so a file
+ * extension (`a[href$=".pdf"]`, `url(logo.png)`) is never a class; an id that reads as a hex colour (`#fff`) is a
+ * colour that leaked from a declaration.
+ */
+function selectorNames(selector: string): string[] {
+  const bare = selector
+    .replace(/"[^"]*"|'[^']*'/g, ' ')
+    .replace(/url\([^)]*\)/gi, ' ')
+    .replace(/\[[^\]]*\]/g, ' ');
   const names: string[] = [];
+  for (const m of bare.matchAll(/([.#])(-?[A-Za-z_][\w-]*)/g)) {
+    const [, mark, name] = m;
+    if (mark === '#' && /^[0-9a-f]{3,8}$/i.test(name!)) continue;
+    names.push(name!);
+  }
+  return names;
+}
+
+/**
+ * Class and id names selected by the rules a stylesheet patch changes. A changed selector line counts with its
+ * own names; a changed declaration counts with the selectors of the rules that enclose it, read from the hunk
+ * header's context (`@@ -334,7 +334,7 @@ .site-footer {`) and the hunk's lines before it, so a declaration-only
+ * change inside `.site-footer { … }` selects `site-footer`. Declarations themselves name nothing: a colour
+ * (`#fff`), a `url(...)`, a number or a file extension is never a class or id.
+ */
+export function changedSelectorNames(patch: string): string[] {
+  const names: string[] = [];
+  const add = (selector: string) => {
+    for (const n of selectorNames(selector)) if (!names.includes(n)) names.push(n);
+  };
+  // The open blocks of the hunk, innermost last: a rule's selector, or null for an at-rule (`@media …`).
+  let stack: (string | null)[] = [];
+  let pending = '';
+  let pendingChanged = false;
+  const enclosing = () => stack.filter((s): s is string => s !== null);
   for (const raw of patch.split('\n')) {
-    if (!(raw.startsWith('+') || raw.startsWith('-')) || raw.startsWith('+++') || raw.startsWith('---')) continue;
-    const selector = raw.slice(1).split('{')[0] ?? '';
-    for (const m of selector.matchAll(/[.#]([A-Za-z_][\w-]*)/g)) names.push(m[1]!);
+    if (raw.startsWith('@@')) {
+      const context = raw.replace(/^@@[^@]*@@/, '');
+      stack = context.includes('{') ? [context.slice(0, context.indexOf('{')).trim().startsWith('@') ? null : context.slice(0, context.indexOf('{'))] : [];
+      pending = '';
+      pendingChanged = false;
+      continue;
+    }
+    if (raw.startsWith('+++') || raw.startsWith('---') || raw.startsWith('\\')) continue;
+    const mark = raw[0];
+    const changedLine = mark === '+' || mark === '-';
+    const line = (mark === '+' || mark === '-' || mark === ' ' ? raw.slice(1) : raw).replace(/\/\*.*?\*\//g, ' ');
+    let rest = line;
+    for (;;) {
+      const at = rest.search(/[{}]/);
+      const segment = at === -1 ? rest : rest.slice(0, at);
+      if (at !== -1 && rest[at] === '{') {
+        const selector = (pending + ' ' + segment).trim();
+        const isAtRule = selector.startsWith('@');
+        stack.push(isAtRule ? null : selector);
+        if (!isAtRule && (changedLine || pendingChanged)) add(selector);
+        pending = '';
+        pendingChanged = false;
+      } else {
+        const inRule = stack.length > 0 && stack[stack.length - 1] !== null;
+        if (segment.trim() !== '') {
+          if (inRule && !/,\s*$/.test(segment)) {
+            // A declaration (not the first line of a nested selector list): it changes the rules around it.
+            if (changedLine) for (const s of enclosing()) add(s);
+          } else {
+            // A selector never holds a `;`: what precedes one is a declaration of a rule opened before the hunk.
+            const tail = segment.slice(segment.lastIndexOf(';') + 1);
+            if (tail !== segment) {
+              pending = '';
+              pendingChanged = false;
+            }
+            pending += ' ' + tail;
+            pendingChanged ||= changedLine && tail.trim() !== '';
+          }
+        }
+        if (at !== -1) {
+          // `}` closes the innermost block; a removed or added `}` alone changes nothing selected.
+          stack.pop();
+          pending = '';
+          pendingChanged = false;
+        }
+      }
+      if (at === -1) break;
+      rest = rest.slice(at + 1);
+    }
   }
   return names;
 }
@@ -197,9 +328,17 @@ export interface UndescribedResult {
   questions: string[];
 }
 
-/** INTENT-010: changed files the author's text does not cover, grouped by area, with a question for the author. */
-export function undescribedChanges(pr: PullRequestInfo, impact: ImpactAnalysis): UndescribedResult {
-  const authorText = `${pr.title}\n${pr.body}\n${pr.labels.join('\n')}`;
+/** Whether `source` uses `cls` as a whole class or id name (not as part of a longer one). */
+const usesName = (source: string, cls: string): boolean => new RegExp(`(?<![\\w-])${escapeRegExp(cls)}(?![\\w-])`).test(source);
+
+/**
+ * INTENT-010: changed files the author's text does not cover, grouped by area, with a question for the author.
+ * `graph` (the head commit's import graph) lets a stylesheet follow a described component that imports it or
+ * uses its classes; without it only the component's patch is read for its classes.
+ */
+export function undescribedChanges(pr: PullRequestInfo, impact: ImpactAnalysis, graph?: ImportGraph): UndescribedResult {
+  // What the author says the change does not do names nothing (INTENT-010).
+  const authorText = affirmedText(`${pr.title}\n${pr.body}\n${pr.labels.join('\n')}`);
   const lower = authorText.toLowerCase();
   const authorStems = new Set(
     authorText
@@ -211,7 +350,8 @@ export function undescribedChanges(pr: PullRequestInfo, impact: ImpactAnalysis):
   );
   const named = (words: string[]): boolean => words.some((w) => authorStems.has(stem(w)));
   const componentOf = new Map(impact.affectedComponents.filter((c) => c.changeKind !== 'dependency').map((c) => [normalizePath(c.file), c.name]));
-  const routesOf = (path: string): string[] => impact.affectedRoutes.filter((r) => r.justification.includes(path)).map((r) => r.path);
+  // A justification lists the files of an import chain, each as a whole entry: src/a.ts is not src/a.tsx.
+  const routesOf = (path: string): string[] => impact.affectedRoutes.filter((r) => r.justification.some((j) => normalizePath(j) === path)).map((r) => r.path);
 
   const entries: ChangedEntry[] = [];
   for (const change of pr.files) {
@@ -234,15 +374,41 @@ export function undescribedChanges(pr: PullRequestInfo, impact: ImpactAnalysis):
     if (e.pkg) for (const s of [...e.pkg.scripts, ...e.pkg.dependencies]) words.push(...fileNameWords(s));
     return words;
   };
-  // A path the author writes out names the file, however generic its words ("src/styles/base.css").
-  const namesPath = (path: string): boolean => new RegExp(`(?<![\\w/.-])${path.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-]|\\.\\w)`).test(lower);
-  const describedByText = (e: ChangedEntry): boolean => namesPath(e.path) || named(ownWords(e)) || routesOf(e.path).some((r) => mentions(lower, r));
+  // A path the author writes out names the file, however generic its words ("src/styles/base.css"); so does its
+  // file name with its extension ("Footer.tsx") and a component name of more than one word ("SiteFooter").
+  const writes = (needle: string): boolean => new RegExp(`(?<![\\w/.-])${escapeRegExp(needle.toLowerCase())}(?![\\w/-]|\\.\\w)`).test(lower);
+  const namesFile = (e: ChangedEntry): boolean => {
+    const base = e.path.slice(e.path.lastIndexOf('/') + 1);
+    const component = componentOf.get(e.path);
+    return writes(e.path) || (base.includes('.') && writes(base)) || (component != null && /[a-z0-9][A-Z]/.test(component) && writes(component));
+  };
+  // A file that reaches several routes is described by one only when the author writes its path ("/about"): a
+  // bare word ("about") is too weak to pick one of them.
+  const namesRoute = (path: string): boolean => {
+    const routes = routesOf(path);
+    return routes.length > 1 ? routes.some((r) => namesRoutePath(lower, r)) : routes.some((r) => mentions(lower, r));
+  };
+  const describedByText = (e: ChangedEntry): boolean => namesFile(e) || named(ownWords(e)) || namesRoute(e.path);
   const described = new Set(entries.filter(describedByText).map((e) => e.path));
-  // The diff's expected visual change of a stylesheet (or of design tokens) follows the components changed with
-  // it: when one of them is described, so is the stylesheet.
-  const describedComponents = entries.some((e) => e.area === 'application' && described.has(e.path) && componentOf.get(e.path));
-  const describedDependents = impact.affectedComponents.some((c) => c.changeKind === 'dependency' && c.name !== null && named(fileNameWords(c.name)));
-  if (describedComponents || describedDependents) for (const e of entries) if (e.area === 'styles') described.add(e.path);
+
+  // The diff's expected visual change of a stylesheet follows a described component it belongs to: one that
+  // imports it, uses a class or id its changed rules select, or uses a design token it changes.
+  const patchOf = new Map(entries.map((e) => [e.path, e.change.patch ?? '']));
+  const follows = (sheet: ChangedEntry, component: string): boolean => {
+    if (graph?.importsOf(component).includes(sheet.path)) return true;
+    const patch = sheet.change.patch;
+    if (patch === undefined) return false;
+    const source = `${graph?.source(component) ?? ''}\n${patchOf.get(component) ?? ''}`;
+    if (changedSelectorNames(patch).some((n) => graph?.filesReferencingClass(n).some((r) => r.file === component && r.exact) || usesName(source, n))) return true;
+    if (!graph) return false;
+    const tokens = graph.expandTokens(cssPatchChanges(patch).tokens);
+    return tokens.some((t) => graph.tokenUsages(t).some((u) => u.file === component || u.classes.some((c) => graph.filesReferencingClass(c).some((r) => r.file === component))));
+  };
+  const describedComponents = [
+    ...entries.filter((e) => e.area === 'application' && described.has(e.path) && componentOf.get(e.path)).map((e) => e.path),
+    ...impact.affectedComponents.filter((c) => c.changeKind === 'dependency' && c.name !== null && named(fileNameWords(c.name))).map((c) => normalizePath(c.file)),
+  ];
+  for (const e of entries) if (e.area === 'styles' && !described.has(e.path) && describedComponents.some((c) => follows(e, c))) described.add(e.path);
 
   const order: UndescribedArea[] = ['application', 'styles', 'tooling', 'dependencies', 'configuration'];
   const changes: UndescribedChange[] = [];
