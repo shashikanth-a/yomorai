@@ -51,6 +51,18 @@ export interface PullRequestEvent {
   sender?: { login: string; permission: Permission | null };
 }
 
+/**
+ * AUTHZ-009: whether a review created by a delivery of this action may be approved by the trust policy at the
+ * setting `min`. The sender is the pusher only for `synchronize`; on `opened`, `reopened` and `ready_for_review`
+ * the sender is whoever opened or flipped the pull request, and the head may have been pushed earlier by someone
+ * else. Anyone who can push to a branch of this repository holds write, so under `write` the head's writer
+ * always meets the setting; under `maintain` or `admin` only a push, whose sender is checked, may be approved.
+ */
+export function policyMayApprove(min: Permission, action: PullRequestEvent['action']): boolean {
+  if (action === 'synchronize') return true;
+  return min === 'write' && (action === 'opened' || action === 'reopened' || action === 'ready_for_review');
+}
+
 export interface PrState extends PullRequestSnapshot {
   open: boolean;
 }
@@ -266,13 +278,17 @@ export class Coordinator {
 
   /**
    * AUTHZ-009: approve a newly created review by the trust policy, if and only if `trust.autoApproveAuthors` is
-   * set, the head branch is in this repository, and the permissions of both the author and the delivery's
-   * sender (who opened the pull request or pushed the head), read live for this delivery's head, meet it. The approval names the author, the permission and the head SHA, so like any approval it is
+   * set, the head branch is in this repository, the permissions of both the author and the delivery's
+   * sender (who opened the pull request or pushed the head), read live for this delivery's head, meet it, and
+   * the delivery is one whose head's writer meets it too: any policy action under `write`, only a push
+   * (`synchronize`, sent by the pusher) under `maintain` or `admin` (policyMayApprove). The approval names the author, the permission and the head SHA, so like any approval it is
    * invalidated by the next push (AUTHZ-003) and re-validated before execution (AUTHZ-007).
    */
   private approveByPolicy(review: Review, event: PullRequestEvent): boolean {
     const min = this.policy.trust.autoApproveAuthors;
     if (!min) return false;
+    // Only the deliveries whose head's writer is known to meet the setting (see policyMayApprove).
+    if (!policyMayApprove(min, event.action)) return false;
     const pr = event.pr;
     // Never a fork: its author's permission says nothing about the code on the fork's branch.
     if (pr.isFork || review.isFork) return false;

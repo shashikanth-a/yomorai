@@ -12,7 +12,7 @@ import {
   type TaskContext,
   type VisualItem,
 } from '@yomorai/ai';
-import { anchorOf, compareAxe, compareAxTree, compareDom, compareFocusOrder, elementNamesOf, locationOf, matchNodes } from '@yomorai/analysis-dom';
+import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes, placeObservation } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
 import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
@@ -957,21 +957,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       // GH-009: where each observation of this checkpoint is, as a breadcrumb a person recognises.
       for (let i = 0; i < observations.length; i++) {
         const o = observations[i]!;
-        if (o.checkpoint !== cp || o.scenarioId !== scenario.id || o.location) continue;
-        const location = locationOf(prevDom, scenario.route, o) ?? locationOf(prodDom, scenario.route, o);
+        if (o.checkpoint !== cp || o.scenarioId !== scenario.id) continue;
         // Production is searched with its own box when the analysis recorded one.
         const prodBox = BoxSchema.safeParse(o.facts['productionBox']);
-        const preview = anchorOf(prevDom, o);
-        const production = anchorOf(prodDom, { selector: o.selector, region: prodBox.success ? prodBox.data : o.region });
-        // CLASS-020: the element's own names (id, test id, classes, accessible name), which a model's link must
-        // share a word with. Kept out of every model prompt (`projectFacts`).
-        const names = o.facts['elementNames'] ? null : (elementNamesOf(prevDom, o) ?? elementNamesOf(prodDom, { selector: o.selector, region: prodBox.success ? prodBox.data : o.region }));
-        observations[i] = {
-          ...o,
-          ...(names ? { facts: { ...o.facts, elementNames: names } } : {}),
-          ...(location ? { location } : {}),
-          ...(preview || production ? { anchors: { ...(production ? { production } : {}), ...(preview ? { preview } : {}) } } : {}),
-        };
+        observations[i] = placeObservation(o, scenario.route, prevDom, prodDom, prodBox.success ? prodBox.data : o.region);
       }
     }
 

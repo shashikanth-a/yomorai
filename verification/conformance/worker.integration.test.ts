@@ -1519,12 +1519,15 @@ describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, G
   it("[AUTHZ-009] a push by someone below the setting to a maintainer's branch waits: the pusher's permission is read live too", async () => {
     trust('maintain');
     w.github.setPermission(REPO, 'dev-ada', 'admin');
-    const first = await opened(w);
-    expect(first).toMatchObject({ state: 'running', approval: { channel: 'policy', headSha: sha(1) } });
+    // Under maintain, opening is not a push: who wrote the head is unknown, so it waits (AUTHZ-009).
+    expect(await opened(w)).toMatchObject({ state: 'pending_approval', approval: null });
+    // dev-ada's own push is approved by policy: the sender of a synchronize is the pusher.
+    const first = await opened(w, 2);
+    expect(first).toMatchObject({ state: 'running', approval: { channel: 'policy', headSha: sha(2) } });
     // A collaborator with write access pushes to dev-ada's branch: the event's sender is the pusher.
     w.github.setPermission(REPO, 'intern-ivo', 'write');
-    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(2), baseSha: sha(0), author: 'dev-ada', updatedAtMs: updated + 500 });
-    const pushed = await w.deliver('pull_request', { ...prPayload('synchronize', 2), sender: { login: 'intern-ivo' } });
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(4), baseSha: sha(0), author: 'dev-ada', updatedAtMs: updated + 500 });
+    const pushed = await w.deliver('pull_request', { ...prPayload('synchronize', 4), sender: { login: 'intern-ivo' } });
     const review = (await w.agent.getReview(pushed.body.reviewId!))!;
     expect(review).toMatchObject({ state: 'pending_approval', approval: null });
     expect(w.workflows).toEqual([first.id]);
@@ -1534,10 +1537,44 @@ describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, G
       if (user === 'maint-mia') throw new YomoraiError('provider_unavailable', 'GitHub is not answering', { retryable: true });
       return read(repo, user);
     };
-    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(3), baseSha: sha(0), author: 'dev-ada', updatedAtMs: updated + 500 });
-    const unreadable = await w.deliver('pull_request', { ...prPayload('synchronize', 3), sender: { login: 'maint-mia' } });
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(5), baseSha: sha(0), author: 'dev-ada', updatedAtMs: updated + 500 });
+    const unreadable = await w.deliver('pull_request', { ...prPayload('synchronize', 5), sender: { login: 'maint-mia' } });
     expect(await w.agent.getReview(unreadable.body.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null });
     expect((await w.audit()).filter((r) => r.action === 'approval_granted')).toHaveLength(1);
+  });
+
+  it('[AUTHZ-009] a draft pushed by a collaborator, then marked ready for review by a maintainer, waits under maintain; under write it is approved', async () => {
+    trust('maintain');
+    w.github.setPermission(REPO, 'dev-ada', 'admin');
+    w.github.setPermission(REPO, 'maint-mia', 'admin');
+    w.github.setPermission(REPO, 'intern-ivo', 'write');
+    const draft = (action: string, headN: number, sender: string) => {
+      w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(headN), baseSha: sha(0), author: 'dev-ada', updatedAtMs: updated + 500 });
+      return w.deliver('pull_request', { ...prPayload(action, headN, { draft: action !== 'ready_for_review' }), sender: { login: sender } });
+    };
+    // dev-ada opens a draft; intern-ivo (write) pushes to it; maint-mia (admin) clicks Ready for review.
+    expect((await draft('opened', 1, 'dev-ada')).body).toMatchObject({ outcome: 'not_triggered' });
+    expect((await draft('synchronize', 2, 'intern-ivo')).body).toMatchObject({ outcome: 'not_triggered' });
+    w.github.calls.length = 0;
+    const ready = await draft('ready_for_review', 2, 'maint-mia');
+    expect(ready.body).toMatchObject({ outcome: 'created' });
+    expect(await w.agent.getReview(ready.body.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null });
+    // No permission is even read: under maintain a ready_for_review can never be approved by policy.
+    expect(w.github.calls).not.toContain('getPermission');
+    expect(w.workflows).toEqual([]);
+    expect((await w.audit()).some((r) => r.action === 'approval_granted')).toBe(false);
+
+    // Under write, whoever pushed a branch of this repository holds write: the same sequence is approved by policy.
+    w.db.close();
+    w = await world();
+    trust('write');
+    w.github.setPermission(REPO, 'dev-ada', 'admin');
+    w.github.setPermission(REPO, 'maint-mia', 'admin');
+    w.github.setPermission(REPO, 'intern-ivo', 'write');
+    await draft('opened', 1, 'dev-ada');
+    await draft('synchronize', 2, 'intern-ivo');
+    const readyWrite = await draft('ready_for_review', 2, 'maint-mia');
+    expect(await w.agent.getReview(readyWrite.body.reviewId!)).toMatchObject({ state: 'running', approval: { channel: 'policy', headSha: sha(2) } });
   });
 
   it('[GH-006, GH-007] a waiting review is shown in the one comment with the SHA, the dashboard Approve link and the command; approved, the same comment says it runs', async () => {

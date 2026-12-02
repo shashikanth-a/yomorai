@@ -19,7 +19,14 @@ your money. Everything below exists to keep that contained.
   permission and the permission of whoever opened the pull request or pushed
   that commit (the event's sender), each read live from GitHub for that head
   commit, meet the setting. A collaborator below the setting who pushes to a
-  maintainer's branch therefore waits for a maintainer. The approval names
+  maintainer's branch therefore waits for a maintainer. The sender is the
+  pusher only for a push: on opened, reopened and ready for review it is
+  whoever clicked, and the commit may have been pushed earlier by someone else
+  (a collaborator's commits on a draft a maintainer marks ready). Anyone who can
+  push to a branch of the repository holds `write`, so with `write` every one
+  of these events may be approved by policy; with `maintain` or `admin` only a
+  push is, and the others wait for a maintainer. Pushes by bots such as
+  Dependabot do not meet the setting and wait. The approval names
   the author, the sender, the permissions read and the SHA, is audited like
   any other, and never covers another commit; an unreadable permission means
   the review waits for a maintainer.

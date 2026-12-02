@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DomNode, DomSnapshot } from '@yomorai/schemas';
-import { anchorOf, locationOf } from './location.ts';
+import { sampleObservation } from '../../schemas/src/testing.ts';
+import { anchorOf, locationOf, placeObservation } from './location.ts';
 
 let next = 0;
 const node = (over: Partial<DomNode> & Pick<DomNode, 'tag'>): DomNode => ({
@@ -64,5 +65,27 @@ describe('element location', () => {
     // "Learn more" occurs twice: no text fragment, and no id on the way up.
     expect(anchorOf(dom, { selector: 'body/main/section[2]/a[2]' })).toEqual({ text: null, textEnd: null, id: null });
     expect(anchorOf(dom, { selector: 'body/main/section[1]/p[2]' })).toMatchObject({ text: 'Free while in beta — every feature, no card', id: 'hero' });
+  });
+
+  it('[CLASS-020, GH-009] the element names are recorded for every observation, also one that already has a location', () => {
+    const dom = page();
+    dom.nodes.find((n) => n.path === 'body/main/section[1]/p[2]')!.attrs = { role: 'note', class: 'hero-note muted', 'data-testid': 'beta-note' };
+    const names = { id: null, testId: 'beta-note', classes: ['hero-note', 'muted'], name: null };
+    const located = sampleObservation({ selector: 'body/main/section[1]/p[2]', location: 'Home › Hero › note', facts: {} });
+    const placed = placeObservation(located, '/', dom, null, null);
+    expect(placed.facts['elementNames']).toEqual(names);
+    // The location it had is kept, and nothing else is recomputed for it.
+    expect(placed.location).toBe('Home › Hero › note');
+    expect(placed.anchors).toEqual(located.anchors);
+    // Without a location: location, anchors and names.
+    const fresh = placeObservation(sampleObservation({ selector: 'body/main/section[1]/p[2]', facts: {} }), '/', dom, null, null);
+    expect(fresh).toMatchObject({
+      location: 'Home › Hero ("Find the role worth moving for.") › note "Free while in beta — every feature, no…"',
+      anchors: { preview: { id: 'hero' } },
+      facts: { elementNames: names },
+    });
+    // Names already recorded are kept; production is searched by its own region when the preview lacks the element.
+    expect(placeObservation(sampleObservation({ selector: 'x', facts: { elementNames: { id: 'kept' } } }), '/', dom, dom, null).facts['elementNames']).toEqual({ id: 'kept' });
+    expect(placeObservation(sampleObservation({ selector: 'body/gone', location: 'L', facts: {} }), '/', null, dom, { x: 110, y: 185, width: 50, height: 10 }).facts['elementNames']).toEqual(names);
   });
 });

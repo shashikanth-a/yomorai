@@ -20,9 +20,12 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 
 | Model | `MC.cfg` | Distinct states | `MC_bug.cfg` counterexample |
 |---|---|---|---|
-| approval | pass | 2,926 | `ApprovalsOnlyForHead` violated |
-| approval (`MC_policy_off.cfg`) | pass | 3,140 | — |
+| approval | pass | 204,708 | `ApprovalsOnlyForHead` violated |
+| approval (`MC_write.cfg`) | pass | 81,965 | — |
+| approval (`MC_policy_off.cfg`) | pass | 197,652 | — |
 | approval (`MC_bug_policy_fork.cfg`) | — | — | `PolicyApprovalOnlyTrustedSameRepo` violated |
+| approval (`MC_bug_policy_pusher.cfg`) | — | — | `PolicyApprovalAuthorAndSenderTrusted` violated |
+| approval (`MC_bug_policy_ready.cfg`) | — | — | `PolicyApprovalWriterTrusted` violated |
 | execution | pass | 427,035 | `AtMostOneLive` violated |
 | execution (`MC_bug_edit_stale.cfg`) | — | — | `EditNotStale` violated |
 | execution (`MC_bug_edit_verdict.cfg`) | — | — | `EditKeepsVerdict` violated |
@@ -45,14 +48,14 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 
 Requirements: AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007, AUTHZ-009.
 
-- **State:** `head` (current head SHA), `state` (review state for the head), `approvals` (set of ⟨sha, approver⟩, the approver a user or `PolicyApprover`), `executed` (SHAs where execution started), `everOk` (history of validly approved SHAs), `forkShas` and `trustedShas` (history: heads from a fork, and heads whose author permission, read live for them, met `trust.autoApproveAuthors`).
-- **Actions:** `Push` (and `Init`, the pull request opening) carry whether the head is a fork and the author's live permission (`ok`, `low`, `unreadable`); with `AutoApprove`, a same-repository head read `ok` is approved by policy in the same atomic step. `Approve(u, s)`, `Revoke`, `Start`, `Finish`.
-- **Invariants:** `ExecImpliesApprovedSha`, `ApprovalsOnlyForHead`, `ApproverHadPermission`, `NoExecOnStaleApproval`, `PolicyApprovalOnlyTrustedSameRepo` (a policy approval is only for a trusted same-repository head), `NoForkExecWithoutMaintainer`.
+- **State:** `head` (current head SHA), `state` (review state for the head; `none` for a draft head without a review), `approvals` (set of ⟨sha, approver⟩, the approver a user or `PolicyApprover`), `executed` (SHAs where execution started), `everOk` (history of validly approved SHAs), `forkShas`, `trustedShas`, `senderShas` and `writerShas` (history: heads from a fork; heads whose author permission, and whose delivery's sender permission, read live for them, met `trust.autoApproveAuthors`; heads whose writer, who pushed them, met it).
+- **Actions:** `Init` (the pull request is opened, kind "open") and `Push` (kind "push") bring a head, a draft or not, from a fork or not, with a writer; `ReadyForReview` (kind "open") creates the review of a draft's head. Each review-creating delivery carries the author's and the sender's live permissions (`ok`, `low`, `unreadable`). For a push the sender is the writer, so its read is the writer's permission or `unreadable`; for an open the sender is independent of the writer. Under `WriteSetting` the writer of a same-repository head always meets the setting (pushing to the repository takes write). With `AutoApprove`, a same-repository head with both reads `ok` is approved by policy in the same atomic step if the delivery is a push, or the setting is `write`. `Approve(u, s)` (also on a draft's head, creating its review), `Revoke`, `Start`, `Finish`.
+- **Invariants:** `ExecImpliesApprovedSha`, `ApprovalsOnlyForHead`, `ApproverHadPermission`, `NoExecOnStaleApproval`, `PolicyApprovalOnlyTrustedSameRepo` (a policy approval is only for a trusted same-repository head), `PolicyApprovalAuthorAndSenderTrusted` (author and sender both met the setting), `PolicyApprovalWriterTrusted` (whoever pushed the head met the setting, whoever sent the approving delivery), `NoForkExecWithoutMaintainer`.
 - **Liveness:** `ApprovedEventuallyStarts` — a queued review starts, or is sent back by a push or revoke (weak fairness on `Start`).
-- **Bounds:** 3 SHAs, 3 users (2 maintainers, one of them the author), self-approval off; `AutoApprove` on in `MC.cfg`, off in `MC_policy_off.cfg`.
-- **Assumptions:** the permission check is evaluated atomically with recording the approval; one pull request.
-- **Abstraction limits:** permissions do not change over time (a maintainer losing permission after approving is not modelled); SHAs are consecutive integers; approval channels are not distinguished.
-- **Bug variants:** `MC_bug.cfg`: pushes keep old approvals and `Start` skips the re-check. `MC_bug_policy_fork.cfg`: the policy approves fork heads.
+- **Bounds:** 3 SHAs, 3 users (2 maintainers, one of them the author), self-approval off; `AutoApprove` on with a `maintain`/`admin` setting in `MC.cfg`, with `write` in `MC_write.cfg`, off in `MC_policy_off.cfg`.
+- **Assumptions:** the permission check is evaluated atomically with recording the approval; one pull request; the writer of a same-repository head holds write.
+- **Abstraction limits:** permissions do not change over time (a maintainer losing permission after approving is not modelled); SHAs are consecutive integers; approval channels are not distinguished; a head has one writer (a head built from several people's commits is modelled by whoever pushed it).
+- **Bug variants:** `MC_bug.cfg`: pushes keep old approvals and `Start` skips the re-check. `MC_bug_policy_fork.cfg`: the policy approves fork heads. `MC_bug_policy_pusher.cfg`: the policy ignores the sender's permission. `MC_bug_policy_ready.cfg`: under `maintain`/`admin` the policy approves on an open or ready-for-review delivery, whose sender may not be the head's writer.
 
 ## execution/Execution.tla
 

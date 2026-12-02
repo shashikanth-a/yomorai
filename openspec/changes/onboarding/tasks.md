@@ -7,6 +7,7 @@
 - [x] 1.3 Coordinator: approval by policy on `pull_request` opened/synchronize, with the live permission and the same-repository check; audit record (AUTHZ-009).
 - [x] 1.4 `formal/approval`: policy approvals bound to a SHA, never for forks; TLC green (AUTHZ-009).
 - [x] 1.5 Tests: own PR, new commit, fork, permission lost, unreadable permission (AUTHZ-009).
+- [x] 1.6 Under `maintain`/`admin`, approve by policy only on `synchronize` (the sender is the pusher); opened, reopened and ready_for_review wait. Worker and coordinator; `formal/approval` models the head's writer and `MC_bug_policy_ready.cfg`; conformance drives a draft pushed by a collaborator, then marked ready (AUTHZ-009).
 
 ## 2. Preview origin patterns (DEPLOY-007)
 
@@ -41,6 +42,7 @@
 - [x] 7.1 Verbatim text links from added or changed elements to intent items (CLASS-017).
 - [x] 7.2 Model link proposals with quotes, verified before use; refused proposals recorded (CLASS-020).
 - [x] 7.2a `models.linker` role (default gemma-4-26b-a4b), call site `intent_link` in the ledger, budget reservation and `maxOutputTokens`, refused-proposal rate in the evaluation sets (CLASS-020).
+- [x] 7.2b Relevance ignores generic UI words, counts names only by whole words and never generated ones (digits, `__`), and judges a large container by its own text; the injection scenario says what the gate does (CLASS-020).
 - [x] 7.3 Displacement explained by an intended element's height (CLASS-018).
 - [x] 7.4 Production drift as inconclusive with the fix (CLASS-019).
 - [x] 7.5 `formal/classification` updated; TLC green (CLASS-017, CLASS-018).

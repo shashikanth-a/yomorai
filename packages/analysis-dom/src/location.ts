@@ -1,4 +1,4 @@
-import type { Box, DomNode, DomSnapshot, ElementAnchor } from '@yomorai/schemas';
+import type { Box, DomNode, DomSnapshot, ElementAnchor, Observation } from '@yomorai/schemas';
 import { clip as clipText } from './observation.ts';
 
 /**
@@ -236,4 +236,25 @@ export function anchorOf(dom: DomSnapshot | null, target: { selector?: string | 
     }
   }
   return { text, textEnd, id };
+}
+
+/**
+ * GH-009, CLASS-020: an observation placed on its page: its breadcrumb location and its anchors on each
+ * deployment when it has no location yet, and, whether or not it has one, the element's own names
+ * (`facts.elementNames`: id, test id, classes, accessible name), which a model's link must share a word with.
+ * The names stay out of every model prompt (`projectFacts`). `productionRegion` is where production is searched
+ * when the selector does not find it (the analysis's production box, else the observation's region).
+ */
+export function placeObservation(o: Observation, route: string, preview: DomSnapshot | null, production: DomSnapshot | null, productionRegion: Box | null): Observation {
+  const names = o.facts['elementNames'] ? null : (elementNamesOf(preview, o) ?? elementNamesOf(production, { selector: o.selector, region: productionRegion }));
+  const named = names ? { ...o, facts: { ...o.facts, elementNames: names } } : o;
+  if (o.location) return named;
+  const location = locationOf(preview, route, o) ?? locationOf(production, route, o);
+  const prev = anchorOf(preview, o);
+  const prod = anchorOf(production, { selector: o.selector, region: productionRegion });
+  return {
+    ...named,
+    ...(location ? { location } : {}),
+    ...(prev || prod ? { anchors: { ...(prod ? { production: prod } : {}), ...(prev ? { preview: prev } : {}) } } : {}),
+  };
 }

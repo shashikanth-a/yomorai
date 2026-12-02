@@ -300,13 +300,21 @@ export function elementInEvidence(ref: string, o: Observation): boolean {
   return text !== null && n.length >= MIN_LINK_TEXT_CHARS && n.split(' ').length >= MIN_LINK_TEXT_WORDS && containsWords(normaliseLinkText(text), n);
 }
 
-/** CLASS-020: words too common to show that an intent item is about an element. */
-const STOPWORDS = new Set(
-  (
-    'about above after again also been before being below between both change changed changes changing could does done during each element elements every from have here into just like made make makes more most much must only other over same should show shows some such than that their them then there these they this those under very were what when where which while will with would your ' +
-    'page pages text content container wrapper section main inner outer layout block item items component components area part parts root view'
-  ).split(' '),
-);
+/**
+ * CLASS-020: words too common to show that an intent item is about an element: function words, and the generic
+ * nouns and verbs of any UI (a description saying "update the button styles on the home page" names no element).
+ */
+const GENERIC_UI = (
+  'button link header footer title heading text style color colour image icon card list form input site page design update change ' +
+  'section content container wrapper item label block layout element component root main view area part'
+).split(' ');
+const STOPWORDS = new Set([
+  ...'about above after again also been before being below between both changed changing could does done during each every from have here into just like made make makes more most much must only other over same should show shows some such than that their them then there these they this those under very were what when where which while will with would your home inner outer styles'.split(
+    ' ',
+  ),
+  ...GENERIC_UI,
+  ...GENERIC_UI.map((w) => w + 's'),
+]);
 
 /** CLASS-020: the content words of a text: normalised as for CLASS-017 (camelCase split), at least 4 characters, not a stopword. */
 export function contentWords(text: string): Set<string> {
@@ -324,20 +332,54 @@ export function selectorTokens(selector: string | null): string[] {
 }
 
 /**
+ * CLASS-020: the whole words of an id, test id or class name, split on `-`, `_` and camelCase, as content words.
+ * A generated name says nothing about what the element is, so a token with a digit or a CSS-modules `__` part
+ * (`styles_root__x8f2`, `css-1x2y3z`, `mt-4`) gives none, and a part without a vowel (`btn`, `xkcd`) is dropped.
+ */
+export function nameWords(token: string | null): string[] {
+  if (token === null) return [];
+  const t = token.trim();
+  if (t === '' || /\d/.test(t) || t.includes('__')) return [];
+  return t
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .split(/[-_\s]+/)
+    .map((w) => w.toLowerCase())
+    .filter((w) => w.length >= 4 && /^[a-z]+$/.test(w) && /[aeiouy]/.test(w) && !STOPWORDS.has(w));
+}
+
+/**
+ * CLASS-020: above this many descendants, or this many characters of subtree text, an added or removed element
+ * is a container (a whole section, a page), whose text holds the words of anything inside it. Its relevance is
+ * then judged from its own direct text and accessible name only.
+ */
+export const RELEVANCE_MAX_DESCENDANTS = 20;
+export const RELEVANCE_MAX_SUBTREE_CHARS = 200;
+
+/** The text relevance may read: the subtree text of a small element, the element's own text for a container. */
+function relevanceText(o: Observation): string | null {
+  const f = o.facts;
+  if (o.kind !== 'added_element') return elementText(o);
+  const subtree = str(f.subtreeText);
+  const descendants = num(f.descendants);
+  const container = (descendants !== null && descendants > RELEVANCE_MAX_DESCENDANTS) || (subtree !== null && subtree.length > RELEVANCE_MAX_SUBTREE_CHARS);
+  return container ? str(f.text) : (subtree ?? str(f.text));
+}
+
+/**
  * CLASS-020: whether the cited item is about this element: a content word of the item's quote or statement
- * is a content word of the element's text, its accessible name, or the id, test id or class names of its
- * selector or of the element itself (`facts.elementNames`, recorded from the DOM snapshot). Deterministic and deliberately strict; a proposal that fails it is refused as `unrelated`.
+ * is a content word of the element's text (its own text alone for a container), its accessible name, or a whole
+ * word of the id, test id or class names of its selector or of the element itself (`facts.elementNames`,
+ * recorded from the DOM snapshot; generated names count for nothing). Generic UI words never count.
+ * Deterministic and deliberately strict; a proposal that fails it is refused as `unrelated`.
  */
 export function relevantToElement(item: IntentItem, o: Observation): boolean {
   const f = o.facts;
-  // The names the page itself gives the element (id, test id, classes, accessible name), recorded from the DOM.
+  // The names the page itself gives the element (id, test id, classes), recorded from the DOM.
   const names = rec(f.elementNames);
-  const marks = [str(names.id), str(names.testId), str(names.name), ...(Array.isArray(names.classes) ? names.classes.map(str) : [])];
-  const element = new Set(
-    [elementText(o), str(f.subtreeText), str(f.text), str(rec(f.preview).name), str(rec(f.production).name), ...selectorTokens(o.selector), ...marks].flatMap((t) =>
-      t === null ? [] : [...contentWords(t)],
-    ),
-  );
+  const marks = [str(names.id), str(names.testId), ...(Array.isArray(names.classes) ? names.classes.map(str) : []), ...selectorTokens(o.selector)];
+  const texts = [relevanceText(o), str(names.name), str(rec(f.preview).name), str(rec(f.production).name)];
+  if (o.kind !== 'added_element') texts.push(str(f.text));
+  const element = new Set([...texts.flatMap((t) => (t === null ? [] : [...contentWords(t)])), ...marks.flatMap(nameWords)]);
   return [...contentWords((item.quote ?? '') + ' ' + item.statement)].some((w) => element.has(w));
 }
 
