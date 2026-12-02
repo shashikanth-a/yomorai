@@ -64,7 +64,7 @@ test('[LAND-001] the page covers the required content', async ({ page }) => {
     ['open source', /MIT/],
     ['quick start', /npx yomorai install-browser.*npx yomorai review --production.*npx yomorai init/],
     ['agents', /"command": "npx",\s*"args": \[\s*"-y",\s*"yomorai",\s*"mcp"\s*\]/],
-    ['install CTA', /Self-host on Cloudflare.*Run it locally with the CLI/],
+    ['install CTA', /Set up Yomorai in this project\. Read .*agent-setup\.md.*Self-host on Cloudflare.*Start with the Action/],
   ];
   for (const [what, re] of must) expect(text, what).toMatch(re);
   // Every documentation link opens a page of the site's docs, and every link into the repository a file that exists.
@@ -182,6 +182,93 @@ test('[LAND-008] the tutorial has no serious or critical accessibility violation
           .join(', ')}`,
     );
   expect(serious).toEqual([]);
+});
+
+test.describe('install paths', () => {
+  test('[LAND-009] the setup prompt points at the agent instructions this site serves, as Markdown with its own addresses', async ({ page, request }) => {
+    await page.goto('/');
+    const canonical = (await page.locator('link[rel="canonical"]').getAttribute('href'))!;
+    const prompt = `Set up Yomorai in this project. Read ${canonical}agent-setup.md and follow it.`;
+    // In the hero and in the install section, with a copy button carrying the whole prompt.
+    expect(await page.locator(`.agent-chip [data-copy]`).getAttribute('data-copy')).toBe(prompt);
+    expect(await page.locator(`#panel-agent [data-copy="${prompt}"]`).count()).toBe(1);
+    const md = await request.get('/agent-setup.md');
+    expect(md.status()).toBe(200);
+    expect(md.headers()['content-type']).toContain('text/markdown');
+    const text = await md.text();
+    expect(text.startsWith('# Set up Yomorai')).toBe(true);
+    expect(text).toContain('npx -y yomorai init');
+    // What the first agent trial found missing: the default branch, reachable addresses, and the evidence folder.
+    expect(text).toContain('default branch');
+    expect(text).toContain('.yomorai/data/');
+    expect(text).toMatch(/secret or API key without their yes/);
+    expect(text).toMatch(/GitHub's runners\s+can\s+reach/);
+    expect(text).toMatch(/\*\*Ask\*\*/);
+    expect(text).toContain(canonical + 'docs/configuration/');
+  });
+
+  test('[LAND-009] every install path is offered, each snippet copyable, the one-click links match the README', async ({ page }) => {
+    await page.goto('/');
+    const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
+    const agent = page.locator('#panel-agent');
+    for (const name of ['Add to VS Code', 'Add to Cursor']) {
+      const href = (await agent.getByRole('link', { name }).getAttribute('href'))!;
+      expect(readme, name).toContain(href);
+    }
+    expect(await agent.getByRole('link', { name: 'Open in Cursor' }).getAttribute('href')).toMatch(/^cursor:\/\/anysphere\.cursor-deeplink\/prompt\?text=Set%20up%20Yomorai/);
+    for (const [panel, needle] of [
+      ['#panel-agent', '"mcpServers"'],
+      ['#panel-terminal', 'npx yomorai install-browser'],
+      ['#panel-pr', 'uses: shashikanth-a/yomorai@'],
+      ['#panel-pr', 'docker run --rm ghcr.io/shashikanth-a/yomorai'],
+    ] as const) {
+      const copies = await page.locator(`${panel} [data-copy]`).evaluateAll((bs) => bs.map((b) => (b as HTMLElement).dataset.copy ?? ''));
+      expect(
+        copies.some((c) => c.includes(needle)),
+        `${panel}: ${needle}`,
+      ).toBe(true);
+    }
+    await expect(page.locator('#panel-team a[href="/docs/self-hosting/"]')).toHaveCount(1);
+  });
+
+  test('[LAND-009] "Self-host it" opens the team panel and brings it on screen, every time', async ({ page }) => {
+    await page.goto('/');
+    const hero = page.locator('.cta-row a', { hasText: 'Self-host it' });
+    for (let round = 0; round < 2; round++) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await hero.click();
+      await expect(page.locator('#tab-team')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#panel-team')).toBeInViewport();
+      // Switch away; the second click has the same hash in the address and must still work.
+      await page.locator('#tab-agent').click();
+    }
+  });
+
+  test('[LAND-009] the install tabs work from the keyboard, and every panel shows without JavaScript', async ({ page, browser }) => {
+    await page.goto('/');
+    const tabs = page.getByRole('tab');
+    await expect(tabs).toHaveCount(4);
+    await tabs.first().focus();
+    for (const [key, id] of [
+      ['ArrowRight', 'terminal'],
+      ['ArrowRight', 'pr'],
+      ['End', 'team'],
+      ['ArrowRight', 'agent'],
+      ['ArrowLeft', 'team'],
+      ['Home', 'agent'],
+    ] as const) {
+      await page.keyboard.press(key);
+      await expect(page.locator(`#tab-${id}`)).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator(`#tab-${id}`)).toBeFocused();
+      for (const other of ['agent', 'terminal', 'pr', 'team']) await expect(page.locator(`#panel-${other}`)).toBeVisible({ visible: other === id });
+    }
+    const noScript = await browser.newContext({ javaScriptEnabled: false });
+    const plain = await noScript.newPage();
+    await plain.goto(page.url());
+    for (const id of ['agent', 'terminal', 'pr', 'team']) await expect(plain.locator(`#panel-${id}`)).toBeVisible();
+    await expect(plain.getByRole('tablist')).toBeHidden();
+    await noScript.close();
+  });
 });
 
 test('[LAND-003] every review id, SHA and PR title on the page resolves to the provenance manifest', async ({ page }) => {

@@ -33,6 +33,7 @@ export default defineConfig({
           label: 'Guides',
           items: [
             { slug: 'docs' },
+            { slug: 'docs/agent-setup' },
             { slug: 'docs/quick-start' },
             { slug: 'docs/self-hosting' },
             { slug: 'docs/github-action' },

@@ -7,6 +7,7 @@ import Lens from '../islands/Lens.tsx';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { markdownToHtml } from '../lib/markdown';
+import rootPkg from '../../../../package.json';
 import { PHASES } from '../scripts/timeline';
 import {
   review, specimen, scan, examples, provenance, shas, annotatedBody, CLASS, words, cap, pct, usd, bytes, plural,
@@ -24,7 +25,7 @@ const chapters = [
   { id: 'yours', n: '06', label: 'Yours' }, { id: 'proven', n: '07', label: 'Proven' }, { id: 'start', n: '08', label: 'Start' },
 ];
 // The documentation is the Markdown in the repository's docs/ folder, read on GitHub.
-const docs = { home: '/docs/', quick: '/tutorial/', cloudflare: '/docs/self-hosting/', cli: '/docs/cli/', mcp: '/docs/mcp/', threat: '/docs/security/threat-model/', verify: '/docs/verification/', security: '/docs/security/' };
+const docs = { home: '/docs/', action: '/docs/github-action/', quick: '/tutorial/', cloudflare: '/docs/self-hosting/', cli: '/docs/cli/', mcp: '/docs/mcp/', threat: '/docs/security/threat-model/', verify: '/docs/verification/', security: '/docs/security/' };
 const mcpConfig = JSON.stringify({ mcpServers: { yomorai: { command: 'npx', args: ['-y', 'yomorai', 'mcp'] } } }, null, 2);
 const tone = (c: Classification) => CLASS[c].tone;
 
@@ -165,6 +166,34 @@ const description = `Yomorai reads a PR's intent, runs production and the previe
 /** The site's canonical address (astro.config.mjs `site`; PUBLIC_SITE_URL overrides it). */
 const site = new URL('/', Astro.site).href;
 const ogImage = new URL('/og.png', site).href;
+/** The one line a coding agent needs (docs/agent-setup.md, served at /agent-setup.md). */
+const agentPrompt = `Set up Yomorai in this project. Read ${new URL('/agent-setup.md', site).href} and follow it.`;
+/** One-click installs: the same links as the README's buttons; drawn here as the site's own buttons (no third-party images). */
+const mcpServer = { name: 'yomorai', ...JSON.parse(mcpConfig).mcpServers.yomorai } as { name: string; command: string; args: string[] };
+const vscodeInstall = 'https://insiders.vscode.dev/redirect?url=' + encodeURIComponent(`vscode:mcp/install?${encodeURIComponent(JSON.stringify(mcpServer))}`);
+const cursorInstall = 'https://cursor.com/en/install-mcp?name=yomorai&config=' + encodeURIComponent(btoa(JSON.stringify({ command: 'npx -y yomorai mcp' })));
+const cursorPrompt = 'cursor://anysphere.cursor-deeplink/prompt?text=' + encodeURIComponent(agentPrompt);
+const actionYaml = `name: Yomorai
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  yomorai:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: shashikanth-a/yomorai@v${rootPkg.version}
+        with:
+          mode: local
+          production-url: https://app.example.com
+          preview-url: https://pr-\${{ github.event.number }}.example.dev`;
+const dockerLine = 'docker run --rm ghcr.io/shashikanth-a/yomorai yomorai review --production https://app.example.com --preview https://pr-42.example.dev';
+const installTabs = [
+  ['agent', 'Your coding agent'],
+  ['terminal', 'Your terminal'],
+  ['pr', 'Every pull request'],
+  ['team', 'Your team'],
+] as const;
 /** schema.org metadata for search engines and agents: what Yomorai is, where its code and package are. */
 const structuredData = {
   '@context': 'https://schema.org',
@@ -179,7 +208,7 @@ const structuredData = {
   offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
   codeRepository: repoUrl,
   downloadUrl: 'https://www.npmjs.com/package/yomorai',
-  installUrl: docs.quick,
+  installUrl: new URL(docs.quick, site).href,
   softwareHelp: repoUrl + '#readme',
   image: ogImage,
 };
@@ -254,7 +283,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
           <a class="wide" href={docs.home}>Docs</a>
           <a class="wide gh" href={repoUrl}><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 .8a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.5v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.6.1-3.1 0 0 1-.3 3.1 1.2a10.8 10.8 0 0 1 5.7 0c2.2-1.5 3.1-1.2 3.1-1.2.6 1.5.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.8 5.4-5.5 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.6.8.5A11.4 11.4 0 0 0 12 .8Z"/></svg><span>GitHub</span></a>
           {selfReview && <button class="wide btn small ghost" type="button" aria-pressed="false" data-evidence-toggle>Evidence Mode</button>}
-          <a class="btn small primary" href="#start">Self-host it</a>
+          <a class="btn small primary" href="#panel-team">Self-host it</a>
           <button class="menu-btn" type="button" aria-haspopup="dialog" data-menu-open>Menu</button>
         </div>
       </div>
@@ -264,7 +293,7 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
         <div class="top"><span class="wordmark"><Mark size={24} /><span>yomorai</span></span><button class="menu-btn" style="display:inline-flex" type="button" data-menu-close>Close</button></div>
         <nav aria-label="Chapters, menu">
           {chapters.map((c) => <a href={'#' + c.id} data-menu-link>{c.label}<span>{c.n}</span></a>)}
-          <a href="#start">Self-host it<span>→</span></a>
+          <a href="#panel-team">Self-host it<span>→</span></a>
           <a href={docs.home}>Docs<span>→</span></a>
           <a href={repoUrl}>GitHub<span>→</span></a>
         </nav>
@@ -280,8 +309,13 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
           <div class="hero-side">
             <p class="sub">Yomorai reads a PR's intent, runs production and the preview side by side in real browsers, and reports only what the PR didn't mean to change — with the evidence attached.</p>
             <div class="cta-row">
-              <a class="btn primary" href="#start">Self-host it <span class="arrow" aria-hidden="true">→</span></a>
+              <a class="btn primary" href="#panel-team">Self-host it <span class="arrow" aria-hidden="true">→</span></a>
               <a class="btn ghost" href="#capture">Watch it take a page apart</a>
+            </div>
+            <div class="agent-chip">
+              <span class="label">For your coding agent</span>
+              <code title={agentPrompt}>{agentPrompt}</code>
+              <button class="copy" type="button" data-copy={agentPrompt} aria-label="Copy the setup prompt for your coding agent">Copy</button>
             </div>
             <ul class="hero-legend" aria-label="What the scan shows">
               <li><span class="g t-signal" aria-hidden="true">▲</span><span><b>{count('unintended_change')} unintended</b> — changes the PR never mentions</span></li>
@@ -701,29 +735,64 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
           <header class="ch-head">
             <p class="ch-index label">08 / Start</p>
             <h2 class="display reveal" id="h-start">Install in minutes.</h2>
-            <p class="lede">Start on your own machine with the CLI: local Chromium, a SQLite file and a folder of evidence. When you want it on every pull request, self-host it in your Cloudflare account.</p>
+            <p class="lede">Hand one line to your coding agent, or start in your terminal. Then put it on every pull request, or run it for your whole team in your own Cloudflare account.</p>
           </header>
           <div class="start-grid">
-            <div class="term" role="group" aria-label="Quick start commands">
-              <header><span>Quick start</span><span>shell</span></header>
-              <ol>
+            <div class="install" data-install>
+              <div class="install-tabs" role="tablist" aria-label="Where to install Yomorai" hidden>
+                {installTabs.map(([id, label], i) => <button type="button" role="tab" id={`tab-${id}`} aria-controls={`panel-${id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{label}</button>)}
+              </div>
+              <section class="install-panel" role="tabpanel" id="panel-agent" aria-labelledby="tab-agent">
+                <h3 class="install-h">Your coding agent</h3>
+                <div class="term">
+                  <header><span>Paste into your coding agent</span><span>prompt</span></header>
+                  <ol><li class="cfg prompt"><code>{agentPrompt}</code><button class="copy" type="button" data-copy={agentPrompt}>Copy</button></li></ol>
+                </div>
+                <div class="install-side">
+                  <p>Works with Claude Code, Cursor, VS Code and Codex. The agent reads <a class="link" href="/agent-setup.md">the setup steps</a>, asks you for your production and preview addresses, configures Yomorai, adds its MCP server to itself and runs a first review. It asks before it commits anything.</p>
+                  <p class="install-buttons"><a class="btn small ghost" href={cursorPrompt}>Open in Cursor</a><a class="btn small ghost" href={vscodeInstall}>Add to VS Code</a><a class="btn small ghost" href={cursorInstall}>Add to Cursor</a></p>
+                </div>
+                <div class="term agents" role="group" aria-label="MCP configuration for coding agents">
+                  <header><span>Or add the MCP server by hand</span><span>json</span></header>
+                  <ol><li class="cfg"><code>{mcpConfig}</code><button class="copy" type="button" data-copy={mcpConfig}>Copy</button></li></ol>
+                </div>
+              </section>
+              <section class="install-panel" role="tabpanel" id="panel-terminal" aria-labelledby="tab-terminal">
+                <h3 class="install-h">Your terminal</h3>
+                <div class="term" role="group" aria-label="Quick start commands">
+                  <header><span>Quick start</span><span>shell</span></header>
+                  <ol>
                 <li><code>npx yomorai install-browser</code><button class="copy" type="button" data-copy="npx yomorai install-browser">Copy</button></li>
                 <li><code>npx yomorai review <span class="nw">--production</span> https://app.example.com <span class="nw">--preview</span> https://pr-{pr.number}.example.dev</code><button class="copy" type="button" data-copy={`npx yomorai review --production https://app.example.com --preview https://pr-${pr.number}.example.dev`}>Copy</button></li>
                 <li class="out"><code>exit 1: confirmed regressions found</code></li>
                 <li><code>npx yomorai init</code><button class="copy" type="button" data-copy="npx yomorai init">Copy</button></li>
               </ol>
-            </div>
-            <div class="term agents" role="group" aria-label="MCP configuration for coding agents">
-              <header><span>Coding agents · MCP configuration</span><span>json</span></header>
-              <ol>
-                <li class="cfg"><code>{mcpConfig}</code><button class="copy" type="button" data-copy={mcpConfig}>Copy</button></li>
-              </ol>
-            </div>
-            <p class="start-say">Node 26.12 and a Chromium: that is all. <b>review</b> compares two URLs, local or deployed, and prints the findings with an exit code your CI can use; <b>init</b> writes a configuration for your repository; <b>serve</b> opens the dashboard on what it stored. Coding agents get the same reviews over MCP: add the MCP configuration to theirs, and they can check what their change did to the page, fix it, and check again.<br /><br /><a class="link" href="/tutorial/">Tutorial</a> · <a class="link" href={docs.home}>Documentation</a> · <a class="link" href={repoUrl}>Source on GitHub</a></p>
-            <div class="doors">
-              <a class="door" href={docs.cloudflare}><h3>Self-host on Cloudflare</h3><p>Worker, Workflows, a per-repository Agent, Browser Run, D1 and R2 in your account, behind your own GitHub App.</p><span class="go">Deployment guide →</span></a>
-              <a class="door" href={docs.cli}><h3>Run it locally with the CLI</h3><p>The same engine in one process. Nothing to deploy, nothing leaves the machine unless you configure a model.</p><span class="go">CLI reference →</span></a>
-              <a class="door" href={docs.mcp}><h3>Use it from your tools (MCP)</h3><p>Reviews, findings and evidence as MCP tools, under the same approval, budget and read-only rules.</p><span class="go">MCP server →</span></a>
+                </div>
+                <div class="install-side">
+                  <p>Node 26.12 and a Chromium: that is all. <b>review</b> compares two addresses, local or deployed, and exits non-zero when it finds a regression; <b>init</b> writes a configuration; <b>serve</b> opens the dashboard on what it stored.</p>
+                  <p><a class="link" href="/tutorial/">Tutorial</a> · <a class="link" href={docs.cli}>CLI reference</a></p>
+                </div>
+              </section>
+              <section class="install-panel" role="tabpanel" id="panel-pr" aria-labelledby="tab-pr">
+                <h3 class="install-h">Every pull request</h3>
+                <div class="term" role="group" aria-label="GitHub Action workflow">
+                  <header><span>.github/workflows/yomorai.yml</span><span>yaml</span></header>
+                  <ol><li class="cfg"><code>{actionYaml}</code><button class="copy" type="button" data-copy={actionYaml}>Copy</button></li></ol>
+                </div>
+                <div class="install-side">
+                  <p>The <a class="link" href="https://github.com/marketplace/actions/yomorai-review">GitHub Action</a> reviews each pull request on the runner and fails the check on a regression. It never checks out or runs the pull request's code.</p>
+                  <p>Other CI, with the image that carries Yomorai and its Chromium:</p>
+                  <div class="term"><ol><li><code>{dockerLine}</code><button class="copy" type="button" data-copy={dockerLine}>Copy</button></li></ol></div>
+                </div>
+              </section>
+              <section class="install-panel" role="tabpanel" id="panel-team" aria-labelledby="tab-team">
+                <h3 class="install-h">Your team</h3>
+                <div class="doors">
+                  <a class="door" href={docs.cloudflare}><h3>Self-host on Cloudflare</h3><p>Reviews on every pull request, approvals, a dashboard for the team, budgets and an audit log: a Worker, Workflows, D1 and R2 in your account, behind your own GitHub App.</p><span class="go">Deployment guide →</span></a>
+                  <a class="door" href={docs.action}><h3>Start with the Action</h3><p>No deployment: the GitHub Action reviews each pull request on the runner. Move to self-hosting when the team wants approvals and history.</p><span class="go">GitHub Action →</span></a>
+                  <a class="door" href={docs.security}><h3>Security and trust</h3><p>What a review may open, what never leaves your account, and the threat model the design answers.</p><span class="go">Security model →</span></a>
+                </div>
+              </section>
             </div>
             <div class="faq">
               <h2 id="faq">Questions</h2>

@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 199
+count: 200
 critical: 71
 requirements:
   - id: AUDIT-001
@@ -1678,6 +1678,29 @@ requirements:
       - kind: e2e
         where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[LAND-008]"
+    tasks:
+      - "1.1"
+      - "1.2"
+  - id: LAND-009
+    title: Every way to install, on the site
+    capability: landing-site
+    critical: false
+    statement: "The site SHALL offer every install path, each snippet with a copy button: a one-line setup prompt for coding agents pointing at `/agent-setup.md` (served from `docs/agent-setup.md`), one-click MCP installs for VS Code and Cursor, the MCP configuration, the terminal commands, the GitHub Action workflow, the Docker image, and self-hosting."
+    spec: openspec/changes/agent-setup/specs/landing-site/spec.md
+    acceptance:
+      - An agent is handed the prompt
+      - Keyboard
+      - No JavaScript
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LAND-009]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[LAND-009]"
     tasks:
       - "1.1"
       - "1.2"
