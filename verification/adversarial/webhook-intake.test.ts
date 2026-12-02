@@ -1,6 +1,6 @@
 /**
- * Adversarial: GitHub webhook intake (LIFE-009) and the audit records it
- * writes (AUDIT-001). Deliveries are crafted by an attacker who knows the
+ * Adversarial: GitHub webhook intake (LIFE-009), the audit records it
+ * writes (AUDIT-001) and the ones it must not (AUDIT-004). Deliveries are crafted by an attacker who knows the
  * payload format, can replay captured deliveries, and controls every header,
  * but does not know the webhook secret.
  *
@@ -12,15 +12,15 @@ import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ManualClock, SequentialIds } from '@yomorai/core';
 import { FakeGitHub } from '@yomorai/github';
-import type { AuditRecord } from '@yomorai/schemas';
+import { YomoraiError, type AuditRecord } from '@yomorai/schemas';
 import { signWebhookBody, timingSafeEqual, verifyWebhookSignature } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
-import { noopLogger } from '@yomorai/telemetry';
+import { createLogger, memorySink, noopLogger, type LogEvent } from '@yomorai/telemetry';
 import { nodeSqliteDriver, type NodeSqliteDriver } from '../../packages/adapters-node/src/storage/sqlite.ts';
 import { memoryKv } from '../../apps/worker/src/kv.ts';
 import { installationKey } from '../../apps/worker/src/repo-config.ts';
 import { RepoCore } from '../../apps/worker/src/repo-core.ts';
-import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
+import { handleWebhook, pruneDeliveryRecords, RejectionCounter, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
 import { sha } from '../../packages/core/src/testing.ts';
 
 const REPO = 'acme/shop';
@@ -55,6 +55,8 @@ interface World {
   /** Sign `body` with the real secret and deliver it. */
   signed(event: string, body: string, delivery: string): Promise<WebhookResponse>;
   audit(): Promise<AuditRecord[]>;
+  /** What the handler logged. */
+  logs: LogEvent[];
 }
 
 async function world(secret = SECRET, config = CONFIG): Promise<World> {
@@ -73,8 +75,19 @@ async function world(secret = SECRET, config = CONFIG): Promise<World> {
   const disk = new Map<string, string>();
   const workflows: string[] = [];
   const core = new RepoCore({ kv: memoryKv(disk), store, clock, ids: new SequentialIds(), logger: noopLogger, startWorkflow: async (r) => void workflows.push(r.id), broadcast: () => {} });
-  const ctx: WebhookContext = { secret, store, clock, logger: noopLogger, dashboardUrl: null, githubFor: () => github, agent: () => core };
+  const logged = memorySink();
+  const ctx: WebhookContext = {
+    secret,
+    store,
+    clock,
+    logger: createLogger({ sink: logged.sink }),
+    dashboardUrl: null,
+    githubFor: () => github,
+    agent: () => core,
+    rejections: new RejectionCounter(),
+  };
   const w: World = {
+    logs: logged.events,
     driver,
     store,
     github,
@@ -135,7 +148,7 @@ afterEach(() => {
 });
 
 describe('webhook intake under attack', () => {
-  it('[LIFE-009, AUDIT-001] every forged, truncated, padded or re-encoded signature is answered 401, changes nothing and is audited', async () => {
+  it('[LIFE-009, AUDIT-004] every forged, truncated, padded or re-encoded signature is answered 401, changes nothing, and is logged, never audited', async () => {
     const body = prBody('opened', 1);
     const good = await signWebhookBody(SECRET, body);
     const hex = good.slice('sha256='.length);
@@ -173,17 +186,45 @@ describe('webhook intake under attack', () => {
     expect(await w.core.listReviews()).toEqual([]);
     expect(w.github.calls).toEqual([]);
 
-    const audit = await w.audit();
-    expect(audit).toHaveLength(forgeries.length);
-    audit.forEach((r, i) => {
-      expect(r, forgeries[i]![0]).toMatchObject({ action: 'webhook_rejected', outcome: 'denied', actor: { type: 'system', id: 'webhook' }, target: { subject: 'delivery:forged-' + i } });
-      expect(['missing_signature', 'malformed_signature', 'signature_mismatch']).toContain(r.reason);
+    // AUDIT-004: an unauthenticated sender cannot make the deployment append to its audit log.
+    expect(await w.audit()).toEqual([]);
+    expect(await w.store.verifyAudit()).toEqual({ ok: true, records: 0 });
+    const rejected = w.logs.filter((e) => e.event === 'webhook_rejected');
+    expect(rejected).toHaveLength(forgeries.length);
+    rejected.forEach((e, i) => {
+      expect(e, forgeries[i]![0]).toMatchObject({ level: 'warn', delivery: 'forged-' + i, rejectedThisMinute: i + 1 });
+      expect(['missing_signature', 'malformed_signature', 'signature_mismatch']).toContain(e.reason);
     });
-    // The audit log never holds the secret or a valid digest of the attacker's body.
-    const log = JSON.stringify(audit);
+    // The log never holds the secret or a valid digest of the attacker's body.
+    const log = JSON.stringify(w.logs);
     expect(log).not.toContain(SECRET);
     expect(log).not.toContain(hex);
-    expect(await w.store.verifyAudit()).toEqual({ ok: true, records: forgeries.length });
+  });
+
+  it('[AUDIT-004] a flood of forged deliveries writes nothing to storage and logs a bounded number of lines', async () => {
+    const body = prBody('opened', 1);
+    const before = await snapshot(w);
+    const head = await w.driver.all('SELECT seq, hash FROM audit_head');
+    const flood = 450;
+    for (let i = 0; i < flood; i++) {
+      const res = await w.raw(body, { 'x-github-event': 'pull_request', 'x-github-delivery': 'flood-' + i, 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) });
+      expect(res.status).toBe(401);
+    }
+    expect(await snapshot(w)).toBe(before);
+    expect(await w.driver.all('SELECT seq, hash FROM audit_head')).toEqual(head);
+    expect(await w.audit()).toEqual([]);
+    // The first 20 of the minute one by one, then one line per hundred.
+    const lines = w.logs.filter((e) => e.event === 'webhook_rejected');
+    expect(lines).toHaveLength(RejectionCounter.LOGGED_PER_MINUTE + 4);
+    expect(lines.at(-1)).toMatchObject({ rejectedThisMinute: 400 });
+    // The next minute starts with a summary of the one before.
+    (w.ctx.clock as ManualClock).advance(60_000);
+    await w.raw(body, { 'x-github-event': 'pull_request', 'x-github-delivery': 'later', 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) });
+    expect(w.logs.filter((e) => e.event === 'webhook_rejected_summary')).toEqual([expect.objectContaining({ level: 'warn', rejected: flood })]);
+    expect(w.logs.at(-1)).toMatchObject({ event: 'webhook_rejected', delivery: 'later', rejectedThisMinute: 1 });
+    // A correctly signed delivery is still handled at once: the audit log was never contended.
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), updatedAtMs: updated + 500 });
+    expect((await w.signed('pull_request', body, 'real-1')).body).toMatchObject({ ok: true, outcome: 'created' });
   });
 
   it('[LIFE-009] a captured, correctly signed delivery cannot be reused for another body, another event or a truncated body', async () => {
@@ -204,7 +245,8 @@ describe('webhook intake under attack', () => {
       expect(res.body.reason, why).toBe('signature_mismatch');
     }
     expect(await snapshot(w)).toBe(before);
-    expect((await w.audit()).map((r) => r.reason)).toEqual(altered.map(() => 'signature_mismatch'));
+    expect(await w.audit()).toEqual([]);
+    expect(w.logs.filter((e) => e.event === 'webhook_rejected').map((e) => e.reason)).toEqual(altered.map(() => 'signature_mismatch'));
   });
 
   it('[LIFE-009] replaying the exact signed delivery is processed once: the copy changes no review and opens no second check', async () => {
@@ -240,20 +282,18 @@ describe('webhook intake under attack', () => {
     });
     expect((await w.raw(comment, { 'x-github-event': 'issue_comment', 'x-github-delivery': 'cmd-1', 'x-hub-signature-256': await signWebhookBody('guessed-secret', comment) })).status).toBe(401);
     expect(w.github.calls).toEqual([]);
-    expect((await w.audit()).map((r) => [r.action, r.target.subject])).toEqual([
-      ['webhook_rejected', 'delivery:inst-1'],
-      ['webhook_rejected', 'delivery:cmd-1'],
-    ]);
+    expect(await w.audit()).toEqual([]);
+    expect(w.logs.filter((e) => e.event === 'webhook_rejected').map((e) => e.delivery)).toEqual(['inst-1', 'cmd-1']);
   });
 
-  it('[LIFE-009, AUDIT-001] attacker-controlled delivery ids cannot inject text into the audit record', async () => {
+  it('[LIFE-009, AUDIT-004] attacker-controlled delivery ids cannot inject text into the log', async () => {
     const hostile = 'x ## approved by admin <script>alert(1)</script> "quoted" ' + 'A'.repeat(500);
     const res = await w.raw(prBody('opened', 1), { 'x-github-event': 'pull_request', 'x-github-delivery': hostile, 'x-hub-signature-256': 'sha256=' + 'f'.repeat(64) });
     expect(res.status).toBe(401);
-    const [record] = await w.audit();
-    expect(record!.target.subject).toMatch(/^delivery:[A-Za-z0-9-]{1,64}$/);
-    expect(record!.target.subject).not.toContain('\n');
-    expect(record!.target.subject).not.toContain('<');
+    expect(await w.audit()).toEqual([]);
+    const [line] = w.logs.filter((e) => e.event === 'webhook_rejected');
+    expect(line!.delivery).toMatch(/^[A-Za-z0-9-]{1,64}$/);
+    expect(JSON.stringify(line)).not.toContain('<');
   });
 
   it('[LIFE-009] with no webhook secret configured, nothing is accepted, not even a delivery signed with the empty key', async () => {
@@ -264,7 +304,8 @@ describe('webhook intake under attack', () => {
     expect(res.status).toBe(401);
     expect(res.body.reason).toBe('missing_secret');
     expect(await w.core.listReviews()).toEqual([]);
-    expect((await w.audit()).map((r) => [r.action, r.outcome, r.reason])).toEqual([['webhook_rejected', 'denied', 'missing_secret']]);
+    expect(await w.audit()).toEqual([]);
+    expect(w.logs.filter((e) => e.event === 'webhook_rejected').map((e) => e.reason)).toEqual(['missing_secret']);
   });
 
   it('[LIFE-009] the comparison does not stop at a length difference: a digest that is a prefix or an extension of the real one never matches', async () => {
@@ -381,6 +422,40 @@ describe('approval by policy and the approval checkbox under attack (AUTHZ-009, 
     expect(stale.body).toMatchObject({ outcome: 'ignored', reason: 'sha_not_head' });
     expect(w.workflows).toEqual([]);
     expect((await w.audit()).some((r) => r.action === 'approval_granted')).toBe(false);
+  });
+
+  it('[LIFE-020, GH-006] copies of one checkbox delivery arriving together are handled once; a failed attempt lets the redelivery through', async () => {
+    await w.signed('pull_request', prBody('opened', 1), 'open-1');
+    const own = w.github.commentsOn(REPO, 7).find((c) => c.authorIsBot)!;
+    const tick = edit('triage-tom', own.id, own.body, own.body.replace('- [ ] Approve', '- [x] Approve'));
+    // GitHub is unavailable for the first attempt: answered retryably, and the delivery is not marked handled.
+    w.github.failWith = new YomoraiError('provider_unavailable', 'GitHub is down', { retryable: true });
+    expect((await w.signed('issue_comment', tick, 'tick-1')).status).toBe(503);
+    w.github.failWith = null;
+    expect(await w.store.getState('delivery:comment_edited:tick-1')).toBeNull();
+    // Two copies of the redelivery at once: one is handled, the other is answered as a duplicate.
+    const reads = () => w.github.calls.filter((c) => c === 'getPermission').length;
+    const before = reads();
+    const copies = await Promise.all([w.signed('issue_comment', tick, 'tick-1'), w.signed('issue_comment', tick, 'tick-1')]);
+    expect(copies.map((r) => r.body.outcome).sort()).toEqual(['denied', 'duplicate']);
+    expect(reads() - before).toBe(1);
+    expect(await w.store.getState('delivery:comment_edited:tick-1')).toBe('denied');
+    expect((await w.audit()).filter((r) => r.action === 'approval_denied')).toHaveLength(1);
+  });
+
+  it('[LIFE-020] the scheduled run removes delivery records after seven days, in bounded batches, and nothing else', async () => {
+    const clock = w.ctx.clock as ManualClock;
+    for (let i = 0; i < 7; i++) await w.store.putState('delivery:comment_edited:old-' + i, 'handled');
+    await w.store.putState(installationKey(REPO), '42');
+    clock.advance(7 * 24 * 60 * 60_000);
+    await w.store.putState('delivery:comment_edited:recent', 'handled');
+    // Exactly seven days old is kept; older is removed.
+    expect(await pruneDeliveryRecords(w.store, clock.now())).toBe(0);
+    clock.advance(1);
+    expect(await pruneDeliveryRecords(w.store, clock.now(), { batch: 3 })).toBe(7);
+    expect(await w.store.getState('delivery:comment_edited:old-0')).toBeNull();
+    expect(await w.store.getState('delivery:comment_edited:recent')).toBe('handled');
+    expect(await w.store.getState(installationKey(REPO))).toBe('42');
   });
 });
 

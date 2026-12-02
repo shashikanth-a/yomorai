@@ -54,7 +54,7 @@ import type { Scenario } from './scenario.ts';
  *   POST   /api/repos/:owner/:repo/tests/export       -> TestExportResponse        body TestExportRequest   (maintainer)
  *   GET    /api/repos/:owner/:repo/usage              -> UsageResponse             query month (YYYY-MM)
  *   GET    /api/repos/:owner/:repo/audit              -> AuditRecord[]             query beforeSeq, limit
- *   GET    /api/audit/verify                          -> AuditVerifyResponse
+ *   GET    /api/audit/verify                          -> AuditVerifyResponse       (maintainer of a served repository; reused 10 min)
  *   GET    /api/repos/:owner/:repo/auth-profiles      -> AuthProfileView[]         (never returns secrets)
  *   PUT    /api/repos/:owner/:repo/auth-profiles/:environment/:profileId -> AuthProfileView  body PutAuthProfileRequest (maintainer)
  *   GET    /api/repos/:owner/:repo/tokens             -> ApiTokenView[]            (maintainer)
@@ -231,7 +231,8 @@ export interface UsageResponse {
   limits: RepoConfig['budgets']['limits'];
 }
 
-export type AuditVerifyResponse = { ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string };
+/** AUDIT-005: `checkedAt` is when the chain was walked; a result is reused for up to ten minutes. */
+export type AuditVerifyResponse = ({ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }) & { checkedAt?: string };
 export type { AuditRecord };
 
 export interface AuthProfileView {

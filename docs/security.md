@@ -175,12 +175,29 @@ them, the comment embeds production and preview crops of up to 10 findings.
 Approvals (granted, denied, revoked, invalidated), execution start, end and
 failure, cancellation, supersession, publication and skipped publication,
 credential access, configuration changes, blocked navigation and production
-requests, rejected webhooks and deployment URLs, test-candidate decisions and
+requests, rejected deployment URLs, test-candidate decisions and
 exports, human sign-in requests, evidence expiry and API token changes are
 written to an append-only log. Each record's hash covers the previous one;
 the database refuses updates and deletes of the table, and a head row pins the
 newest record so truncation is detected. `yomorai audit verify` (or
 `GET /api/audit/verify`) recomputes the chain and reports the first break.
+
+A change that is audited (an API token created or revoked, a configuration
+saved, an authentication profile stored, the pre-capture setting changed, a
+test candidate decided) is written in the same transaction as its record:
+both take effect or neither does. Of two decisions on one test candidate made
+at the same moment, one is recorded and the other is refused.
+
+Webhook deliveries whose signature does not verify are answered 401 and are
+not written to the audit log or anywhere else, because anyone can send them.
+They are logged (`webhook_rejected`, with the delivery id reduced to a short
+safe token, at most 20 lines a minute and then one per hundred) and counted
+per minute (`webhook_rejected_summary`).
+
+`GET /api/audit/verify` walks the whole log, so it answers only a maintainer
+of a repository the deployment serves (the repository's approver permission)
+or an API token with the `approve` scope. One walk is reused for ten minutes;
+the answer's `checkedAt` says when it ran.
 
 Evidence is content-addressed (SHA-256), written once, and verified when read;
 a mismatch is reported (`evidence_integrity_failed`) and the finding is marked

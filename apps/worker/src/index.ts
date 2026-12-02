@@ -17,7 +17,7 @@ import { COMMENT_IMAGE_PATH, commentImageKey, serveCommentImage } from './commen
 import { appInSecrets, configurationFailure } from './app-credentials.ts';
 import { RepoAgent } from './repo-agent.ts';
 import { createSessions } from './session.ts';
-import type { RepoAgentPort } from './webhook.ts';
+import { pruneDeliveryRecords, type RepoAgentPort } from './webhook.ts';
 import { ReviewWorkflow } from './workflow.ts';
 
 /**
@@ -204,7 +204,10 @@ export default {
     return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   },
 
-  /** STORE-004: the retention run. Evidence past its retention period is removed and the removal is audited. */
+  /**
+   * STORE-004: the retention run. Evidence past its retention period is removed and the removal is audited.
+   * LIFE-020: records of handled webhook deliveries older than seven days are removed too.
+   */
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const run = async () => {
       // DEPLOYOPS-010: read the stored App credentials first, so this logger and store redact them.
@@ -223,7 +226,8 @@ export default {
         blobsDeleted += result.blobsDeleted;
         if (!result.more) break;
       }
-      logger.info('retention_run', { expired, blobsDeleted });
+      const deliveryRecords = await pruneDeliveryRecords(store, clock.now());
+      logger.info('retention_run', { expired, blobsDeleted, deliveryRecords });
     };
     ctx.waitUntil(run());
   },

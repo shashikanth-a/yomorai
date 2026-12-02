@@ -9,7 +9,10 @@ function fakeStore() {
     audit,
     store: {
       getRepoSettings: async () => structuredClone(settings),
-      putRepoSettings: async (_r: string, s: RepoSettings) => void (settings = s),
+      putRepoSettings: async (_r: string, s: RepoSettings, a?: AuditInput) => {
+        settings = s;
+        if (a) audit.push(a);
+      },
       appendAudit: async (a: AuditInput) => (audit.push(a), { ...a, seq: audit.length, timestamp: '', prevHash: '', hash: '' }) as never,
     },
   };

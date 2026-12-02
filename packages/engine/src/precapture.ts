@@ -36,22 +36,21 @@ export async function setPrecapture(input: {
   maintainer: boolean;
   nowIso: string;
 }): Promise<{ ok: true; settings: RepoSettings } | { ok: false; reason: 'not_maintainer' }> {
-  const audit = (outcome: AuditInput['outcome'], reason: string) =>
-    input.store.appendAudit({
-      actor: { type: 'user', id: input.actor },
-      action: 'precapture_setting_changed',
-      target: { repository: input.repository, subject: 'precapture:' + (input.enabled ? 'on' : 'off') },
-      outcome,
-      reason,
-    });
+  const record = (outcome: AuditInput['outcome'], reason: string): AuditInput => ({
+    actor: { type: 'user', id: input.actor },
+    action: 'precapture_setting_changed',
+    target: { repository: input.repository, subject: 'precapture:' + (input.enabled ? 'on' : 'off') },
+    outcome,
+    reason,
+  });
   if (!input.maintainer) {
-    await audit('denied', 'not_maintainer:' + input.permission);
+    await input.store.appendAudit(record('denied', 'not_maintainer:' + input.permission));
     return { ok: false, reason: 'not_maintainer' };
   }
   const settings = await input.store.getRepoSettings(input.repository);
   const next: RepoSettings = { ...settings, precapture: { enabled: input.enabled, changedBy: input.actor, changedAt: input.nowIso } };
-  await input.store.putRepoSettings(input.repository, next);
-  await audit('success', input.enabled ? 'enabled: executes against production before and independently of pull-request approval' : 'disabled');
+  // AUDIT-006: the setting and the record of its change are written in one transaction.
+  await input.store.putRepoSettings(input.repository, next, record('success', input.enabled ? 'enabled: executes against production before and independently of pull-request approval' : 'disabled'));
   return { ok: true, settings: next };
 }
 

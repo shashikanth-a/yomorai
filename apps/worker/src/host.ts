@@ -370,8 +370,8 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
 
     loadConfig: (repository) => store.getConfig(repository),
 
-    async saveConfig(repository, loaded, author) {
-      await store.saveConfig(repository, loaded.version, loaded.config, author);
+    async saveConfig(repository, loaded, author, audit) {
+      await store.saveConfig(repository, loaded.version, loaded.config, author, audit);
       cache.delete('setup:' + repository);
       // Applies now; a configuration file on the default branch, if there is one, takes over at the next event.
       const installation = await installationOf(repository);

@@ -32,7 +32,7 @@ to stderr. Every command has `--help` and `--json`. With `--json` an error is
 | `evidence verify <file.tar>` | Recomputes the hashes of an existing archive. Exit 1 on a mismatch. |
 | `tests generate <review-id> [--out <dir>] [--export files\|patch\|pull-request] [--branch <name>] [--remote]` | Lists the test candidates of a review. `--export` exports approved candidates only; `pull-request` needs `--remote`. |
 | `approve <pr\|review-id> --sha <sha> [--repo owner/name] [--remote]` | Approves the review of exactly that commit. Exit 2 when the approval is refused, with the reason. |
-| `audit verify [--remote]` | Recomputes the audit hash chain. Exit 1 and the position of the first break when a record was modified, deleted or reordered. |
+| `audit verify [--remote]` | Recomputes the audit hash chain. Exit 1 and the position of the first break when a record was modified, deleted or reordered. `--remote` needs a token with the `approve` scope; the deployment reuses one verification for ten minutes. |
 | `serve [--port <n>] [--host <h>] [--data-dir <dir>] [--config <path>]` | Starts the local API server for the data directory and prints its URL and the token generated for this run. |
 
 Flags shared by the commands that read reviews: `--data-dir <dir>` (default
