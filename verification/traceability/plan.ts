@@ -50,6 +50,7 @@ export const MODEL: Record<string, { model: string; module: string; checks: stri
   'CLASS-018': { model: 'classification', module: 'IntentLink', checks: ['ConsequenceNeedsIntendedCause', 'IntendedHasLink'] },
   'CLASS-019': { model: 'classification', module: 'IntentLink', checks: ['DriftNotBlamed', 'MissingEvidenceNotNegative'] },
   'CLASS-020': { model: 'classification', module: 'IntentLink', checks: ['ModelLinkVerified', 'CallNeedsBudget', 'AtMostOneCall', 'ProposalsOnlyForOpen', 'SkippedCallIsGap'] },
+  'CLASS-021': { model: 'classification', module: 'IntentLink', checks: ['AggregateNeedsIntendedElements', 'ConsequenceNotFromModelLink', 'IntendedHasLink'] },
   'STORE-006': { model: 'cache', module: 'Cache', checks: ['NoStaleReuse', 'OnlyCompleteVerifiedReuse'] },
 };
 

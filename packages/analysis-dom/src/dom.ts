@@ -6,6 +6,8 @@ import type { AnalysisContext, AnalysisGap, EvidenceRefs, ObservationDraft } fro
 
 const LANDMARK_ROLES = new Set(['banner', 'navigation', 'main', 'contentinfo', 'complementary', 'search', 'form', 'region']);
 const LANDMARK_TAGS = new Set(['nav', 'main', 'aside']);
+/** CLASS-021: how many paths of counted (non-semantic) elements a structure change records on each side. */
+export const MAX_COUNTED_PATHS = 50;
 
 export const isHeading = (n: DomNode): boolean => /^h[1-6]$/.test(n.tag) || n.role === 'heading';
 export const isLandmark = (n: DomNode): boolean => (n.role !== null ? LANDMARK_ROLES.has(n.role) : LANDMARK_TAGS.has(n.tag));
@@ -83,7 +85,8 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
   if (production.truncated) gaps.push({ kind: 'dom_snapshot', environment: 'production', reason: 'production DOM snapshot was truncated; added and removed elements are uncertain' });
   if (preview.truncated) gaps.push({ kind: 'dom_snapshot', environment: 'preview', reason: 'preview DOM snapshot was truncated; added and removed elements are uncertain' });
 
-  const other = { removed: 0, added: 0, addedHeadings: [] as string[], addedLandmarks: [] as string[] };
+  // CLASS-021: the paths of the elements counted, so the count can be traced to the elements it is made of.
+  const other = { removed: 0, added: 0, addedHeadings: [] as string[], addedLandmarks: [] as string[], removedPaths: [] as string[], addedPaths: [] as string[] };
 
   for (const id of match.onlyProduction) {
     const n = prodById.get(id);
@@ -103,6 +106,7 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
       drafts.push({ ...base, kind: 'missing_landmark', severityHint: 'medium', summary: `Landmark ${describeNode(n)} is present in production and absent in preview` });
     } else {
       other.removed += 1;
+      if (other.removedPaths.length < MAX_COUNTED_PATHS) other.removedPaths.push(n.path);
     }
   }
 
@@ -122,6 +126,7 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
       });
     } else {
       other.added += 1;
+      if (other.addedPaths.length < MAX_COUNTED_PATHS) other.addedPaths.push(n.path);
       if (isHeading(n)) other.addedHeadings.push(describeNode(n));
       else if (isLandmark(n)) other.addedLandmarks.push(describeNode(n));
     }
@@ -205,6 +210,9 @@ export function compareDom(input: CompareDomInput): CompareDomResult {
         added: other.added,
         addedHeadings: other.addedHeadings,
         addedLandmarks: other.addedLandmarks,
+        // CLASS-021: at most MAX_COUNTED_PATHS of each; a list shorter than its count is incomplete.
+        removedPaths: other.removedPaths,
+        addedPaths: other.addedPaths,
         productionNodes: production.nodes.length,
         previewNodes: preview.nodes.length,
       },

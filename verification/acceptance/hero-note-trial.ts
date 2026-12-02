@@ -11,7 +11,7 @@
  */
 import { encodePng } from '@yomorai/analysis-visual';
 import { ManualClock, SequentialIds, type BrowserProvider, type ExecutionRequest, type ExecutionResult, type ModelProvider, type ModelRequest } from '@yomorai/core';
-import { RepoConfig, YomoraiError, type DomNode, type DomSnapshot, type PullRequestInfo } from '@yomorai/schemas';
+import { RepoConfig, YomoraiError, type Category, type ChangedFile, type DomNode, type DomSnapshot, type PullRequestInfo } from '@yomorai/schemas';
 import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
 
 export const NOTE = 'Free while in beta · No credit card';
@@ -27,7 +27,7 @@ const HERO = '/html[1]/body[1]/main[1]/section[1]';
 const CONTENT = HERO + '/div[1]';
 
 /** The page in one environment. `preview` adds the note and moves the hero content up by its height. */
-export function heroPage(environment: 'production' | 'preview', width: number): DomSnapshot {
+export function heroPage(environment: 'production' | 'preview', width: number, opts: { drift?: boolean; stray?: boolean } = {}): DomSnapshot {
   const up = environment === 'preview' ? SHIFT : 0;
   const w = Math.min(800, width - 32);
   const x = (width - w) / 2;
@@ -73,8 +73,11 @@ export function heroPage(environment: 'production' | 'preview', width: number): 
     parent: 2,
     box: { x: 0, y: 700, width, height: 500 },
     text: 'Everything you need to understand a codebase',
-    extra: { attrs: { class: 'features' }, styles: { 'margin-bottom': environment === 'preview' ? '96px' : '64px' } },
+    extra: { attrs: { class: 'features' }, styles: { 'margin-bottom': environment === 'preview' && (opts.drift ?? true) ? '96px' : '64px' } },
   });
+  // An element the change adds elsewhere, hidden: no visual difference, but the DOM counts it (CLASS-021).
+  if (environment === 'preview' && opts.stray)
+    specs.push({ tag: 'div', path: '/html[1]/body[1]/div[1]', parent: 1, box: { x: 0, y: 0, width: 0, height: 0 }, extra: { visible: false, attrs: { class: 'build-id' } } });
   const nodes: DomNode[] = specs.map((s, id) => ({
     id,
     parent: s.parent,
@@ -94,7 +97,7 @@ export function heroPage(environment: 'production' | 'preview', width: number): 
   return { url: 'https://x/', title: 'Atlas', viewport: { width, height: 900 }, document: { width, height: 1300 }, nodes, truncated: false };
 }
 
-export function heroBrowser(): BrowserProvider & { executions: ExecutionRequest[] } {
+export function heroBrowser(opts: { drift?: boolean; stray?: boolean } = {}): BrowserProvider & { executions: ExecutionRequest[] } {
   const executions: ExecutionRequest[] = [];
   return {
     name: 'scripted',
@@ -102,7 +105,7 @@ export function heroBrowser(): BrowserProvider & { executions: ExecutionRequest[
     async execute(req: ExecutionRequest): Promise<ExecutionResult> {
       executions.push(req);
       const width = req.scenario.viewport.startsWith('mobile') ? 390 : 1440;
-      const dom = heroPage(req.environment === 'preview' ? 'preview' : 'production', width);
+      const dom = heroPage(req.environment === 'preview' ? 'preview' : 'production', width, opts);
       return {
         executionId: req.executionId,
         environment: req.environment,
@@ -152,7 +155,7 @@ export const BODY_WITHOUT_NOTE = [
 ].join('\n');
 
 /** The intent items the trial's model produced (I-1 is the title's, derived without a model). */
-export function intentReply(body: string): string {
+export function intentReply(body: string, openQuestions: string[] = []): string {
   const first = body.split('\n')[0]!;
   return JSON.stringify({
     summary: 'Adds a short beta note under the hero buttons and smooths in-page scrolling.',
@@ -185,7 +188,7 @@ export function intentReply(body: string): string {
         categories: ['visual'],
       },
     ],
-    uncertainty: { level: 'medium', reasons: ['Application files changed but no route could be linked to them.'], openQuestions: [] },
+    uncertainty: { level: 'medium', reasons: ['Application files changed but no route could be linked to them.'], openQuestions },
     speculativeRoutes: [],
   });
 }
@@ -197,7 +200,7 @@ const textOf = (r: ModelRequest) =>
     .join('\n');
 
 /** The trial's reasoning model: the intent items above, and "unintended" for every difference it is shown. */
-export function trialReasoner(body: string, regressionKinds: readonly string[] = []): ModelProvider & { requests: ModelRequest[] } {
+export function trialReasoner(body: string, regressionKinds: readonly string[] = [], openQuestions: string[] = []): ModelProvider & { requests: ModelRequest[] } {
   const requests: ModelRequest[] = [];
   return {
     provider: 'scripted',
@@ -205,7 +208,8 @@ export function trialReasoner(body: string, regressionKinds: readonly string[] =
     requests,
     async complete(request: ModelRequest) {
       requests.push(request);
-      if (request.system.includes('state what this pull request intends')) return { text: intentReply(body), model: 'scripted-reasoner', usage: { inputTokens: 400, outputTokens: 200 } };
+      if (request.system.includes('state what this pull request intends'))
+        return { text: intentReply(body, openQuestions), model: 'scripted-reasoner', usage: { inputTokens: 400, outputTokens: 200 } };
       const ids = [...textOf(request).matchAll(/"id": "(O-\d+)"/g)].map((m) => m[1]!);
       // The kind the request shows for each observation, for a classifier that calls some kinds regressions.
       const kinds = new Map([...textOf(request).matchAll(/"id": "(O-\d+)",[^}]*?"kind": "([a-z_]+)"/g)].map((m) => [m[1]!, m[2]!]));
@@ -285,14 +289,26 @@ export async function trialReview(opts: {
   commentImages?: boolean;
   /** The route is reviewed signed in, with a preview authentication profile. */
   signedIn?: boolean;
+  /** The pull request's title, changed files and head file contents (default: the trial's). */
+  title?: string;
+  changed?: ChangedFile[];
+  files?: Record<string, string>;
+  /** Analysis categories to run (default: visual only). */
+  categories?: Category[];
+  /** Whether the features section's margin differs (production drift; default true). */
+  drift?: boolean;
+  /** Whether preview also adds a hidden element outside the hero (default false). */
+  stray?: boolean;
+  /** Open questions the intent model asks. */
+  modelQuestions?: string[];
 }) {
   const engine = await createLocalEngine({
     repository: 'acme/atlas',
     config: trialConfig({ signedIn: opts.signedIn ?? false }),
     ...(opts.signedIn ? { auth: { stateFor: async (i: { baseUrl: string }) => ({ origins: [i.baseUrl], storageState: { cookies: [], origins: [] } }) } } : {}),
     configVersion: 'test',
-    browser: heroBrowser(),
-    models: opts.noModels ? {} : { reasoning: trialReasoner(opts.body, opts.regressionKinds), linker: opts.linker ?? null, linkerFallback: opts.linkerFallback ?? null },
+    browser: heroBrowser({ drift: opts.drift ?? true, stray: opts.stray ?? false }),
+    models: opts.noModels ? {} : { reasoning: trialReasoner(opts.body, opts.regressionKinds, opts.modelQuestions), linker: opts.linker ?? null, linkerFallback: opts.linkerFallback ?? null },
     clock: new ManualClock(),
     ids: new SequentialIds(),
     actor: 'local:test',
@@ -309,7 +325,7 @@ export async function trialReview(opts: {
   const pr: PullRequestInfo = {
     repository: 'acme/atlas',
     number: 12,
-    title: 'Hero beta note',
+    title: opts.title ?? 'Hero beta note',
     body: opts.body,
     labels: [],
     author: 'dev-ada',
@@ -318,7 +334,7 @@ export async function trialReview(opts: {
     headSha: 'b'.repeat(40),
     isFork: opts.isFork ?? false,
     isDraft: false,
-    files: [
+    files: opts.changed ?? [
       {
         path: 'src/scroll.tsx',
         status: 'modified',
@@ -335,7 +351,8 @@ export async function trialReview(opts: {
       production: { environment: 'production', url: 'https://app.example.com', provider: 'static', deploymentId: 'p', sha: null, source: 'test', readyAt: null },
       preview: { environment: 'preview', url: 'https://preview.example.com', provider: 'static', deploymentId: 'v', sha: 'b'.repeat(40), source: 'test', readyAt: null },
     },
-    only: { categories: ['visual'] },
+    ...(opts.files ? { files: opts.files } : {}),
+    only: { categories: opts.categories ?? ['visual'] },
   });
   return { engine, outcome };
 }
@@ -355,4 +372,78 @@ export function downLinker(): ModelProvider & { requests: ModelRequest[] } {
       return { reachable: false, modelFound: false, imageInput: false, jsonOutput: false, detail: 'down' };
     },
   };
+}
+
+/**
+ * The live trial on the Tidru landing page (INTENT-010, INTENT-011, CLASS-021). The pull request adds the note
+ * (`src/scroll.tsx`, which defines `HeroZoom`, and a `.hero-note` rule in `src/index.css`), and also changes
+ * package.json's build script and adds `tools/build-id.mjs`, which the title and description do not mention.
+ */
+export const TIDRU_TITLE = 'Say the beta is free under the hero buttons';
+export const TIDRU_BODY = [
+  'Adds a short note under the hero\'s **Start mapping** and **How it works** buttons: "Free while in beta &middot; No credit card".',
+  '',
+  'The home page hero gains one small line of muted text below the buttons on desktop and mobile.',
+].join('\n');
+export const TIDRU_CHANGED: ChangedFile[] = [
+  {
+    path: 'src/scroll.tsx',
+    status: 'modified',
+    additions: 1,
+    deletions: 0,
+    patch:
+      '@@ -8,6 +8,7 @@ export function HeroZoom() {\n         <a href="#how">How it works</a>\n       </div>\n+      <p className="hero-note">Free while in beta &middot; No credit card</p>\n     </div>',
+  },
+  {
+    path: 'src/index.css',
+    status: 'modified',
+    additions: 5,
+    deletions: 0,
+    patch: '@@ -40,3 +40,8 @@\n .hero-content {\n   display: flex;\n }\n+.hero-note {\n+  margin-top: 16px;\n+  font-size: 14px;\n+  color: var(--muted);\n+}',
+  },
+  {
+    path: 'package.json',
+    status: 'modified',
+    additions: 1,
+    deletions: 1,
+    patch:
+      '@@ -5,7 +5,7 @@\n   "type": "module",\n   "scripts": {\n     "dev": "vite",\n-    "build": "tsc -b && vite build",\n+    "build": "tsc -b && vite build && node tools/build-id.mjs",\n     "preview": "vite preview"\n   },',
+  },
+  {
+    path: 'tools/build-id.mjs',
+    status: 'added',
+    additions: 4,
+    deletions: 0,
+    patch:
+      "@@ -0,0 +1,4 @@\n+import { writeFileSync } from 'node:fs';\n+import { execSync } from 'node:child_process';\n+const sha = execSync('git rev-parse HEAD').toString().trim();\n+writeFileSync('dist/build-id.txt', sha);",
+  },
+];
+export const TIDRU_FILES: Record<string, string> = {
+  'src/main.tsx': "import './index.css';\nimport { HeroZoom } from './scroll';\nexport const root = HeroZoom;\n",
+  'src/scroll.tsx':
+    'export function HeroZoom() {\n  return (\n    <section className="hero">\n      <div className="hero-content">\n        <div>\n          <a href="/map">Start mapping</a>\n          <a href="#how">How it works</a>\n        </div>\n        <p className="hero-note">Free while in beta &middot; No credit card</p>\n      </div>\n    </section>\n  );\n}\n',
+  'src/index.css': '.hero-content {\n  display: flex;\n}\n.hero-note {\n  margin-top: 16px;\n  font-size: 14px;\n  color: var(--muted);\n}\n',
+  'tools/build-id.mjs':
+    "import { writeFileSync } from 'node:fs';\nimport { execSync } from 'node:child_process';\nconst sha = execSync('git rev-parse HEAD').toString().trim();\nwriteFileSync('dist/build-id.txt', sha);\n",
+  'package.json': '{ "name": "tidru-landing", "type": "module", "scripts": { "dev": "vite", "build": "tsc -b && vite build && node tools/build-id.mjs", "preview": "vite preview" } }',
+};
+
+/** The Tidru review: visual and DOM analyses, no production drift on the page. */
+export function tidruReview(opts: { linker?: ModelProvider | null; noModels?: boolean; stray?: boolean; body?: string } = {}) {
+  return trialReview({
+    body: opts.body ?? TIDRU_BODY,
+    title: TIDRU_TITLE,
+    changed: TIDRU_CHANGED,
+    files: TIDRU_FILES,
+    categories: ['visual', 'dom'],
+    drift: false,
+    // The live trial's model asked both: one about Yomorai's own analysis, one only the author can answer.
+    modelQuestions: [
+      'Which routes render the changed modules?',
+      'Is the build script change ("tsc -b && vite build && node tools/build-id.mjs") and the new tools/build-id.mjs file intended as part of this PR, or leftover tooling that should be reviewed separately?',
+    ],
+    ...(opts.linker !== undefined ? { linker: opts.linker } : {}),
+    ...(opts.noModels ? { noModels: true } : {}),
+    ...(opts.stray ? { stray: true } : {}),
+  });
 }

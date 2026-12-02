@@ -6,8 +6,10 @@ import { DIFFS, linkInvariants, linkOutcome, open, PROPOSALS, type Diff, type Li
 
 /**
  * Conformance of the intent-link steps (`linkAndDecide` with the real `decide`) to
- * formal/classification/IntentLink.tla. Every combination of the model's facts that a layout shift and an
- * added element can realise is enumerated (a layout shift has no text, so its text link is always absent),
+ * formal/classification/IntentLink.tla. Every combination of the model's facts that an added element and a
+ * layout shift, or an added element and a DOM count, can realise is enumerated (neither a layout shift nor a
+ * count has text, so its text link is always absent; a count is about no element, so it is never production
+ * drift (touched) and no item is relevant to it; its geometry facts do not apply, so they are left false),
  * with every proposal the model may make for the differences the linker is asked about. The real code and
  * the transcription must agree on the calls, the gap, every label and every link, and the model's
  * invariants must hold of what the code did.
@@ -97,21 +99,38 @@ function observationsFor(f: LinkFacts): Record<Diff, Observation> {
       summary: `p "${text}" is visible in preview and absent in production`,
       facts: { previewBox: { x: 0, y: 372.31, width: 800, height: 21.69 }, text, subtreeText: text, path: CONTENT + '/p[1]', index: 9, marginTop: 16, marginBottom: 0 },
     }),
-    moved: sampleObservation({
-      ...common('moved'),
-      id: 'O-2',
-      kind: 'layout_shift',
-      selector: 'div#' + movedId(f),
-      summary: '<div> moved up',
-      facts: {
-        dx: 0,
-        dy: f.heightMatch ? -37.69 : -30,
-        previewPath: f.follows ? CONTENT : '/html[1]/body[1]/header[1]',
-        productionPath: f.follows ? CONTENT : '/html[1]/body[1]/header[1]',
-        previewIndex: f.follows ? 4 : 2,
-        productionIndex: f.follows ? 4 : 2,
-      },
-    }),
+    moved:
+      f.derivedKind === 'count'
+        ? sampleObservation({
+            ...common('moved'),
+            id: 'O-2',
+            category: 'dom',
+            kind: 'structure_change',
+            selector: null,
+            summary: `0 non-semantic element(s) removed and ${f.covered ? 2 : 3} added in preview`,
+            // CLASS-021: the note and its inner span, and (not covered) an element elsewhere on the page.
+            facts: {
+              removed: 0,
+              added: f.covered ? 2 : 3,
+              removedPaths: [],
+              addedPaths: [CONTENT + '/p[1]', CONTENT + '/p[1]/span[1]', ...(f.covered ? [] : ['/html[1]/body[1]/footer[1]/div[1]'])],
+            },
+          })
+        : sampleObservation({
+            ...common('moved'),
+            id: 'O-2',
+            kind: 'layout_shift',
+            selector: 'div#' + movedId(f),
+            summary: '<div> moved up',
+            facts: {
+              dx: 0,
+              dy: f.heightMatch ? -37.69 : -30,
+              previewPath: f.follows ? CONTENT : '/html[1]/body[1]/header[1]',
+              productionPath: f.follows ? CONTENT : '/html[1]/body[1]/header[1]',
+              previewIndex: f.follows ? 4 : 2,
+              productionIndex: f.follows ? 4 : 2,
+            },
+          }),
   };
 }
 
@@ -122,7 +141,7 @@ const concrete = (d: Diff, o: Observation, p: ProposalFact): IntentLinkProposal 
     findingId: FINDING[d],
     intentItemId: 'I-4',
     quote: p === 'bad_quote' ? 'adds a large banner across the hero' : 'gains one small line of muted text',
-    elementRef: p === 'bad_element' ? 'Nothing like this element text at all' : o.selector!,
+    elementRef: p === 'bad_element' || o.selector === null ? 'Nothing like this element text at all' : o.selector,
   };
 };
 
@@ -194,29 +213,31 @@ function* allFacts(): Generator<LinkFacts> {
             for (const tc of bools)
               for (const tm of bools)
                 for (const unknownProd of bools)
-                  for (const follows of bools)
-                    for (const heightMatch of bools)
-                      for (const budget of bools)
-                        for (const fork of bools)
-                          for (const rc of bools)
-                            for (const rm of bools)
-                              yield {
-                                complete: { cause: cc, moved: cm },
-                                detFail: { cause: fc, moved: fm },
-                                // A layout shift has no text: its text link cannot be realised.
-                                textLink: { cause: tl, moved: false },
-                                touched: { cause: tc, moved: tm },
-                                unknownProd,
-                                follows,
-                                heightMatch,
-                                budget,
-                                fork,
-                                relevant: { cause: rc, moved: rm },
-                              };
+                  for (const budget of bools)
+                    for (const fork of bools)
+                      for (const rc of bools)
+                        for (const rm of bools) {
+                          const shared = {
+                            complete: { cause: cc, moved: cm },
+                            detFail: { cause: fc, moved: fm },
+                            // Neither a layout shift nor a count has text: its text link cannot be realised.
+                            textLink: { cause: tl, moved: false },
+                            unknownProd,
+                            budget,
+                            fork,
+                          };
+                          for (const follows of bools)
+                            for (const heightMatch of bools)
+                              yield { ...shared, touched: { cause: tc, moved: tm }, follows, heightMatch, derivedKind: 'shift', covered: false, relevant: { cause: rc, moved: rm } };
+                          // A count is about no element: it is never drift (touched) and no item is relevant to it.
+                          if (tm && !rm)
+                            for (const covered of bools)
+                              yield { ...shared, touched: { cause: tc, moved: true }, follows: false, heightMatch: false, derivedKind: 'count', covered, relevant: { cause: rc, moved: false } };
+                        }
 }
 
 describe('intent link model conformance', () => {
-  it("[CLASS-017, CLASS-018, CLASS-019, CLASS-020] the link steps equal the model's Link and Decide for every realisable state and every proposal", async () => {
+  it("[CLASS-017, CLASS-018, CLASS-019, CLASS-020, CLASS-021] the link steps equal the model's Link and Decide for every realisable state and every proposal", async () => {
     let checked = 0;
     for (const f of allFacts()) {
       const choices = DIFFS.map((d) => (open(f, d) ? PROPOSALS : (['none'] as const)));

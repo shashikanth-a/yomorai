@@ -8,12 +8,13 @@
  * but can never lower it or invent routes. Every item records its source and
  * the verbatim text it rests on (INTENT-007).
  */
-import type { AffectedRoute, IntentItem, IntentModelOutput, PullRequestInfo } from '@yomorai/schemas';
+import type { AffectedRoute, IntentDiagnostic, IntentItem, IntentModelOutput, PullRequestInfo } from '@yomorai/schemas';
 import { IntentRecord } from '@yomorai/schemas';
 import type { ImpactAnalysis } from './impact.ts';
 import type { DiscoveredRoute } from './routes.ts';
 import { bestRouteFor, normalizeRoutePath } from './routes.ts';
 import { isStylePath } from './source-graph.ts';
+import { mentions, undescribedChanges } from './undescribed.ts';
 
 export type IntentItemDraft = Omit<IntentItem, 'id'>;
 export interface SuspiciousContent {
@@ -122,13 +123,6 @@ function meaningfulLength(body: string): number {
   return count;
 }
 
-const mentions = (text: string, route: string): boolean => {
-  if (route.length > 1 && text.includes(route.toLowerCase())) return true;
-  const words = route.split('/').filter((s) => s !== '' && !s.startsWith(':') && s !== '*');
-  const last = words[words.length - 1];
-  return last !== undefined && last.length > 2 && new RegExp(`\\b${last.replace(/[^\w-]/g, '').toLowerCase()}\\b`).test(text);
-};
-
 /**
  * Conservative intent items derived without a model: what the title says, the
  * visual change implied by stylesheet edits, and the affected routes the pull
@@ -220,6 +214,15 @@ export interface BuildIntentInput {
   model: { model: string; promptVersion: string } | null;
 }
 
+/**
+ * INTENT-011: model-written reasons and questions about Yomorai's own analysis (routes, modules, the import
+ * graph, the analysis or the model itself) rather than about the change. Only Yomorai's maintainers can act on
+ * them; the pull request's author cannot answer them.
+ */
+const INTERNAL_TOPIC =
+  /\b(routes? (reached|could not|cannot|can ?not)|no routes?\b|route list|import (graph|chain)|changed modules|render(s|ed)? the changed|could not be (linked|traced|resolved)|deterministic(ally)?|model[- ]inferred|speculative routes?|affected ?routes|affectedRoutes|(files|routes?|list) (is|are) empty)\b/i;
+export const audienceOf = (text: string): IntentDiagnostic['audience'] => (INTERNAL_TOPIC.test(text) ? 'internal' : 'author');
+
 const LEVELS: UncertaintyLevel[] = ['low', 'medium', 'high'];
 const atLeast = (a: UncertaintyLevel, b: UncertaintyLevel): UncertaintyLevel => (LEVELS.indexOf(a) >= LEVELS.indexOf(b) ? a : b);
 
@@ -258,44 +261,54 @@ export function buildIntentRecord(input: BuildIntentInput): IntentRecord {
   affectedRoutes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
   // Uncertainty: computed from the evidence. Model text can add reasons and raise the level only.
+  // INTENT-011: every entry is a sentence a reader of the pull request understands, marked with who can act on
+  // it: the author, or only Yomorai's maintainers (a limit of the analysis the author cannot answer).
   let level: UncertaintyLevel = 'low';
-  const reasons: string[] = [];
-  const openQuestions: string[] = [];
+  const diagnostics: IntentDiagnostic[] = [];
+  const note = (kind: IntentDiagnostic['kind'], text: string, audience: IntentDiagnostic['audience'], source: IntentDiagnostic['source'] = 'deterministic') => {
+    if (!diagnostics.some((d) => d.kind === kind && d.text === text)) diagnostics.push({ kind, text, audience, source });
+  };
   const noDescription = meaningfulLength(pr.body) < MIN_DESCRIPTION_CHARS;
   const large = impact.appFilesChanged > LARGE_DIFF_FILES;
   if (noDescription) {
     level = atLeast(level, 'medium');
-    reasons.push('The pull request has no meaningful description; intent is inferred from the title and the diff only.');
-    openQuestions.push('What user-visible effect is this change meant to have?');
+    note('reason', 'The pull request has no meaningful description; intent is inferred from the title and the diff only.', 'author');
+    note('question', 'What user-visible effect is this change meant to have?', 'author');
   }
   if (large) {
     level = atLeast(level, 'medium');
-    reasons.push(`The diff touches ${impact.appFilesChanged} application files.`);
-    if (noDescription) openQuestions.push('Is this a pure refactor, or are behaviour or appearance changes expected?');
+    note('reason', `The diff touches ${impact.appFilesChanged} application files.`, 'author');
+    if (noDescription) note('question', 'Is this a pure refactor, or are behaviour or appearance changes expected?', 'author');
   }
   if (modelOutput === null) {
     level = atLeast(level, 'medium');
-    reasons.push('No model-inferred intent is available; only deterministic analysis was used.');
+    note('reason', 'No model-inferred intent is available; only deterministic analysis was used.', 'internal');
   }
   if (noDescription && (large || modelOutput === null)) level = 'high';
   if (impact.appFilesChanged > 0 && impact.affectedRoutes.length === 0) {
     level = atLeast(level, 'medium');
-    reasons.push('Application files changed but no route could be linked to them.');
-    openQuestions.push('Which routes render the changed modules?');
+    note('reason', 'Yomorai could not trace the changed application files to any page, so it cannot tell which pages they change.', 'internal');
+    note('question', 'Which pages render the changed modules?', 'internal');
   }
   if (impact.affectedRoutes.length > 1 && noDescription) {
-    openQuestions.push(`Which of the ${impact.affectedRoutes.length} affected routes are expected to change?`);
+    note('question', `Which of the ${impact.affectedRoutes.length} affected routes are expected to change?`, 'author');
   }
   if (impact.unresolvedDataModules.length > 0) {
     level = atLeast(level, 'medium');
-    reasons.push(`Request targets are built at run time and could not be resolved in: ${impact.unresolvedDataModules.join(', ')}.`);
-    openQuestions.push('Which endpoints do the changed modules request at run time?');
+    note('reason', `Request targets are built at run time and could not be resolved in: ${impact.unresolvedDataModules.join(', ')}.`, 'internal');
+    note('question', 'Which endpoints do the changed modules request at run time?', 'internal');
   }
+  // INTENT-010: what the author's text does not cover, and the question only the author can answer about it.
+  const undescribed = undescribedChanges(pr, impact);
+  // Without a description every change is undescribed, and the question above already asks for all of it.
+  if (!noDescription) for (const question of undescribed.questions) note('question', question, 'author');
   if (modelOutput) {
     level = atLeast(level, modelOutput.uncertainty.level);
-    for (const reason of modelOutput.uncertainty.reasons) if (!reasons.includes(reason)) reasons.push(reason);
-    for (const question of modelOutput.uncertainty.openQuestions) if (!openQuestions.includes(question)) openQuestions.push(question);
+    for (const reason of modelOutput.uncertainty.reasons) note('reason', reason, audienceOf(reason), 'model');
+    for (const question of modelOutput.uncertainty.openQuestions) note('question', question, audienceOf(question), 'model');
   }
+  const reasons = diagnostics.filter((d) => d.kind === 'reason').map((d) => d.text);
+  const openQuestions = diagnostics.filter((d) => d.kind === 'question').map((d) => d.text);
 
   const routeCount = impact.affectedRoutes.length;
   const summary =
@@ -310,7 +323,8 @@ export function buildIntentRecord(input: BuildIntentInput): IntentRecord {
     ...(impact.changeScope ? { changeScope: impact.changeScope } : {}),
     dataDependencies: impact.dataDependencies,
     navigation: impact.navigation,
-    uncertainty: { level, reasons, openQuestions },
+    uncertainty: { level, reasons, openQuestions, diagnostics: [...diagnostics.filter((d) => d.kind === 'reason'), ...diagnostics.filter((d) => d.kind === 'question')] },
+    undescribedChanges: undescribed.changes,
     suspiciousContent,
     inferredBy: modelOutput && input.model ? { model: input.model.model, promptVersion: input.model.promptVersion } : { model: null, promptVersion: null },
   });

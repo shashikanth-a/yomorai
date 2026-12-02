@@ -69,8 +69,8 @@ export interface GateInput {
   /** CLASS-014: a maintainer-created memory entry matching this observation, applied as `masked_dynamic`. */
   memory?: { id: string; createdBy: string; expiresAt: string } | null;
   /**
-   * CLASS-017, CLASS-018, CLASS-020: a link to an intent item that code produced and checked (`textLinkFor`,
-   * `consequenceLinkFor`, `verifyLinkProposal`). A model's proposal cannot be passed here unverified.
+   * CLASS-017, CLASS-018, CLASS-020, CLASS-021: a link to an intent item that code produced and checked
+   * (`textLinkFor`, `consequenceLinkFor`, `aggregateLinkFor`, `verifyLinkProposal`). A model's proposal cannot be passed here unverified.
    */
   link?: VerifiedLink | null;
 }
@@ -96,7 +96,7 @@ export const DETERMINISTIC_CONFIDENCE = 0.9;
 /** Confidence of an intended change linked by a model's proposal that code verified (CLASS-020). */
 export const MODEL_LINK_CONFIDENCE = 0.7;
 /** The rule each kind of link records. */
-const LINK_RULES: Record<IntentLink['method'], string> = { text: 'intent_text_link', consequence: 'consequence_of', model: 'intent_link_verified' };
+const LINK_RULES: Record<IntentLink['method'], string> = { text: 'intent_text_link', consequence: 'consequence_of', aggregate: 'aggregate_of', model: 'intent_link_verified' };
 /** Both environments produced comparable evidence for this observation (the model's `complete`). */
 export function evidenceComplete(o: Observation): boolean {
   return !o.previewOnly && o.completeness >= 1 && o.productionEvidence.length > 0 && o.previewEvidence.length > 0;
@@ -260,7 +260,7 @@ export function decide(input: GateInput): GateDecision {
         classification = 'confirmed_regression';
         rules.push('deterministic_failure');
       } else if (link) {
-        // CLASS-017, CLASS-018, CLASS-020: a link code produced and verified, whatever the classifier said.
+        // CLASS-017, CLASS-018, CLASS-020, CLASS-021: a link code produced and verified, whatever the classifier said.
         classification = 'intended_change';
         intentRef = link.intentItemId;
         linked = { method: link.method, intentItemId: link.intentItemId, quote: link.quote, proposer: link.proposer, cause: link.cause };

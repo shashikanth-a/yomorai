@@ -98,17 +98,20 @@ export type IntentLinkModelOutput = z.infer<typeof IntentLinkModelOutput>;
 
 /**
  * How an intended change was linked to its intent item without the classifier citing it (CLASS-017,
- * CLASS-018, CLASS-020): the element's text verbatim in the author's text, a displacement caused by an
- * intended element, or a model proposal that code verified.
+ * CLASS-018, CLASS-020, CLASS-021): the element's text verbatim in the author's text, a displacement caused by
+ * an intended element, a DOM count made only of intended elements, or a model proposal that code verified.
  */
 export const IntentLink = z.strictObject({
-  method: z.enum(['text', 'consequence', 'model']),
+  method: z.enum(['text', 'consequence', 'aggregate', 'model']),
   intentItemId: Id,
   /** The verbatim evidence: the element text found in the author's text, or the model's verified quote. */
   quote: z.string().nullable(),
   /** The model that proposed the link (method `model`), else null. */
   proposer: z.string().nullable(),
-  /** The observation of the intended element whose height explains the displacement (method `consequence`). */
+  /**
+   * The observation of the intended element whose height explains the displacement (method `consequence`), or
+   * the first intended element an aggregate DOM count is made of (method `aggregate`, CLASS-021).
+   */
   cause: z.string().nullable(),
 });
 export type IntentLink = z.infer<typeof IntentLink>;

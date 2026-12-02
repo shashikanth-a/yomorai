@@ -3,6 +3,7 @@ import { IntentRecord, type IntentLinkProposal, type Observation } from '@yomora
 import { sampleObservation } from '../../schemas/src/testing.ts';
 import { decide, type GateInput } from './classification.ts';
 import {
+  aggregateLinkFor,
   consequenceLinkFor,
   contentWords,
   nameWords,
@@ -258,6 +259,89 @@ describe('consequences of an intended element', () => {
     const removed = note({ id: 'O-5', kind: 'missing_element' }, { productionBox: { x: 0, y: 380, width: 800, height: 40 }, previewBox: undefined, marginTop: null, marginBottom: null, index: 7 });
     const below = { previewPath: '/html[1]/body[1]/main[1]/section[2]', productionPath: '/html[1]/body[1]/main[1]/section[2]', previewIndex: 8, productionIndex: 10 };
     expect(consequenceLinkFor(move(-40, below), [{ observation: removed, intentItemId: 'I-3' }])).toMatchObject({ cause: 'O-5' });
+  });
+});
+
+describe('aggregate DOM counts of intended elements', () => {
+  const P = '/html[1]/body[1]/main[1]/section[1]/div[1]/p[1]';
+  const intended = [{ observation: note(), intentItemId: 'I-3' }];
+  const count = (facts: Record<string, unknown>, over: Partial<Observation> = {}): Observation =>
+    sampleObservation({
+      id: 'O-3',
+      category: 'dom',
+      kind: 'structure_change',
+      route: '/',
+      selector: null,
+      summary: '0 non-semantic element(s) removed and 1 added in preview',
+      facts: { removed: 0, added: 1, removedPaths: [], addedPaths: [P], ...facts },
+      ...over,
+    });
+
+  it('[CLASS-021] a count of exactly the intended added element (and what lies inside it) is its aggregate and is intended', () => {
+    const link = aggregateLinkFor(count({}), intended);
+    expect(link).toMatchObject({ method: 'aggregate', intentItemId: 'I-3', cause: 'O-1', quote: null, proposer: null });
+    const d = gate(count({}), { link });
+    expect(d.classification).toBe('intended_change');
+    expect(d.rules).toContain('aggregate_of:O-1');
+    expect(aggregateLinkFor(count({ added: 2, addedPaths: [P, P + '/span[1]'] }), intended)).not.toBeNull();
+  });
+
+  it('[CLASS-021] a removed element is covered only by an intended missing element', () => {
+    const removedPath = '/html[1]/body[1]/main[1]/section[2]';
+    const gone = note({ id: 'O-5', kind: 'missing_element' }, { path: removedPath });
+    const facts = { removed: 1, added: 0, removedPaths: [removedPath + '/div[1]'], addedPaths: [] };
+    expect(aggregateLinkFor(count(facts), [{ observation: gone, intentItemId: 'I-4' }])).toMatchObject({ intentItemId: 'I-4', cause: 'O-5' });
+    // An added element at that path does not explain a removal.
+    expect(aggregateLinkFor(count(facts), [{ observation: note({ id: 'O-6' }, { path: removedPath }), intentItemId: 'I-4' }])).toBeNull();
+  });
+
+  it('[CLASS-021] anything else counted, or counted but not recorded, leaves the count as it was', () => {
+    // An element elsewhere on the page.
+    expect(aggregateLinkFor(count({ added: 2, addedPaths: [P, '/html[1]/body[1]/footer[1]/div[1]'] }), intended)).toBeNull();
+    // A sibling whose path merely starts with the same characters is not inside the note.
+    const bare = [{ observation: note({}, { path: '/html[1]/body[1]/p' }), intentItemId: 'I-3' }];
+    expect(aggregateLinkFor(count({ addedPaths: ['/html[1]/body[1]/p/span[1]'] }), bare)).not.toBeNull();
+    expect(aggregateLinkFor(count({ addedPaths: ['/html[1]/body[1]/pre[1]'] }), bare)).toBeNull();
+    // More counted than recorded (an older record, or more than the recorded maximum).
+    expect(aggregateLinkFor(count({ added: 2 }), intended)).toBeNull();
+    expect(aggregateLinkFor(count({ addedPaths: undefined }), intended)).toBeNull();
+    // Nothing counted, another viewport or scenario, no intended element, a deterministic failure, another kind.
+    expect(aggregateLinkFor(count({ added: 0, addedPaths: [] }), intended)).toBeNull();
+    expect(aggregateLinkFor(count({}, { viewport: 'mobile-390' }), intended)).toBeNull();
+    expect(aggregateLinkFor(count({}, { scenarioId: 'other' }), intended)).toBeNull();
+    expect(aggregateLinkFor(count({}), [])).toBeNull();
+    expect(aggregateLinkFor(count({}, { deterministicFailure: true }), intended)).toBeNull();
+    expect(aggregateLinkFor(count({}, { kind: 'text_change' }), intended)).toBeNull();
+  });
+
+  it('[CLASS-021] the link steps make a count intended only from an intended element not linked by a model', async () => {
+    const proposalFor = (o: Observation) => ({
+      observationId: o.id,
+      classification: 'unintended_change' as const,
+      severity: 'low' as const,
+      confidence: 0.6,
+      intentRef: null,
+      explanation: '',
+      recommendedAction: '',
+      evidenceRefs: [],
+    });
+    const run = (noteLink: 'text' | 'model') =>
+      linkAndDecide({
+        observations: [note(), count({})],
+        ctx: ctx(),
+        decideOne: (o, link) =>
+          gate(o, {
+            proposal: proposalFor(o),
+            link: o.id === 'O-1' && noteLink === 'model' ? ({ method: 'model', intentItemId: 'I-4', quote: 'x', proposer: 'm', cause: null } as VerifiedLink) : link,
+          }),
+        findingId: (o) => o.id,
+        linkable: () => true,
+      });
+    const viaText = await run('text');
+    expect(viaText.decisions.map((d) => d.intentLink?.method)).toEqual(['text', 'aggregate']);
+    const viaModel = await run('model');
+    expect(viaModel.decisions[0]!.intentLink?.method).toBe('model');
+    expect(viaModel.decisions[1]!.classification).not.toBe('intended_change');
   });
 });
 

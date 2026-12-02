@@ -4,7 +4,7 @@ import { MIN_MODEL_QUOTE_CHARS, normaliseQuoteText, quoteBlocks, quoteLength, ty
 
 /**
  * Links from a difference to the intent that explains it, without the classifier citing an item
- * (CLASS-017, CLASS-018, CLASS-019, CLASS-020). Modelled in formal/classification/IntentLink.tla.
+ * (CLASS-017, CLASS-018, CLASS-019, CLASS-020, CLASS-021). Modelled in formal/classification/IntentLink.tla.
  *
  * Deterministic first (rule 4):
  *
@@ -18,6 +18,9 @@ import { MIN_MODEL_QUOTE_CHARS, normaliseQuoteText, quoteBlocks, quoteLength, ty
  * 2. Geometry (CLASS-018). A layout shift whose element contains or follows an intended added (or removed)
  *    element, displaced vertically by that element's height (with or without its vertical margins) within
  *    `CONSEQUENCE_TOLERANCE_PX`, and not horizontally, is that element's consequence.
+ * 2a. Aggregate (CLASS-021). A DOM count of non-semantic elements removed and added whose every counted
+ *    element is recorded and is (or lies inside) an intended added or removed element of the same snapshot
+ *    is those elements' aggregate, linked like a consequence.
  * 3. Model (CLASS-020). A model may propose a link with a quote and the element it means. The proposal is a
  *    claim: it becomes a link only through `verifyLinkProposal`, which finds the quote verbatim in the
  *    cited item's quote (itself grounded in the pull request) and the element in the finding's evidence,
@@ -286,6 +289,43 @@ export function consequenceLinkFor(o: Observation, intended: readonly IntendedEl
   return null;
 }
 
+/* -------------------------------------------------------------- CLASS-021 */
+
+const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : null);
+
+/**
+ * CLASS-021: an aggregate DOM count (`structure_change`: so many elements removed and added) made only of
+ * intended elements, as a link to the intent item of the first of them, or null. Every counted element must
+ * be recorded (`addedPaths`, `removedPaths` as long as `added`, `removed`), and each must be an intended added
+ * (or, for a removed one, missing) element of the same route, viewport, scenario and checkpoint, or lie inside
+ * one. An element counted but not recorded, or recorded and not intended, leaves the count as it was.
+ */
+export function aggregateLinkFor(o: Observation, intended: readonly IntendedElement[]): VerifiedLink | null {
+  if (o.kind !== 'structure_change' || o.deterministicFailure) return null;
+  const added = num(o.facts.added);
+  const removed = num(o.facts.removed);
+  const addedPaths = strings(o.facts.addedPaths);
+  const removedPaths = strings(o.facts.removedPaths);
+  if (added === null || removed === null || addedPaths === null || removedPaths === null) return null;
+  if (added + removed === 0 || addedPaths.length !== added || removedPaths.length !== removed) return null;
+  const same = intended.filter((c) => {
+    const x = c.observation;
+    return x.id !== o.id && x.route === o.route && x.viewport === o.viewport && x.scenarioId === o.scenarioId && x.checkpoint === o.checkpoint;
+  });
+  const used: IntendedElement[] = [];
+  const coveredBy = (path: string, kind: 'added_element' | 'missing_element'): boolean => {
+    const c = same.find((x) => {
+      const root = str(x.observation.facts.path);
+      return x.observation.kind === kind && root !== null && (path === root || path.startsWith(root + '/'));
+    });
+    if (c && !used.includes(c)) used.push(c);
+    return c !== undefined;
+  };
+  if (!addedPaths.every((p) => coveredBy(p, 'added_element')) || !removedPaths.every((p) => coveredBy(p, 'missing_element'))) return null;
+  const first = used[0]!;
+  return brand({ method: 'aggregate', intentItemId: first.intentItemId, quote: null, proposer: null, cause: first.observation.id });
+}
+
 /* -------------------------------------------------------------- CLASS-020 */
 
 /** CLASS-020: what code made of one model proposal. */
@@ -547,14 +587,14 @@ export interface LinkStepsInput<D extends LinkDecision> {
 }
 
 /**
- * CLASS-017..020, in order: text links; consequences of what is then intended; for each scenario, ONE
- * linker call about the differences still unlinked, whose proposals count only once verified; consequences
- * again. Returns the gate's decisions with every link, every proposal (accepted or refused) and every call
+ * CLASS-017..021, in order: text links; consequences (and aggregate counts) of what is then intended; for
+ * each scenario, ONE linker call about the differences still unlinked, whose proposals count only once
+ * verified; consequences and aggregates again. Returns the gate's decisions with every link, every proposal (accepted or refused) and every call
  * that was skipped. The order of results does not depend on the order the calls finish in.
  *
  * A consequence is seeded only by an intended change the gate did not decide through a model's link: a
  * text link, a consequence, or a classifier citation the gate accepted. A model link stands for its own
- * difference at most; it never makes other differences intended.
+ * difference at most; it never makes other differences intended (neither a consequence nor an aggregate).
  */
 export async function linkAndDecide<D extends LinkDecision>(
   input: LinkStepsInput<D>,
@@ -576,7 +616,7 @@ export async function linkAndDecide<D extends LinkDecision>(
       // Deterministic first: measured geometry replaces a model's link, never the other way round.
       const current = links.get(o.id);
       if (current ? current.method !== 'model' : decisions[i]!.classification === 'intended_change') return;
-      const c = consequenceLinkFor(o, intended);
+      const c = consequenceLinkFor(o, intended) ?? aggregateLinkFor(o, intended);
       if (c) {
         links.set(o.id, c);
         added = true;

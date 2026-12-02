@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 242
-critical: 85
+count: 245
+critical: 86
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -1641,6 +1641,35 @@ requirements:
         ref: "[CLASS-020]"
     tasks:
       - "7.2"
+  - id: CLASS-021
+    title: DOM counts made of intended elements
+    capability: finding-classification
+    critical: true
+    statement: A DOM count of elements removed and added SHALL be classified as intended, with the cause recorded, when every element it counts is recorded and is, or lies inside, an intended added (for a removed one, missing) element of the same route, viewport, scenario and checkpoint. An element intended only through a model's link SHALL explain nothing. Any other count SHALL be classified as before.
+    spec: openspec/changes/intent-precision/specs/finding-classification/spec.md
+    acceptance:
+      - The note counted
+      - More counted than recorded
+      - Something else counted too
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-021]"
+      - kind: model
+        where: formal/classification/IntentLink.tla
+        ref: AggregateNeedsIntendedElements, ConsequenceNotFromModelLink, IntendedHasLink
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-021]"
+    tasks:
+      - "2.1"
+      - "2.2"
+      - "2.3"
+      - "3.1"
   - id: GH-001
     title: Check run per reviewed SHA
     capability: github-reporting
@@ -2098,6 +2127,45 @@ requirements:
         ref: "[INTENT-009]"
     tasks:
       - "1.12"
+  - id: INTENT-010
+    title: Undescribed changes
+    capability: intent-analysis
+    critical: false
+    statement: The intent record SHALL list, by area and with a summary, the changed files the title, description and labels do not cover. A file SHALL be covered when the author's text names a word of its file name, component, changed style selectors or changed package.json scripts or dependencies, or a route it reaches; a stylesheet also when a component changed with it is covered. Documentation and tests SHALL NOT be listed; model output SHALL NOT change the list.
+    spec: openspec/changes/intent-precision/specs/intent-analysis/spec.md
+    acceptance:
+      - A build script the description leaves out
+      - A file the build script runs
+      - A diff-derived item
+      - A stylesheet changed with a described component
+      - A model claims the change is described
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[INTENT-010]"
+    tasks:
+      - "1.1"
+      - "3.1"
+  - id: INTENT-011
+    title: Audience of uncertainty diagnostics
+    capability: intent-analysis
+    critical: false
+    statement: "Every uncertainty reason and open question SHALL be recorded with its audience: `author` when the pull request's author can act on or answer it, `internal` when it concerns Yomorai's own analysis (routes reached, modules rendered, what could not be linked or resolved), whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description."
+    spec: openspec/changes/intent-precision/specs/intent-analysis/spec.md
+    acceptance:
+      - Unplaced files and a build script
+      - A model's question about routes
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[INTENT-011]"
+    tasks:
+      - "1.2"
+      - "3.1"
   - id: LAND-001
     title: Content coverage
     capability: landing-site
