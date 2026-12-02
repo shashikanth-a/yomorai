@@ -3,7 +3,12 @@ import { FakeGitHub } from '@yomorai/github';
 import { ReviewReport, type ReviewState } from '@yomorai/schemas';
 import {
   approvalCheckboxLine,
+  authorDiagnostics,
+  duplicatesQuestion,
   hasStatusComment,
+  QUESTION_OVERLAP,
+  readerCounts,
+  verdictSentence,
   renderStatusComment,
   tickedApproval,
   approveActionIdentifier,
@@ -427,6 +432,195 @@ describe('changes the description does not mention', () => {
     expect(section).toContain('Adds tools/build\\-id.mjs');
     expect(section).not.toContain('footer stays');
     expect(section).not.toContain('Checkout keeps working');
+  });
+});
+
+describe('intent precision in the comment (INTENT-010, INTENT-011, CLASS-021)', () => {
+  const base = sampleReport({ conclusion: 'success', findings: [] });
+  const TOOLING = { area: 'tooling' as const, summary: 'Build tooling: the build script in package.json changes and tools/build-id.mjs is added.', files: ['package.json', 'tools/build-id.mjs'] };
+  const DEPS = { area: 'dependencies' as const, summary: 'Dependencies: lodash is added.', files: ['package-lock.json'] };
+  const diffItem = (id: string, statement: string, quote: string | null, kind: 'intended_change' | 'expected_visual_change' | 'invariant' = 'intended_change') => ({
+    ...base.intent!.items[0]!,
+    id,
+    kind,
+    statement,
+    basis: 'diff' as const,
+    source: 'diff' as const,
+    quote,
+  });
+  const withIntent = (over: Partial<NonNullable<ReviewReport['intent']>>, findings = base.findings) => ReviewReport.parse({ ...base, findings, intent: { ...base.intent!, ...over } });
+  const section = (body: string) => body.split('### Also in this PR, not in the description')[1]?.split('\n<details>')[0] ?? '';
+
+  it('[GH-011, INTENT-010] lists each undescribed change once, its file paths in code, and the verdict counts them', () => {
+    const report = withIntent({ undescribedChanges: [TOOLING, DEPS], items: [...base.intent!.items, diffItem('I-7', 'The stylesheet src/a.css changes', 'src/a.css', 'expected_visual_change')] });
+    const body = renderComment(report);
+    const lines = section(body)
+      .split('\n')
+      .filter((l) => l.startsWith('- '));
+    expect(lines).toEqual(['- Build tooling: the build script in `package.json` changes and `tools/build-id.mjs` is added.', '- Dependencies: lodash is added. (`package-lock.json`)']);
+    // The diff's own items are not what the description leaves out once the record says so.
+    expect(section(body)).not.toContain('a.css');
+    expect(verdictSentence(report)).toContain("The pull request also makes 2 changes its description doesn't mention");
+    const one = withIntent({ undescribedChanges: [TOOLING] });
+    expect(verdictSentence(one)).toContain("also makes 1 change its description doesn't mention; it is listed");
+  });
+
+  it('[GH-011, INTENT-010] an empty list means every change is described: no section and no mention, even with items from the diff', () => {
+    const report = withIntent({ undescribedChanges: [], items: [...base.intent!.items, diffItem('I-7', 'Adds tools/build-id.mjs', null)] });
+    const body = renderComment(report);
+    expect(body).not.toContain('Also in this PR');
+    expect(verdictSentence(report)).not.toContain('also makes');
+    // An older report without the field still lists the diff's items there.
+    const older = withIntent({ items: [...base.intent!.items, diffItem('I-7', 'Adds tools/build-id.mjs', null)] });
+    expect(renderComment(older)).toContain('### Also in this PR, not in the description');
+    expect(verdictSentence(older)).toContain('also makes 1 change');
+  });
+
+  it('[GH-011] "What this PR intends" labels inferred items as inferred and leaves out what "Also in this PR" lists', () => {
+    const items = [
+      { ...base.intent!.items[0]!, id: 'I-1', kind: 'intended_change' as const, basis: 'title' as const, source: 'title' as const, statement: 'Say the beta is free' },
+      diffItem('I-2', 'Adds tools/build-id.mjs and runs it after the build', 'tools/build-id.mjs'),
+      diffItem('I-3', 'The appearance of Hero is expected to change, following src/index.css', 'src/index.css', 'expected_visual_change'),
+      diffItem('I-4', 'Checkout keeps working', null, 'invariant'),
+    ];
+    const intends = (r: ReviewReport) => renderComment(r).split('#### What this PR intends')[1]!.split('####')[0]!;
+    const fresh = intends(withIntent({ items, undescribedChanges: [TOOLING] }));
+    expect(fresh).toContain('- Intended change: Say the beta is free.');
+    expect(fresh).not.toContain('build\\-id');
+    expect(fresh).toContain('- From the diff: The appearance of Hero is expected to change');
+    expect(fresh).toContain('- Invariant: Checkout keeps working.');
+    expect(fresh).not.toMatch(/Intended change: (Adds|The appearance)/);
+    // Older reports: the diff's change items are listed under "Also in this PR", so not here.
+    const older = intends(withIntent({ items }));
+    expect(older).not.toContain('build\\-id');
+    expect(older).not.toContain('The appearance of Hero');
+    expect(older).toContain('- Invariant: Checkout keeps working.');
+  });
+
+  const DIAGNOSTICS = {
+    level: 'medium' as const,
+    reasons: ['Yomorai could not trace the changed application files to any page.', 'The description names no page.'],
+    openQuestions: [
+      'Which pages render the changed modules?',
+      'Are the change to the build script in package.json and the new file tools/build-id.mjs meant to be part of this pull request?',
+      'Is the build script change ("tsc -b &amp;&amp; vite build && node tools/build-id.mjs") and the new tools/build-id.mjs file intended as part of this PR, or leftover tooling?',
+      'Does tools/build-id.mjs need a test?',
+    ],
+    diagnostics: [
+      { kind: 'reason' as const, text: 'Yomorai could not trace the changed application files to any page.', audience: 'internal' as const, source: 'deterministic' as const },
+      { kind: 'reason' as const, text: 'The description names no page.', audience: 'author' as const, source: 'model' as const },
+      { kind: 'question' as const, text: 'Which pages render the changed modules?', audience: 'internal' as const, source: 'deterministic' as const },
+      {
+        kind: 'question' as const,
+        text: 'Are the change to the build script in package.json and the new file tools/build-id.mjs meant to be part of this pull request?',
+        audience: 'author' as const,
+        source: 'deterministic' as const,
+      },
+      {
+        kind: 'question' as const,
+        text: 'Is the build script change ("tsc -b &amp;&amp; vite build && node tools/build-id.mjs") and the new tools/build-id.mjs file intended as part of this PR, or leftover tooling?',
+        audience: 'author' as const,
+        source: 'model' as const,
+      },
+      { kind: 'question' as const, text: 'Does tools/build-id.mjs need a test?', audience: 'author' as const, source: 'model' as const },
+    ],
+  };
+
+  it('[GH-011, INTENT-011] shows only what the author can act on, says how much about the analysis is left out, and puts questions to the author', () => {
+    const report = withIntent({ uncertainty: DIAGNOSTICS, undescribedChanges: [TOOLING] });
+    const body = renderComment(report);
+    expect(body).not.toContain('could not trace');
+    expect(body).not.toContain('Which pages render');
+    expect(body).toContain('- The description names no page.');
+    expect(body).toContain("- 1 reason about Yomorai's own analysis is left out here; the full review lists it.");
+    expect(body).toContain("What Yomorai couldn't determine from the pull request, for its author to answer:");
+    expect(body).toContain('- Are the change to the build script in `package.json` and the new file `tools/build-id.mjs` meant to be part of this pull request?');
+    // The model's copy of the deterministic question is dropped; its other question stays.
+    expect(body).not.toContain('leftover tooling');
+    expect(body).toContain('- Does `tools/build-id.mjs` need a test?');
+    // The dashboard's and the full reports keep every reason.
+    expect(renderHtml(report)).toContain('could not trace the changed application files');
+    expect(JSON.parse(renderJson(report)).intent.uncertainty.diagnostics).toHaveLength(6);
+    // Without diagnostics (older reports) every entry is for the author.
+    const older = renderComment(withIntent({ uncertainty: { level: 'medium', reasons: DIAGNOSTICS.reasons, openQuestions: DIAGNOSTICS.openQuestions } }));
+    expect(older).toContain('Which pages render the changed modules?');
+    expect(older).toContain('could not trace');
+    expect(older).not.toContain('left out here');
+  });
+
+  it('[GH-011, INTENT-011] a model question is a duplicate only about the same undescribed files and with enough topic words in common', () => {
+    const [, det, copy, other] = DIAGNOSTICS.openQuestions as [string, string, string, string];
+    expect(QUESTION_OVERLAP).toBe(0.5);
+    expect(duplicatesQuestion(copy, det, [TOOLING])).toBe(true);
+    expect(duplicatesQuestion(other, det, [TOOLING])).toBe(false);
+    // The same words about files that are not undescribed (or not the same ones): not a duplicate.
+    expect(duplicatesQuestion(copy, det, [])).toBe(false);
+    expect(duplicatesQuestion(copy, det, [{ ...TOOLING, files: ['tools/other.mjs'] }])).toBe(false);
+    // At the threshold: 2 of 4 topic words shared is a duplicate, 1 of 4 is not.
+    const files = [{ ...TOOLING, files: ['x.mjs'] }];
+    expect(duplicatesQuestion('x.mjs alpha beta gamma?', 'x.mjs alpha delta epsilon?', files)).toBe(true);
+    expect(duplicatesQuestion('x.mjs alpha beta gamma?', 'x.mjs delta epsilon zeta?', files)).toBe(false);
+    const { questions, hidden } = authorDiagnostics(withIntent({ uncertainty: DIAGNOSTICS, undescribedChanges: [TOOLING] }).intent!);
+    expect(questions).toEqual([DIAGNOSTICS.openQuestions[1], DIAGNOSTICS.openQuestions[3]]);
+    expect(hidden).toBe(1);
+  });
+
+  const f0 = sampleFinding();
+  const intendedFinding = (id: string, viewport: string, kind: string, over: Partial<typeof f0> = {}) => ({
+    ...f0,
+    id,
+    viewport,
+    category: kind === 'structure_change' ? ('dom' as const) : ('visual' as const),
+    classification: 'intended_change' as const,
+    severity: 'info' as const,
+    route: '/',
+    intentRef: 'I-1',
+    observation: {
+      ...f0.observation,
+      id: 'O-' + id,
+      viewport,
+      kind,
+      category: kind === 'structure_change' ? ('dom' as const) : ('visual' as const),
+      route: '/',
+      summary: kind === 'structure_change' ? '0 non-semantic element(s) removed and 1 added in preview' : 'p "Free while in beta" is visible in preview and absent in production',
+      ...(kind === 'structure_change' ? {} : { location: 'Home › Hero › text "Free while in beta"' }),
+    },
+    intentLink:
+      kind === 'structure_change'
+        ? { method: 'aggregate' as const, intentItemId: 'I-1', quote: null, proposer: null, cause: 'O-' + (viewport === 'desktop-1440' ? 'F-001' : 'F-002') }
+        : { method: 'text' as const, intentItemId: 'I-1', quote: 'Free while in beta', proposer: null, cause: null },
+    gate: { proposed: 'unintended_change' as const, proposedSeverity: 'medium' as const, decided: 'intended_change' as const, decidedSeverity: 'info' as const, rules: [] },
+    ...over,
+  });
+
+  it("[CLASS-021, GH-011, RUNTIME-003] folds a DOM count of an intended addition into its line: not a change of its own, its findings in that line's evidence", () => {
+    const findings = [
+      intendedFinding('F-001', 'desktop-1440', 'added_element'),
+      intendedFinding('F-002', 'mobile-390', 'added_element'),
+      intendedFinding('F-003', 'desktop-1440', 'structure_change'),
+      intendedFinding('F-004', 'mobile-390', 'structure_change'),
+    ];
+    const report = ReviewReport.parse({ ...base, findings });
+    const body = renderComment(report, { dashboardUrl: DASHBOARD });
+    const intended = body.split('### ● As intended')[1]!.split('<details>')[0]!;
+    expect(intended.split('\n').filter((l) => l.startsWith('- ●'))).toHaveLength(1);
+    expect(intended).not.toContain('container element');
+    expect(readerCounts(report).intended).toBe(1);
+    expect(verdictSentence(report)).toContain('the change the pull request describes appears as described');
+    expect(renderCheck(report, { state: 'succeeded' }).title).toBe('Looks as intended');
+    const refs = body.split('\n').find((l) => l.includes('[desktop F-001]') && l.startsWith('- '))!;
+    expect(refs).toMatch(/\[desktop F-001\]\(.*\) · \[mobile F-002\]\(.*\); DOM count: \[desktop F-003\]\(.*\) · \[mobile F-004\]\(.*\)$/);
+    for (const f of findings) expect(body).toContain(f.id);
+    // Without a dashboard the ids are plain labels, still all there.
+    expect(renderComment(report)).toContain('`F-001`, `F-002`; DOM count: `F-003`, `F-004`');
+  });
+
+  it('[CLASS-021, GH-011] a DOM count whose addition is not among the intended changes keeps its own line and says what it counts', () => {
+    const findings = [intendedFinding('F-003', 'desktop-1440', 'structure_change')];
+    const report = ReviewReport.parse({ ...base, findings });
+    const body = renderComment(report);
+    expect(body).toContain('It counts only the elements of an intended addition.');
+    expect(readerCounts(report).intended).toBe(1);
   });
 });
 

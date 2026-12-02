@@ -48,6 +48,16 @@ describe('undescribed changes', () => {
     expect(r.questions).toEqual(['Are the change to the build script in package.json and the new file tools/build-id.mjs meant to be part of this pull request?']);
   });
 
+  it('[INTENT-010] a file the description names by its path is described, however generic the words of its name', () => {
+    const css = changed('src/styles/base.css', '@@ -334,7 +334,7 @@ .site-footer {\n-  padding: var(--space-5) 0;\n+  padding: var(--space-6) 0;');
+    const body = '- `src/styles/base.css`: footer vertical padding goes from 24px to 32px.';
+    expect(undescribedChanges(pr({ title: 'Tidy spacing', body, files: [css] }), impact()).changes).toEqual([]);
+    // Another file in the same folder, or the path as part of a longer one, is not named.
+    expect(undescribedChanges(pr({ title: 'Tidy spacing', body: 'Changes src/styles/base.css.map only.', files: [css] }), impact()).changes).toHaveLength(1);
+    expect(undescribedChanges(pr({ title: 'Tidy spacing', body: 'Changes lib/src/styles/base.css.', files: [css] }), impact()).changes).toHaveLength(1);
+    expect(undescribedChanges(pr({ title: 'Tidy spacing', body: 'Changes src/styles/tokens.css.', files: [css] }), impact()).changes).toHaveLength(1);
+  });
+
   it('[INTENT-010] a stylesheet is described through a described component changed with it, else through the class names its changed rules select', () => {
     // `.zz-strip` names nothing the author wrote; the hero component does.
     const css = changed('src/index.css', CSS_PATCH('zz-strip'));

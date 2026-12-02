@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Undescribed changes
-ID INTENT-010. The intent record SHALL list, by area and with a summary, the changed files the title, description and labels do not cover. A file SHALL be covered when the author's text names a word of its file name, component, changed style selectors or changed package.json scripts or dependencies, or a route it reaches; a stylesheet also when a component changed with it is covered. Documentation and tests SHALL NOT be listed; model output SHALL NOT change the list.
+ID INTENT-010. The intent record SHALL list, by area and with a summary, the changed files the title, description and labels do not cover. A file SHALL be covered when the author's text names its path, a word of its file name, component, changed style selectors or changed package.json scripts or dependencies, or a route it reaches; a stylesheet also when a component changed with it is covered. Documentation and tests SHALL NOT be listed; model output SHALL NOT change the list.
 
 #### Scenario: A build script the description leaves out
 - **WHEN** a pull request described as adding a note under the hero changes the hero component and its stylesheet, changes the build script in package.json and adds `tools/build-id.mjs`
@@ -20,6 +20,10 @@ ID INTENT-010. The intent record SHALL list, by area and with a summary, the cha
 #### Scenario: A stylesheet changed with a described component
 - **WHEN** a stylesheet whose changed rules select classes the description does not name changes together with a component the description names
 - **THEN** the stylesheet is not listed as undescribed
+
+#### Scenario: A file named by its path
+- **WHEN** the description says "`src/styles/base.css`: footer vertical padding goes from 24px to 32px" and the pull request changes `src/styles/base.css`
+- **THEN** the stylesheet is not listed as undescribed, although "base" alone names nothing
 
 #### Scenario: A model claims the change is described
 - **WHEN** the model returns an item about the build script quoting the patch

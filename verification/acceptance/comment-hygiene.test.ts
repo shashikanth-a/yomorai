@@ -1,22 +1,36 @@
 /**
  * GH-011: every comment and check Yomorai writes reads cleanly to the person it is for. One checker,
  * `commentProblems`, is run over the comment, the check run's title, summary and text, and the other check and
- * status texts, for: the live 0.0.4 trial on a real pull request (reconstructed in `tidru-trial.ts`), the
- * landing site's showcase, and synthetic reviews covering each shape a review can take.
+ * status texts, for: the live 0.0.4 trial on a real pull request, both as 0.0.4 recorded it (an older report,
+ * reconstructed in `tidru-trial.ts`) and as the engine reviews it now (`tidruReview` in `hero-note-trial.ts`,
+ * with undescribed changes, diagnostics with their audience and aggregate DOM counts); the landing site's
+ * showcase; and synthetic reviews covering each shape a review can take.
  *
  * The checker itself is tested against the comment 0.0.4 actually posted (`fixtures/tidru-comment-0.0.4.md`):
  * it must find every problem a reader reported there.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { renderCheck, renderComment, renderNotReviewedCheck, renderPendingCheck, renderStatusComment, renderUnconfiguredCheck, type CheckOutput, type CommentOptions } from '@yomorai/reporting';
+import { writeFileSync } from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  renderCheck,
+  renderComment,
+  renderHtml,
+  renderNotReviewedCheck,
+  renderPendingCheck,
+  renderStatusComment,
+  renderUnconfiguredCheck,
+  type CheckOutput,
+  type CommentOptions,
+} from '@yomorai/reporting';
 import type { GitHubPort } from '@yomorai/core';
 import type { Finding, ReviewReport, ReviewState } from '@yomorai/schemas';
 import { publishConfigCheck, publishConfigResolved } from '../../apps/worker/src/checks.ts';
 import { markdownToHtml } from '../../apps/landing/src/lib/markdown.ts';
 import { commentProblems, HEAD_SHA, sampleFinding, sampleReport, sampleScenario, stringsOf } from '../../packages/reporting/src/testing.ts';
 import { tidruReport, TIDRU_DASHBOARD } from './tidru-trial.ts';
+import { tidruReview } from './hero-note-trial.ts';
 
 const DASHBOARD = 'https://yomorai.example.com';
 const LANDING = join(import.meta.dirname, '..', '..', 'apps', 'landing', 'src', 'data');
@@ -242,8 +256,68 @@ describe('comment hygiene (GH-011)', () => {
     expect(body).toContain('The content block \\(hero\\_\\_content\\) moved up about 38 px');
     expect(body).toContain('The text “Free while in beta · No credit card” appears in preview and not in production');
     expect(body).toContain('tsc \\-b \\&\\& vite build');
-    expect(body).toContain("What Yomorai couldn't determine from the pull request:\n\n- Which routes render the changed modules?");
+    // An older report records no audience: every question is treated as the author's.
+    expect(body).toContain("What Yomorai couldn't determine from the pull request, for its author to answer:\n\n- Which routes render the changed modules?");
     expect(body).toContain(`- Text “Free while in beta · No…”: [desktop F-002](${TIDRU_DASHBOARD}/maker/tidru-landing/reviews/rev_1m8w99201y6zpw06ad2/findings/F-002) · [mobile F-005](`);
+  });
+
+  describe('the live trial as the engine reviews it now', () => {
+    const FIXTURE = join(import.meta.dirname, 'fixtures', 'tidru-engine-comment.md');
+    let report: ReviewReport;
+    let body: string;
+    beforeAll(async () => {
+      const { outcome } = await tidruReview();
+      report = outcome.report!;
+      body = renderComment(report, { dashboardUrl: TIDRU_DASHBOARD });
+    });
+
+    it('[GH-011, INTENT-010, INTENT-011, CLASS-021] reads cleanly: comment and check, with and without a dashboard', () => {
+      const sources = stringsOf(report);
+      expectClean(surfaces(report, { dashboardUrl: TIDRU_DASHBOARD }), { dashboard: true, sources });
+      expectClean(surfaces(report, {}), { dashboard: false, sources });
+    });
+
+    it('[GH-011] matches the reviewed rendering (UPDATE_FIXTURES=1 rewrites it)', () => {
+      if (process.env.UPDATE_FIXTURES === '1') writeFileSync(FIXTURE, body + '\n');
+      expect(body + '\n').toBe(readFileSync(FIXTURE, 'utf8'));
+    });
+
+    it('[GH-011, INTENT-010] lists the build tooling as the one undescribed change, paths in code, and the verdict counts it', () => {
+      const also = body.split('### Also in this PR, not in the description\n\n')[1]!.split('\n\n')[0]!;
+      expect(also).toBe('- Build tooling: the build script in `package.json` changes and `tools/build-id.mjs` is added.');
+      const verdict = body.split('\n').find((l) => l.startsWith('**✅'))!;
+      expect(verdict).toBe(
+        "**✅ Looks as intended:** the 2 changes the pull request describes appear as described, and nothing else changed on the 2 page views compared. The pull request also makes 1 change its description doesn't mention; it is listed under “Also in this PR”.",
+      );
+      // The described stylesheet is never presented as undescribed, nor as something the author stated.
+      expect(also).not.toContain('index.css');
+      expect(body).toContain('- From the diff: The appearance of HeroZoom is expected to change');
+      expect(body).not.toMatch(/Intended change: .*build/i);
+    });
+
+    it("[CLASS-021, GH-011, RUNTIME-003] the DOM count is part of the note: no line of its own, its findings beside the note's", () => {
+      const intended = body.split('### ● As intended\n\n')[1]!.split('\n\n')[0]!;
+      expect(intended.split('\n').filter((l) => l.startsWith('- ●'))).toHaveLength(2);
+      expect(intended).not.toContain('container element');
+      const counts = report.findings.filter((f) => f.observation.kind === 'structure_change');
+      expect(counts.map((f) => f.intentLink?.method)).toEqual(['aggregate', 'aggregate']);
+      const refs = body.split('\n').find((l) => l.startsWith('- Text “Free while in beta'))!;
+      for (const f of counts) expect(refs).toContain(`[${f.viewport.split('-')[0]} ${f.id}](${TIDRU_DASHBOARD}/acme/atlas/reviews/${report.reviewId}/findings/${f.id})`);
+      expect(refs).toContain('; DOM count: ');
+      for (const f of report.findings) expect(body).toContain(f.id);
+    });
+
+    it('[GH-011, INTENT-011] shows the author only what the author can answer, once; the full report keeps the rest', () => {
+      const internal = report.intent!.uncertainty.diagnostics!.filter((d) => d.audience === 'internal');
+      expect(internal.length).toBeGreaterThan(0);
+      for (const d of internal) expect(body).not.toContain(d.text.slice(0, 30));
+      expect(body).toContain("- 2 reasons about Yomorai's own analysis are left out here; the full review lists them.");
+      const questions = body.split("What Yomorai couldn't determine from the pull request, for its author to answer:\n\n")[1]!.split('\n\n')[0]!;
+      expect(questions).toBe('- Are the change to the build script in `package.json` and the new file `tools/build-id.mjs` meant to be part of this pull request?');
+      expect(body).not.toContain('leftover tooling');
+      const html = renderHtml(report);
+      for (const d of internal.filter((x) => x.kind === 'reason')) expect(html).toContain(d.text.slice(0, 30));
+    });
   });
 
   it('[GH-011] the landing showcase reads cleanly', () => {

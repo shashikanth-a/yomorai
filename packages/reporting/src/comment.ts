@@ -17,7 +17,7 @@
  * `<details>` and `<summary>` wrappers written here. Image URLs are the
  * deployment's own capability URLs, validated by `safeUrl`.
  */
-import { originAllowed, type EvidenceGap, type Finding, type ReviewReport, type Scenario, type SpendView } from '@yomorai/schemas';
+import { originAllowed, type EvidenceGap, type Finding, type IntentDiagnostic, type IntentItem, type ReviewReport, type Scenario, type SpendView, type UndescribedChange } from '@yomorai/schemas';
 import { code, findingLink, link, md, modelName, reviewLink, safeUrl, type LinkOptions } from './markdown.ts';
 import { classificationLabel, formatCost, formatDelta, formatNumber, perfVerdictLabel, plural, scenarioStatusLabel, severityLabel, shortSha, viewOf, type ReportView } from './model.ts';
 import { describeObservation, plainAuthorText } from './wording.ts';
@@ -158,6 +158,8 @@ interface Group {
   findings: Finding[];
   lead: Finding;
   viewports: string[];
+  /** CLASS-021: DOM counts made only of this change's elements, shown on its line rather than as changes of their own. */
+  folded: Finding[];
 }
 
 /**
@@ -183,14 +185,35 @@ function groupFindings(findings: readonly Finding[]): Group[] {
       g.viewports.push(f.viewport);
       continue;
     }
-    const created: Group = { key, findings: [f], lead: f, viewports: [f.viewport] };
+    const created: Group = { key, findings: [f], lead: f, viewports: [f.viewport], folded: [] };
     groups.push(created);
     open.set(key, created);
   }
   return groups;
 }
 
-const findingCount = (groups: readonly Group[]): number => groups.reduce((n, g) => n + g.findings.length, 0);
+/** CLASS-021: an intended DOM count made only of the elements of an intended addition, linked to it as its aggregate. */
+const isAggregateCount = (f: Finding): boolean =>
+  f.classification === 'intended_change' && f.observation.kind === 'structure_change' && f.intentLink?.method === 'aggregate' && Boolean(f.intentLink.cause);
+
+/**
+ * Intended changes as a reader counts them (GH-011, CLASS-021): a DOM count that counts only an intended addition's
+ * elements is part of that addition, so it is folded into the addition's line, and its findings are listed with
+ * the addition's evidence. A count whose cause is not among the intended findings keeps a line of its own.
+ */
+function intendedGroups(findings: readonly Finding[]): Group[] {
+  const intended = findings.filter((f) => f.classification === 'intended_change');
+  const causes = new Map(intended.filter((f) => !isAggregateCount(f)).map((f) => [f.observation.id, f]));
+  const folded = intended.filter((f) => isAggregateCount(f) && causes.has(f.intentLink!.cause!));
+  const groups = groupFindings(intended.filter((f) => !folded.includes(f)));
+  for (const f of folded) {
+    const cause = causes.get(f.intentLink!.cause!)!;
+    groups.find((g) => g.findings.includes(cause))!.folded.push(f);
+  }
+  return groups;
+}
+
+const findingCount = (groups: readonly Group[]): number => groups.reduce((n, g) => n + g.findings.length + g.folded.length, 0);
 /** A finding id as text: generated ids (`F-001`) as they are, anything else escaped. */
 const idText = (id: string): string => (/^[A-Z]{1,3}-\d{1,6}$/.test(id) ? id : md(id, 64));
 /**
@@ -199,9 +222,13 @@ const idText = (id: string): string => (/^[A-Z]{1,3}-\d{1,6}$/.test(id) ? id : m
  * known. Every finding id appears either way (RUNTIME-003, DOM-004 accounting).
  */
 function findingRefs(g: Group, report: ReviewReport, opts: LinkOptions): string {
-  const urls = g.findings.map((x) => findingLink(report.reviewId, x.id, opts));
-  if (urls.every((u): u is string => u !== null)) return g.findings.map((x, i) => `[${viewportWord(x.viewport)} ${idText(x.id)}](${urls[i]})`).join(' · ');
-  return g.findings.map((x) => code(x.id, 64)).join(', ');
+  const refs = (list: readonly Finding[]): string => {
+    const urls = list.map((x) => findingLink(report.reviewId, x.id, opts));
+    if (urls.every((u): u is string => u !== null)) return list.map((x, i) => `[${viewportWord(x.viewport)} ${idText(x.id)}](${urls[i]})`).join(' · ');
+    return list.map((x) => code(x.id, 64)).join(', ');
+  };
+  // CLASS-021: the DOM counts folded into this change follow its own findings, labelled as what they are.
+  return refs(g.findings) + (g.folded.length ? '; DOM count: ' + refs(g.folded) : '');
 }
 
 const capital = (s: string): string => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
@@ -288,16 +315,16 @@ const changes = (n: number) => plural(n, 'change');
  */
 /** GH-009: changes counted as a reader counts them (one change on two viewports is one), for the verdict and the check title. */
 export function readerCounts(report: ReviewReport, view: ReportView = viewOf(report)): { attention: number; intended: number } {
-  return { attention: groupFindings(view.primary).length, intended: groupFindings(view.secondary.filter((f) => f.classification === 'intended_change')).length };
+  return { attention: groupFindings(view.primary).length, intended: intendedGroups(view.secondary).length };
 }
 
 export function verdictSentence(report: ReviewReport, view: ReportView = viewOf(report)): string {
   const c = view.counts;
   // Counted as a reader counts them: one change seen on two viewports is one change.
   const attention = groupFindings(view.primary);
-  const intendedGroups = groupFindings(view.secondary.filter((f) => f.classification === 'intended_change'));
+  const intended = intendedGroups(view.secondary);
   const n = (cls: string) => attention.filter((g) => g.lead.classification === cls).length;
-  const described = intendedGroups.length ? ` The ${plural(intendedGroups.length, 'change')} it describes ${intendedGroups.length === 1 ? 'looks' : 'look'} as intended.` : '';
+  const described = intended.length ? ` The ${plural(intended.length, 'change')} it describes ${intended.length === 1 ? 'looks' : 'look'} as intended.` : '';
   if (report.conclusion === 'failure') {
     if (n('confirmed_regression') > 0)
       return `**❌ Regression:** ${plural(n('confirmed_regression'), 'confirmed regression')}${n('unintended_change') ? ` and ${plural(n('unintended_change'), 'unintended change')}` : ''}, serious enough to fail the check.${described}`;
@@ -319,7 +346,7 @@ export function verdictSentence(report: ReviewReport, view: ReportView = viewOf(
     ? ` ${capital(plural(informational, 'informational difference'))}, which ${informational === 1 ? "doesn't" : "don't"} affect the verdict, ${informational === 1 ? 'is' : 'are'} listed under Details.`
     : '';
   // GH-011: what the diff changes besides the pages is said here, so "nothing else" is never contradicted below.
-  const undeclared = undeclaredItems(report).length;
+  const undeclared = undeclaredCount(report);
   const alsoNote = undeclared
     ? ` The pull request also makes ${plural(undeclared, 'change')} its description doesn't mention; ${undeclared === 1 ? 'it is' : 'they are'} listed under “Also in this PR”.`
     : '';
@@ -328,7 +355,7 @@ export function verdictSentence(report: ReviewReport, view: ReportView = viewOf(
   }
   const nothingElse = informational ? 'nothing else needs a look' : `nothing else changed on the ${plural(compared, 'page view')} compared`;
   if (c.intended_change > 0) {
-    const n = intendedGroups.length;
+    const n = intended.length;
     const which = n === 1 ? 'the change the pull request describes appears as described' : `the ${n} changes the pull request describes appear as described`;
     return `**✅ Looks as intended:** ${which}, and ${nothingElse}.${alsoNote}${minorNote}`;
   }
@@ -493,6 +520,7 @@ function linkedBy(f: Finding, described: string | null, caps: Caps): string {
   if (!l) return '';
   if (l.method === 'text') return !described && l.quote ? ` Its text appears in the pull request: ${md('“' + clipWords(plainAuthorText(l.quote), caps.text) + '”', caps.text * 2)}.` : '';
   if (l.method === 'consequence') return ' It moved by exactly the height of an intended addition, so it follows from it.';
+  if (l.method === 'aggregate') return ' It counts only the elements of an intended addition.';
   if (l.method === 'model') return ` ${modelName(l.proposer ?? 'A model')} matched it to the description, and Yomorai checked the quote.`;
   return '';
 }
@@ -520,11 +548,42 @@ function intendedSection(groups: readonly Group[], count: number, report: Review
   return ['### ● As intended', '', ...lines, ...tech].join('\n');
 }
 
-/** What the intent analysis found only in the diff: changes the title and description do not mention. */
-/** Changes only: "must remain unchanged" items and invariants are constraints the diff implies, not changes. */
+/**
+ * Older reports (no `undescribedChanges`, INTENT-010): what the intent analysis found only in the diff. Changes
+ * only: "must remain unchanged" items and invariants are constraints the diff implies, not changes.
+ */
 const undeclaredItems = (report: ReviewReport) => (report.intent?.items ?? []).filter((i) => i.basis === 'diff' && i.kind !== 'must_remain_unchanged' && i.kind !== 'invariant');
 
+/** GH-011, INTENT-010: how many changes the description doesn't mention, as "Also in this PR" lists them. */
+const undeclaredCount = (report: ReviewReport): number => report.intent?.undescribedChanges?.length ?? undeclaredItems(report).length;
+
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Deterministic text that names files (an undescribed change's summary), as a reader reads it: the prose made
+ * plain and escaped, every file path it names set in code, and the files it does not name listed after it.
+ */
+function withPaths(text: string, files: readonly string[], max: number): string {
+  const plain = plainAuthorText(text).trim();
+  const paths = [...new Set(files)].filter(Boolean).sort((a, b) => b.length - a.length);
+  const named = paths.length ? new RegExp(`(?<![\\w/.-])(${paths.map(escapeRegExp).join('|')})(?![\\w/-]|\\.\\w)`, 'g') : null;
+  const parts = named ? plain.split(named) : [plain];
+  // `split` with one capture group alternates prose (even indexes) and paths (odd indexes).
+  let out = parts.map((part, i) => (i % 2 === 1 ? code(part, 160) : md(humanize(part), max))).join('');
+  out = capital(out);
+  if (!/[.!?]$/.test(plain)) out += '.';
+  const unnamed = paths.filter((f) => !parts.some((part, i) => i % 2 === 1 && part === f));
+  return out + (unnamed.length ? ` (${unnamed.map((f) => code(f, 160)).join(', ')})` : '');
+}
+
 function undeclaredSection(report: ReviewReport, caps: Caps): string {
+  const changes = report.intent?.undescribedChanges;
+  // INTENT-010: the deterministic list, one line per area; older reports fall back to the diff's intent items.
+  if (changes) {
+    if (changes.length === 0) return '';
+    const row = (c: UndescribedChange) => `- ${withPaths(c.summary, c.files, caps.text)}`;
+    return ['### Also in this PR, not in the description', '', ...capped(changes, Math.max(caps.list, 3), row, 'items')].join('\n');
+  }
   const items = undeclaredItems(report);
   if (items.length === 0) return '';
   // The quoted file or text is set in code where the statement names it, so a path reads as a path.
@@ -642,6 +701,81 @@ function gapsLines(report: ReviewReport, caps: Caps): string[] {
   ];
 }
 
+/** Where an intent item came from in the author's own words; anything else (the diff) is Yomorai's inference. */
+const AUTHOR_BASIS = new Set<IntentItem['basis']>(['title', 'description', 'labels', 'configuration']);
+const isConstraint = (item: IntentItem): boolean => item.kind === 'must_remain_unchanged' || item.kind === 'invariant';
+
+/** Whether a text names a file: by its path, or by its file name when that is distinctive (has an extension). */
+function namesFile(text: string, file: string): boolean {
+  const base = file.split('/').at(-1) ?? file;
+  const has = (needle: string) => new RegExp(`(?<![\\w/.-])${escapeRegExp(needle.toLowerCase())}(?![\\w/-]|\\.\\w)`).test(text.toLowerCase());
+  return has(file) || (base.includes('.') && has(base));
+}
+
+/**
+ * GH-011: an intent item as the reader should read it. What the author stated keeps its kind ("Intended change: …").
+ * An item inferred from the diff is labelled as such, never as something the author intended, and is left out
+ * when "Also in this PR" already lists it as a change the description doesn't mention (null).
+ */
+function intentItemLine(item: IntentItem, report: ReviewReport, caps: Caps): string | null {
+  const kind = capital(INTENT_KIND_TEXT[item.kind] ?? md(item.kind, 40));
+  if (AUTHOR_BASIS.has(item.basis) || isConstraint(item)) return `- ${kind}: ${authored(item.statement, caps.text)}`;
+  const changes = report.intent?.undescribedChanges;
+  const text = plainAuthorText([item.quote ?? '', item.statement].join(' '));
+  const listed = changes ? changes.some((c) => c.files.some((f) => namesFile(text, f))) : undeclaredItems(report).includes(item);
+  return listed ? null : `- From the diff: ${authored(item.statement, caps.text)}`;
+}
+
+/** Words that carry no topic, left out when two questions are compared. */
+const FUNCTION_WORDS = new Set(
+  'a an and or but the to of in on at for as by with from into is are was were be been being it its this that these those there which what who whom whose how why when where should would could will can may might do does did has have had not no any some'.split(
+    ' ',
+  ),
+);
+/** A question's topic words: lowercased, file paths kept whole, function words dropped. */
+function topicWords(text: string): Set<string> {
+  const words = plainAuthorText(text)
+    .toLowerCase()
+    .match(/[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?/g);
+  return new Set((words ?? []).filter((w) => !FUNCTION_WORDS.has(w)));
+}
+
+/**
+ * GH-011, INTENT-011: a model's question is a duplicate of a deterministic one when both ask about the same
+ * undescribed files and at least this share of the shorter question's topic words occur in the other.
+ */
+export const QUESTION_OVERLAP = 0.5;
+
+/** Whether `question` (a model's) asks what `asked` (a deterministic question about `changes`) already asks. */
+export function duplicatesQuestion(question: string, asked: string, changes: readonly UndescribedChange[]): boolean {
+  const q = plainAuthorText(question);
+  const a = plainAuthorText(asked);
+  const sameFiles = changes.some((c) => c.files.some((f) => namesFile(q, f) && namesFile(a, f)));
+  if (!sameFiles) return false;
+  const qw = topicWords(q);
+  const aw = topicWords(a);
+  const shared = [...qw].filter((w) => aw.has(w)).length;
+  return shared / Math.max(1, Math.min(qw.size, aw.size)) >= QUESTION_OVERLAP;
+}
+
+/**
+ * INTENT-011: the uncertainty a pull request comment shows: reasons and questions for the author only (a report
+ * without `diagnostics` treats every entry as for the author), and no model question that repeats a
+ * deterministic one about the same undescribed files. `hidden` counts the reasons about Yomorai's own analysis.
+ */
+export function authorDiagnostics(intent: NonNullable<ReviewReport['intent']>): { reasons: string[]; questions: string[]; hidden: number } {
+  const all: readonly IntentDiagnostic[] | undefined = intent.uncertainty.diagnostics;
+  if (!all) return { reasons: intent.uncertainty.reasons, questions: intent.uncertainty.openQuestions ?? [], hidden: 0 };
+  const forAuthor = all.filter((d) => d.audience === 'author');
+  const asked = forAuthor.filter((d) => d.kind === 'question' && d.source === 'deterministic').map((d) => d.text);
+  const changes = intent.undescribedChanges ?? [];
+  return {
+    reasons: forAuthor.filter((d) => d.kind === 'reason').map((d) => d.text),
+    questions: forAuthor.filter((d) => d.kind === 'question' && (d.source === 'deterministic' || !asked.some((a) => duplicatesQuestion(d.text, a, changes)))).map((d) => d.text),
+    hidden: all.filter((d) => d.kind === 'reason' && d.audience === 'internal').length,
+  };
+}
+
 function intentLines(report: ReviewReport, caps: Caps): string[] {
   const intent = report.intent;
   const lines = ['#### What this PR intends', ''];
@@ -649,16 +783,25 @@ function intentLines(report: ReviewReport, caps: Caps): string[] {
   if (intent.summary.trim()) lines.push(authored(intent.summary, caps.text * 2), '');
   if (intent.items.length === 0) lines.push('No specific intent could be derived from the pull request.');
   // GH-011: intent items by what they are, without internal ids (findings quote the description instead).
-  lines.push(...capped(intent.items, caps.list, (item) => `- ${capital(INTENT_KIND_TEXT[item.kind] ?? md(item.kind, 40))}: ${authored(item.statement, caps.text)}`, 'intent items'));
+  const items = intent.items.map((item) => intentItemLine(item, report, caps)).filter((l): l is string => l !== null);
+  lines.push(...capped(items, caps.list, (l) => l, 'intent items'));
   if (intent.uncertainty.level !== 'low') {
     const level = intent.uncertainty.level === 'high' ? 'high' : 'medium';
+    const { reasons, questions, hidden } = authorDiagnostics(intent);
     lines.push('', `**◌ Uncertainty: ${level}**`);
-    lines.push(...capped(diagnostics(intent.uncertainty.reasons.map(plainAuthorText)), Math.max(caps.list, 1), (r) => `- ${authored(r, caps.text)}`, 'reasons'));
-    // GH-011: the analysis's own open questions are not addressed to the reader: they say what Yomorai couldn't determine.
-    const questions = intent.uncertainty.openQuestions ?? [];
+    lines.push(...capped(diagnostics(reasons.map(plainAuthorText)), Math.max(caps.list, 1), (r) => `- ${authored(r, caps.text)}`, 'reasons'));
+    // INTENT-011: what concerns only Yomorai's own analysis is counted here; the dashboard and the full report list it.
+    if (hidden) lines.push(`- ${capital(plural(hidden, 'reason'))} about Yomorai's own analysis ${hidden === 1 ? 'is' : 'are'} left out here; the full review lists ${hidden === 1 ? 'it' : 'them'}.`);
+    // GH-011: questions only the author can answer, put to the author; questions about the analysis are not shown.
     if (questions.length && Math.min(caps.list, 5) > 0) {
-      lines.push('', "What Yomorai couldn't determine from the pull request:", '');
-      lines.push(...capped(questions, Math.min(caps.list, 5), (q) => `- ${authored(q, caps.text)}`, 'questions'));
+      lines.push('', "What Yomorai couldn't determine from the pull request, for its author to answer:", '');
+      // A file the question names by its path reads as a path.
+      const files = (intent.undescribedChanges ?? []).flatMap((c) => c.files);
+      const question = (q: string) => {
+        const named = files.filter((f) => plainAuthorText(q).includes(f));
+        return named.length && plainAuthorText(q).length <= caps.text ? withPaths(q, named, caps.text) : authored(q, caps.text);
+      };
+      lines.push(...capped(questions, Math.min(caps.list, 5), (q) => `- ${question(q)}`, 'questions'));
     }
   }
   const suspicious = intent.suspiciousContent ?? [];
@@ -802,7 +945,7 @@ function compose(report: ReviewReport, given: CommentOptions, mode: Mode, limit:
   const view = viewOf(report);
   const hasDashboard = reviewLink(report.reviewId, opts) !== null;
   const attention = groupFindings(view.primary);
-  const intended = groupFindings(view.secondary.filter((f) => f.classification === 'intended_change'));
+  const intended = intendedGroups(view.secondary);
   const others = groupFindings(view.secondary.filter((f) => f.classification !== 'intended_change'));
   for (const caps of CAP_LEVELS) {
     const blocks = attention.map((g) => attentionBlock(g, report, opts, caps, mode));

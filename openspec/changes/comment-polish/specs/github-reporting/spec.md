@@ -39,11 +39,31 @@ ID GH-011. Text Yomorai writes to GitHub (the comment, every check run's title, 
 
 #### Scenario: The analysis's own questions
 - **WHEN** the intent analysis records open questions
-- **THEN** they appear only in Details, under "What Yomorai couldn't determine from the pull request"
+- **THEN** they appear only in Details, under "What Yomorai couldn't determine from the pull request, for its author to answer"
+
+#### Scenario: Diagnostics with an audience
+- **WHEN** the intent record marks uncertainty reasons and questions `internal` or `author` (INTENT-011)
+- **THEN** the comment and the check show only the author's, say how many reasons about Yomorai's own analysis are left out, and the dashboard, HTML and JSON reports keep every one
+
+#### Scenario: A model repeats the author question
+- **WHEN** a model's question asks about the same undescribed files as a deterministic author question and shares at least half of the shorter question's topic words with it
+- **THEN** only the deterministic question is shown
+
+#### Scenario: Undescribed changes listed
+- **WHEN** the intent record lists undescribed changes (INTENT-010)
+- **THEN** "Also in this PR, not in the description" has one line per entry, its file paths in code, and the verdict counts those entries; items derived from the diff are not listed there, and a report without the list falls back to them
+
+#### Scenario: Items Yomorai inferred
+- **WHEN** an intent item comes from the diff rather than the author's text
+- **THEN** "What this PR intends" labels it "From the diff", never "Intended change", and leaves it out when "Also in this PR" lists its files
+
+#### Scenario: The DOM count of an intended addition
+- **WHEN** a DOM count is intended as the aggregate of an intended addition (CLASS-021)
+- **THEN** it has no line of its own and is not counted as a separate described change; its findings are listed with the addition's evidence as "DOM count", and a count whose addition is not among the intended changes says "It counts only the elements of an intended addition"
 
 #### Scenario: The live trial
 - **WHEN** the report of the live 0.0.4 trial is rendered
-- **THEN** the comment and the check run pass the hygiene check, which finds every problem in the comment 0.0.4 posted
+- **THEN** the comment and the check run pass the hygiene check, which finds every problem in the comment 0.0.4 posted; so does the same pull request reviewed by the engine as it is now
 
 #### Scenario: Every check text
 - **WHEN** a check is written for a waiting, queued, running, failed, cancelled, superseded, budget-exhausted, not-reviewed, unconfigured or misconfigured commit

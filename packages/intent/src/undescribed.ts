@@ -1,7 +1,7 @@
 /**
  * Changes the pull request makes that its title, description and labels do not mention (INTENT-010).
  *
- * Deterministic: a changed file is described when the author's own text names it (a word of its file name, of
+ * Deterministic: a changed file is described when the author's own text names it (its path, a word of its file name, of
  * the component it defines, of a class or id its changed style rules select, or of a package.json script it
  * changes), names a route it reaches, or, for a stylesheet, when a component changed with it is described (the
  * diff's expected visual change follows the described change). Every other changed file that can reach the
@@ -234,7 +234,9 @@ export function undescribedChanges(pr: PullRequestInfo, impact: ImpactAnalysis):
     if (e.pkg) for (const s of [...e.pkg.scripts, ...e.pkg.dependencies]) words.push(...fileNameWords(s));
     return words;
   };
-  const describedByText = (e: ChangedEntry): boolean => named(ownWords(e)) || routesOf(e.path).some((r) => mentions(lower, r));
+  // A path the author writes out names the file, however generic its words ("src/styles/base.css").
+  const namesPath = (path: string): boolean => new RegExp(`(?<![\\w/.-])${path.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-]|\\.\\w)`).test(lower);
+  const describedByText = (e: ChangedEntry): boolean => namesPath(e.path) || named(ownWords(e)) || routesOf(e.path).some((r) => mentions(lower, r));
   const described = new Set(entries.filter(describedByText).map((e) => e.path));
   // The diff's expected visual change of a stylesheet (or of design tokens) follows the components changed with
   // it: when one of them is described, so is the stylesheet.

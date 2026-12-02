@@ -60,13 +60,12 @@ Production's commit is unknown, so differences in parts this pull request doesn'
 Adds a "Free while in beta" note under the hero heading.
 
 - Expected visual change: A note "Free while in beta — every feature, no card" appears under the hero heading.
-- Intended change: Adds scripts/build\-id.mjs, which writes the commit SHA to /build\-id at build time.
 
 **◌ Uncertainty: medium**
 - Application files changed but no route could be linked to them.
 - No route is reached by the changed files.
 
-What Yomorai couldn't determine from the pull request:
+What Yomorai couldn't determine from the pull request, for its author to answer:
 
 - Is the build\-id script meant to ship with this change?
 

@@ -22,3 +22,11 @@
 - [x] 3.2 The live trial reconstructed (`verification/acceptance/tidru-trial.ts`); it, the landing showcase and synthetic reviews pass, with every check text (GH-011).
 - [x] 3.3 A contract test of what the publisher sends to GitHub (GH-011).
 - [x] 3.4 Re-render the landing evidence and `fixtures/trial-comment.md` (GH-011).
+
+## 4. Intent precision in the comment (GH-011, INTENT-010, INTENT-011, CLASS-021)
+
+- [x] 4.1 "Also in this PR" from `undescribedChanges`, paths in code; the verdict counts its entries; diff items only for older reports (GH-011, INTENT-010).
+- [x] 4.2 Uncertainty from `diagnostics`: internal entries left out of the comment and counted, model questions that repeat a deterministic author question dropped, questions put to the author; HTML, JSON and the dashboard unchanged (GH-011, INTENT-011).
+- [x] 4.3 Aggregate DOM counts folded into their addition's line and evidence; "It counts only the elements of an intended addition" otherwise (GH-011, CLASS-021).
+- [x] 4.4 Inferred intent items labelled "From the diff", or left out when "Also in this PR" lists them (GH-011).
+- [x] 4.5 The live trial through the engine passes the hygiene check, kept as `fixtures/tidru-engine-comment.md` (GH-011).

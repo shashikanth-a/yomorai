@@ -2,7 +2,7 @@
 
 ## 1. Intent
 
-- [x] 1.1 `undescribedChanges` on the intent record: coverage by the author's text, a route it reaches, or (stylesheets) a described component changed with it; areas; files a changed script runs; documentation and tests left out (INTENT-010).
+- [x] 1.1 `undescribedChanges` on the intent record: coverage by the author's text (a path written out covers its file), a route it reaches, or (stylesheets) a described component changed with it; areas; files a changed script runs; documentation and tests left out (INTENT-010).
 - [x] 1.2 `uncertainty.diagnostics` with audience and source; deterministic diagnostics as sentences; model diagnostics about the analysis marked internal; one author question per undescribed area (INTENT-011).
 
 ## 2. Classification

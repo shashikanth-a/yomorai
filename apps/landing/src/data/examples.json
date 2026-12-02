@@ -5,7 +5,7 @@
    "number": 104,
    "title": "Use icon for dialog close button"
   },
-  "reviewId": "rev_1m8wf298035b9rwbnmn",
+  "reviewId": "rev_1m8wg3t0q81b9vn0kce",
   "id": "F-003",
   "category": "accessibility",
   "kind": "axe_violation",
@@ -39,7 +39,7 @@
    "number": 104,
    "title": "Use icon for dialog close button"
   },
-  "reviewId": "rev_1m8wf298035b9rwbnmn",
+  "reviewId": "rev_1m8wg3t0q81b9vn0kce",
   "id": "F-001",
   "category": "visual",
   "kind": "colour_change",
@@ -80,7 +80,7 @@
    "number": 104,
    "title": "Use icon for dialog close button"
   },
-  "reviewId": "rev_1m8wf298035b9rwbnmn",
+  "reviewId": "rev_1m8wg3t0q81b9vn0kce",
   "id": "F-008",
   "category": "dom",
   "kind": "structure_change",
@@ -113,8 +113,8 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8wf2f1fh4k002tkwt",
-  "id": "F-015",
+  "reviewId": "rev_1m8wg407n2adbjeygts",
+  "id": "F-016",
   "category": "functional",
   "kind": "broken_modal",
   "classification": "confirmed_regression",
@@ -147,7 +147,7 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8wf2f1fh4k002tkwt",
+  "reviewId": "rev_1m8wg407n2adbjeygts",
   "id": "F-002",
   "category": "visual",
   "kind": "missing_element",
@@ -183,7 +183,7 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8wf2f1fh4k002tkwt",
+  "reviewId": "rev_1m8wg407n2adbjeygts",
   "id": "F-003",
   "category": "dom",
   "kind": "missing_control",
@@ -219,8 +219,8 @@
    "number": 103,
    "title": "Refactor filters dialog state"
   },
-  "reviewId": "rev_1m8wf2f1fh4k002tkwt",
-  "id": "F-011",
+  "reviewId": "rev_1m8wg407n2adbjeygts",
+  "id": "F-012",
   "category": "accessibility",
   "kind": "focus_stop_removed",
   "classification": "unintended_change",
@@ -250,8 +250,8 @@
    "number": 106,
    "title": "Show recently viewed products"
   },
-  "reviewId": "rev_1m8wf2n7dx6fbt0ywt1",
-  "id": "F-002",
+  "reviewId": "rev_1m8wg46gvnt9t8j51yv",
+  "id": "F-001",
   "category": "runtime",
   "kind": "introduced_console_error",
   "classification": "confirmed_regression",
@@ -284,8 +284,8 @@
    "number": 106,
    "title": "Show recently viewed products"
   },
-  "reviewId": "rev_1m8wf2n7dx6fbt0ywt1",
-  "id": "F-001",
+  "reviewId": "rev_1m8wg46gvnt9t8j51yv",
+  "id": "F-004",
   "category": "dom",
   "kind": "text_change",
   "classification": "environmental_difference",
@@ -293,11 +293,11 @@
   "confidence": 0.9,
   "route": "/products",
   "viewport": "desktop-1440",
-  "scenarioId": "sc-visit-products-desktop-1440",
-  "checkpoint": "final",
+  "scenarioId": "sc-control-products-open-filters-desktop-1440",
+  "checkpoint": "activated",
   "intentRef": "none",
-  "summary": "Text of [data-testid=\"now\"] changed from \"22:47:50\" to \"22:47:49\"",
-  "explanation": "Text of [data-testid=\"now\"] changed from \"22:47:50\" to \"22:47:49\"",
+  "summary": "Text of [data-testid=\"now\"] changed from \"23:06:11\" to \"23:06:09\"",
+  "explanation": "Text of [data-testid=\"now\"] changed from \"23:06:11\" to \"23:06:09\"",
   "recommendedAction": "No action needed; this difference does not come from the pull request.",
   "region": {
    "x": 1261.3,
@@ -313,8 +313,8 @@
   ],
   "proposed": null,
   "evidence": {
-   "production": 1,
-   "preview": 1
+   "production": 3,
+   "preview": 3
   }
  }
 ]

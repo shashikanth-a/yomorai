@@ -1670,6 +1670,7 @@ requirements:
       - "2.2"
       - "2.3"
       - "3.1"
+      - "4.3"
   - id: GH-001
     title: Check run per reviewed SHA
     capability: github-reporting
@@ -1923,6 +1924,11 @@ requirements:
       - An informational difference under a green verdict
       - Routes not checked
       - The analysis's own questions
+      - Diagnostics with an audience
+      - A model repeats the author question
+      - Undescribed changes listed
+      - Items Yomorai inferred
+      - The DOM count of an intended addition
       - The live trial
       - Every check text
     methods:
@@ -1950,6 +1956,11 @@ requirements:
       - "3.2"
       - "3.3"
       - "3.4"
+      - "4.1"
+      - "4.2"
+      - "4.3"
+      - "4.4"
+      - "4.5"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -2131,13 +2142,14 @@ requirements:
     title: Undescribed changes
     capability: intent-analysis
     critical: false
-    statement: The intent record SHALL list, by area and with a summary, the changed files the title, description and labels do not cover. A file SHALL be covered when the author's text names a word of its file name, component, changed style selectors or changed package.json scripts or dependencies, or a route it reaches; a stylesheet also when a component changed with it is covered. Documentation and tests SHALL NOT be listed; model output SHALL NOT change the list.
+    statement: The intent record SHALL list, by area and with a summary, the changed files the title, description and labels do not cover. A file SHALL be covered when the author's text names its path, a word of its file name, component, changed style selectors or changed package.json scripts or dependencies, or a route it reaches; a stylesheet also when a component changed with it is covered. Documentation and tests SHALL NOT be listed; model output SHALL NOT change the list.
     spec: openspec/changes/intent-precision/specs/intent-analysis/spec.md
     acceptance:
       - A build script the description leaves out
       - A file the build script runs
       - A diff-derived item
       - A stylesheet changed with a described component
+      - A file named by its path
       - A model claims the change is described
     methods:
       - acceptance
@@ -2148,6 +2160,7 @@ requirements:
     tasks:
       - "1.1"
       - "3.1"
+      - "4.1"
   - id: INTENT-011
     title: Audience of uncertainty diagnostics
     capability: intent-analysis
@@ -2166,6 +2179,7 @@ requirements:
     tasks:
       - "1.2"
       - "3.1"
+      - "4.2"
   - id: LAND-001
     title: Content coverage
     capability: landing-site
