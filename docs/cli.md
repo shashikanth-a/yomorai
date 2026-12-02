@@ -272,6 +272,7 @@ another Playwright version, which Yomorai then cannot launch.
 | `GITHUB_TOKEN`, `GITHUB_API_URL` | Reading a pull request for `review --pr` |
 | `DEEPSEEK_API_KEY`, `MODEL_API_KEY`, `CLOUDFLARE_API_TOKEN` with `CLOUDFLARE_ACCOUNT_ID`, or the name in `apiKeySecret` | Model keys |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`, or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` | Trace destination for `--trace` |
+| `LANGFUSE_SAMPLE_RATE`, `YOMORAI_TRACE_CONTENT` | Share of reviews traced (0 to 1, default 1) and trace content (`full`, `metadata` or `none`) for `--trace`; shown by `doctor` ([observability](observability.md#limits-sampling-and-content)) |
 | `XDG_CONFIG_HOME`, `HOME` | Location of `yomorai/credentials.json` |
 | `TLA_TOOLS_JAR` | Path of the TLA+ tools for the contributor check in `doctor` |
 

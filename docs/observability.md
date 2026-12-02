@@ -84,6 +84,48 @@ or `none` only the score's name, value and identifiers are sent, never a
 comment.
 - An export failure is logged (`trace_export_failed`) and never fails a review.
 
+### Limits: sampling and content
+
+Two settings decide how much leaves, for the whole deployment (Worker `vars`)
+or the CLI (shell environment). They apply to the Langfuse exporter, the OTLP
+exporter and scores alike.
+
+| Variable | Values | Meaning |
+|---|---|---|
+| `LANGFUSE_SAMPLE_RATE` | `0` to `1`, default `1` | Share of reviews exported. The decision is a hash of the review's trace id, so a review is exported whole (every span and every score, from every durable step) or not at all. `0.1` exports about one review in ten. The name is the Langfuse SDKs' own variable. |
+| `YOMORAI_TRACE_CONTENT` | `full` (default), `metadata`, `none` | What a trace carries. `full`: the redacted observations described above. `metadata`: fixed-vocabulary span names, timings, levels, model ids and parameters, token counts, cost, verdicts, classification labels and error codes; no prompt, completion, page or pull-request text. `none`: nothing is exported, spans or scores, even with keys set. |
+
+Under `metadata` each span is rebuilt from an allowlist of fields
+(`METADATA_FIELDS` in `packages/telemetry/src/limits.ts`). Nothing is removed
+by a denylist, so a new field stays out until it is added to the list. A
+string survives only in an allowlisted field and only as a label: no
+whitespace, at most 80 characters. A generation keeps its model, parameters,
+usage and cost, never its input or output. A status message keeps only its
+leading error code, and a score loses its comment. Span names are replaced
+by a fixed vocabulary derived from structured fields, never from the original
+name: `review`, `stage:<stage>`, `generation:<call site>`, `tool:browser`,
+`tool:lighthouse`, `guardrail:gate`, or the bare observation type. Scenario
+names and routes are therefore not exported. A scenario id, which embeds slugs
+of its route and of the control it exercises, is exported as an opaque hash
+salted with the trace id. It still pairs a scenario's preview and production
+runs within one review. This is narrower than
+the repository's `models.retention`: with `full` retention and `metadata`
+content, prompts are kept in your deployment's evidence but not exported.
+
+An invalid value never stops a review. An invalid sample rate counts as `1`,
+the behaviour before these settings existed, so nothing is lost silently. An
+unknown content level counts as `metadata`, the safer side. Either way
+`yomorai doctor` reports an error, the Worker logs `trace_setting_invalid`, and
+`/healthz/deep` fails its `trace export` check. `doctor`, `/healthz/deep` and
+the deployment's tracing capability show the effective values, for example
+`sample rate 0.25, content metadata`.
+
+Set these on the sending side. Yomorai cannot read your destination's
+settings, and the destination cannot un-send what it received. Retention (how
+long traces are kept) and spend alerts are set in the destination: for
+Langfuse, in the project's data-retention settings and the organisation's
+billing and usage alerts.
+
 ### Turning it on
 
 Set either the Langfuse variables or a generic OTLP endpoint. Values below are
@@ -95,12 +137,14 @@ placeholders.
 | `LANGFUSE_BASE_URL` | e.g. `https://us.cloud.langfuse.com`; default `https://cloud.langfuse.com`. Spans go to `<base>/api/public/otel/v1/traces` with basic authentication. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full OTLP/HTTP traces URL of any backend, e.g. `https://collector.example.com/v1/traces` |
 | `OTEL_EXPORTER_OTLP_HEADERS` | `name=value` pairs, comma-separated, sent with each export |
+| `LANGFUSE_SAMPLE_RATE`, `YOMORAI_TRACE_CONTENT` | [Limits](#limits-sampling-and-content); default every review, full content |
 
 - **Deployment:** the keys and headers are Worker secrets (`wrangler secret
-  put LANGFUSE_SECRET_KEY` …), the base URL and endpoint are `vars` in
-  `wrangler.jsonc`. With none set, nothing is exported.
+  put LANGFUSE_SECRET_KEY` …), the base URL, endpoint, sample rate and
+  content level are `vars` in `wrangler.jsonc`. With none set, nothing is exported.
 - **CLI:** export the variables in your shell and pass `--trace` to
-  `yomorai review`. `yomorai doctor` checks that the destination is reachable.
+  `yomorai review`. `yomorai doctor` checks that the destination is reachable
+  and shows the effective sample rate and content level.
 - **Sample-application script:** `pnpm tsx scripts/review-variant.ts <variant> --trace`
   reads the same variables from the environment or a `.env` file in the
   repository root; `pnpm tsx scripts/trace-smoke.ts` sends one small test trace.

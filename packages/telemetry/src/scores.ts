@@ -3,7 +3,11 @@
  * inconclusive rate, schema validity, judge scores, human verdicts) to their trace in the tracing backend.
  * Under the retention policy `metadata_only` (or `none`) only the score's name, value and identifiers are
  * exported: never a comment, which could carry prompt or reply text.
+ *
+ * The deployment's limits (LIFE-016, LIFE-017, LIFE-018) apply as well: a review not sampled sends no
+ * score, `YOMORAI_TRACE_CONTENT=metadata` drops every comment, and `none` sends nothing.
  */
+import { limitScoreExporter, traceLimitsFromEnv } from './limits.ts';
 
 export interface Score {
   name: string;
@@ -65,10 +69,13 @@ export function langfuseScoreExporter(o: { publicKey: string; secretKey: string;
 /** A score exporter from environment-style settings; null when Langfuse is not configured. */
 export function scoreExporterFromEnv(env: Record<string, string | undefined>, f?: typeof fetch): ScoreExporter | null {
   if (!env.LANGFUSE_PUBLIC_KEY || !env.LANGFUSE_SECRET_KEY) return null;
-  return langfuseScoreExporter({
-    publicKey: env.LANGFUSE_PUBLIC_KEY,
-    secretKey: env.LANGFUSE_SECRET_KEY,
-    baseUrl: env.LANGFUSE_BASE_URL ?? env.LANGFUSE_HOST ?? 'https://cloud.langfuse.com',
-    ...(f ? { fetch: f } : {}),
-  });
+  return limitScoreExporter(
+    langfuseScoreExporter({
+      publicKey: env.LANGFUSE_PUBLIC_KEY,
+      secretKey: env.LANGFUSE_SECRET_KEY,
+      baseUrl: env.LANGFUSE_BASE_URL ?? env.LANGFUSE_HOST ?? 'https://cloud.langfuse.com',
+      ...(f ? { fetch: f } : {}),
+    }),
+    traceLimitsFromEnv(env),
+  );
 }

@@ -83,6 +83,10 @@
     // Trace destinations (LIFE-012). Empty: nothing is exported.
     "LANGFUSE_BASE_URL": "",
     "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "",
+    // Share of reviews exported, 0 to 1, decided per review (LIFE-016). Empty: 1, every review.
+    "LANGFUSE_SAMPLE_RATE": "",
+    // full | metadata | none (LIFE-017, LIFE-018). Empty: full. metadata sends no prompt, completion, page or PR text.
+    "YOMORAI_TRACE_CONTENT": "",
     // Label stored with each encrypted authentication profile; change it when you rotate YOMORAI_PROFILE_KEY.
     "YOMORAI_PROFILE_KEY_VERSION": "v1"
   }

@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 227
+count: 230
 critical: 82
 requirements:
   - id: AUDIT-001
@@ -3446,6 +3446,78 @@ requirements:
         ref: must be killed
     tasks:
       - "9.1"
+      - "17.1"
+  - id: LIFE-016
+    title: Trace sampling per review
+    capability: review-lifecycle
+    critical: false
+    statement: "`LANGFUSE_SAMPLE_RATE` (0 to 1, default 1) SHALL set the share of reviews exported; the others SHALL send no span and no score. The decision SHALL be a deterministic function of the review's trace id, so one review's spans and scores are all sent or all dropped in every invocation, and SHALL apply to Langfuse, OTLP and score export alike. An invalid value SHALL be treated as 1 and reported. `doctor` and the deployment SHALL show the effective rate."
+    spec: openspec/changes/trace-limits/specs/review-lifecycle/spec.md
+    acceptance:
+      - Half of the reviews
+      - Invalid rate
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-016]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "2.1"
+      - "2.2"
+      - "3.1"
+      - "3.2"
+      - "3.3"
+      - "17.1"
+  - id: LIFE-017
+    title: Trace content level
+    capability: review-lifecycle
+    critical: false
+    statement: "`YOMORAI_TRACE_CONTENT` SHALL select what a trace carries: `full` (default) the redacted observations of LIFE-012; `metadata` only allowlisted fields (timings, model ids and parameters, token counts, cost, verdicts, labels, error codes) under fixed-vocabulary span names, with no prompt, completion, page or pull-request text in any field or name, and no score comment. An unknown value SHALL be treated as `metadata` and reported. `doctor` and the deployment SHALL show the level."
+    spec: openspec/changes/trace-limits/specs/review-lifecycle/spec.md
+    acceptance:
+      - Metadata only
+      - Text in an allowlisted field
+      - Scenario names and routes
+      - Unknown level
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-017]"
+    tasks:
+      - "1.1"
+      - "1.3"
+      - "2.1"
+      - "2.2"
+      - "3.1"
+      - "3.2"
+      - "3.3"
+      - "17.1"
+  - id: LIFE-018
+    title: Trace export off
+    capability: review-lifecycle
+    critical: false
+    statement: When `YOMORAI_TRACE_CONTENT` is `none`, nothing SHALL be exported, neither spans nor scores, whatever destination is configured, and `doctor` and the deployment SHALL say that export is off.
+    spec: openspec/changes/trace-limits/specs/review-lifecycle/spec.md
+    acceptance:
+      - Keys kept, export off
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-018]"
+    tasks:
+      - "1.4"
+      - "2.1"
+      - "2.2"
+      - "3.1"
+      - "3.2"
+      - "3.3"
       - "17.1"
   - id: LIFE-019
     title: A finished review can be run again

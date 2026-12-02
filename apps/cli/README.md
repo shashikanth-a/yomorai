@@ -80,6 +80,7 @@ Authentication profiles are not used by local reviews from the command line.
 | `GITHUB_TOKEN` | Reading a pull request for `review --pr`. `GITHUB_API_URL` selects another API base. |
 | Model keys | The secret named by `apiKeySecret` of each model role; defaults `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN` (with `CLOUDFLARE_ACCOUNT_ID`), `MODEL_API_KEY`. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` | Trace destination for `--trace`; checked by `doctor`. |
+| `LANGFUSE_SAMPLE_RATE`, `YOMORAI_TRACE_CONTENT` | Share of reviews traced (0 to 1, default 1) and trace content (`full`, `metadata` or `none`); shown by `doctor`, which fails on an invalid value. |
 | `XDG_CONFIG_HOME`, `HOME` | Location of `yomorai/credentials.json`. |
 | `TLA_TOOLS_JAR` | Optional path of the TLA+ tools for the contributor check in `doctor`. |
 

@@ -19,7 +19,7 @@ import { RepoConfig, YomoraiError, type CommentImageRef, type ErrorCode, type Mo
 import { discoverDeployment } from '@yomorai/deployments';
 import { createRedactor } from '@yomorai/security';
 import { putVerified, readVerified } from '@yomorai/storage';
-import { createTracer, exporterFromEnv, Metrics, scoreExporterFromEnv, type Logger } from '@yomorai/telemetry';
+import { createTracer, exporterFromEnv, Metrics, scoreExporterFromEnv, traceLimitsFromEnv, type Logger } from '@yomorai/telemetry';
 import { createTestGenerator } from '@yomorai/testgen';
 import { configurationFailure, CREDENTIALS_NOT_SET } from './app-credentials.ts';
 import { effectiveConfig } from './repo-config.ts';
@@ -359,6 +359,8 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
   const ids = p.ids ?? randomIds;
   const redactor = createRedactor(p.secretValues);
   const exporter = exporterFromEnv(p.settings, p.fetch);
+  // LIFE-016, LIFE-017: an invalid sampling or content setting falls back (documented) and is logged.
+  for (const problem of traceLimitsFromEnv(p.settings).problems) p.logger.warn('trace_setting_invalid', { detail: problem });
   const tracer = createTracer({
     exporter,
     redact: (text) => redactor.redact(text),

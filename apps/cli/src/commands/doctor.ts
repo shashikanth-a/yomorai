@@ -3,6 +3,7 @@ import type { Command } from 'commander';
 import { probeRole, providerForRole, resolveProfile, withPlanDefaults } from '@yomorai/ai';
 import { modelPrice, priceBook } from '@yomorai/core';
 import { CallSite, modelForCallSite, modelProfileWarnings } from '@yomorai/schemas';
+import { describeTraceLimits, traceLimitsFromEnv } from '@yomorai/telemetry';
 import type { RepoConfig } from '@yomorai/schemas';
 import { CliExit, EXIT, errorMessage } from '../io.ts';
 import { envSecrets } from '../local.ts';
@@ -144,7 +145,11 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
   // Trace destination, when one is configured.
   const traceUrl =
     io.env.LANGFUSE_PUBLIC_KEY && io.env.LANGFUSE_SECRET_KEY ? (io.env.LANGFUSE_BASE_URL ?? io.env.LANGFUSE_HOST ?? 'https://cloud.langfuse.com') : io.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+  // LIFE-016, LIFE-017, LIFE-018: the effective sample rate and content level; an invalid value is an error.
+  const limits = traceLimitsFromEnv(io.env);
+  add('tracing:limits', limits.problems.length ? 'fail' : 'pass', describeTraceLimits(limits) + (limits.problems.length ? '; ' + limits.problems.join('; ') : ''));
   if (!traceUrl) add('tracing', 'pass', 'no trace destination is configured; tracing is off');
+  else if (limits.content === 'none') add('tracing', 'pass', 'YOMORAI_TRACE_CONTENT is none; nothing is exported');
   else {
     let origin = traceUrl;
     try {
