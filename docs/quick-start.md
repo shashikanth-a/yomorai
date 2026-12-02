@@ -137,7 +137,7 @@ yomorai audit verify
 ```
 
 ```
-Review rev_1m8nhjy2ydhb3v493a6 · local/review#0 @ b54fd73a6534
+Review rev_1m8nhjy2ydhb3v493a6 · shashikanth-a/yomorai @ b54fd73a6534
 State: succeeded
 Conclusion: failure
 Findings: 5 environmental_difference, 12 inconclusive, 2 confirmed_regression

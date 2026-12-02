@@ -3,6 +3,7 @@ import type { Command } from 'commander';
 import { nothingCompared, TERMINAL_STATES, YomoraiError, type Finding, type ReviewEvent, type ReviewReport } from '@yomorai/schemas';
 import { CliExit, EXIT } from '../io.ts';
 import { loadReporting } from '../optional.ts';
+import { readGit } from '../git.ts';
 import { failingFindings, list, parseScope, runLocalReview, type StageEvent } from '../local.ts';
 import { abs, assertRepository, dataDirFor, findConfigFile, readConfigFile, readProject } from '../project.ts';
 import { resolveRemote } from '../remote.ts';
@@ -80,7 +81,9 @@ async function localReview({ io, out }: Ctx, flags: ReviewFlags): Promise<number
   if (!flags.production || !flags.preview) throw new YomoraiError('invalid_input', 'A local review needs --production <url> and --preview <url>.');
   const configPath = findConfigFile(io, flags.config);
   const loaded = configPath ? await readConfigFile(configPath) : null;
-  const repository = flags.repo ? assertRepository(flags.repo) : readProject(io).repository;
+  // CLI-010: named after the repository, branch and head commit git reports, not `local/review` and `#0`.
+  const git = await readGit(io.cwd);
+  const repository = flags.repo ? assertRepository(flags.repo) : (readProject(io).repository ?? (git.repositoryFrom === 'remote' ? git.repository : undefined));
   const pr = prNumber(flags.pr);
   const onStage = (e: StageEvent) => out.err('[' + e.stage + '] ' + e.status + (e.errorCode ? ' ' + e.errorCode : '') + (e.message ? ' - ' + e.message : ''));
   const result = await runLocalReview({
@@ -89,6 +92,7 @@ async function localReview({ io, out }: Ctx, flags: ReviewFlags): Promise<number
     previewUrl: flags.preview,
     loaded,
     ...(repository ? { repository } : {}),
+    git,
     dataDir: dataDirFor(io, flags.dataDir),
     ...(pr !== undefined ? { prNumber: pr } : {}),
     scope: { categories: list(flags.categories), routes: list(flags.routes), viewports: list(flags.viewports) },
@@ -110,6 +114,8 @@ async function localReview({ io, out }: Ctx, flags: ReviewFlags): Promise<number
       mode: 'local',
       reviewId: result.reviewId,
       repository: result.repository,
+      branch: git.branch,
+      commit: { author: git.author, subject: git.subject },
       status: result.status,
       state: result.review?.state ?? null,
       exitCode,
@@ -144,6 +150,9 @@ async function localReview({ io, out }: Ctx, flags: ReviewFlags): Promise<number
     );
     return exitCode;
   }
+  // CLI-010: what was reviewed, as git names it.
+  const named = [git.branch, git.subject].filter(Boolean).join(': ');
+  if (named) out.out(result.repository + ' · ' + named + (git.author ? ' · by ' + git.author : ''));
   if (result.report) out.out(await reportText(result.report));
   out.out('');
   out.out(

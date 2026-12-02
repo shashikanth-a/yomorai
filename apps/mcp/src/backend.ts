@@ -15,6 +15,7 @@ import {
 } from '@yomorai/schemas';
 import type { Io } from '../../cli/src/io.ts';
 import { failingFindings, httpUrl, openLocalState, requireReview, runLocalReview, type LocalReviewResult } from '../../cli/src/local.ts';
+import { readGit } from '../../cli/src/git.ts';
 import { dataDirFor, findConfigFile, readConfigFile, readProject } from '../../cli/src/project.ts';
 import { RemoteClient } from '../../cli/src/remote.ts';
 import { invalidInput } from './errors.ts';
@@ -92,12 +93,15 @@ export async function runLocal(io: BackendIo, dataDir: string, input: LocalRunIn
   const configPath = findConfigFile(io);
   const loaded = configPath ? await readConfigFile(configPath) : null;
   const repository = input.repository ?? readProject(io).repository;
+  // CLI-010: named after the repository, branch and head commit git reports in the working directory.
+  const git = await readGit(io.cwd);
   return runLocalReview({
     io,
     productionUrl: input.productionUrl,
     previewUrl: input.previewUrl,
     loaded,
-    ...(repository ? { repository } : {}),
+    ...(repository ? { repository } : git.repositoryFrom === 'remote' ? { repository: git.repository } : {}),
+    git,
     dataDir,
     ...(input.prNumber !== undefined ? { prNumber: input.prNumber } : {}),
     scope: input.scope,

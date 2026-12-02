@@ -431,12 +431,15 @@ export function createApi(host: ApiHost, options: ApiOptions = {}): Hono<Vars> {
       for (const f of report.findings) findings[f.classification]++;
     }
     const pr = withTitle ? await pullRequest(a.repository, review.target.prNumber) : null;
+    // CLI-010: a local review has no pull request; its branch and commit subject name it instead.
+    const source = host.reviewSource ? await host.reviewSource(review) : null;
     const selfApproval = config?.config.trust.allowSelfApproval ?? false;
     return {
       id: review.id,
       repository: review.target.repository,
       prNumber: review.target.prNumber,
-      prTitle: pr?.title ?? null,
+      prTitle: pr?.title || source?.subject || null,
+      branch: source?.branch ?? null,
       author: review.author,
       headSha: review.target.headSha,
       baseSha: review.target.baseSha,

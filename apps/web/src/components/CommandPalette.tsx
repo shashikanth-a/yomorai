@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import type { Page, ReviewSummary } from '@yomorai/schemas';
 import { useMe } from '../api/queries.ts';
-import { sha7 } from '../lib/format.ts';
+import { prHeading, prLabel, sha7 } from '../lib/format.ts';
 import { currentTheme, setTheme } from '../lib/theme.ts';
 import { SETTINGS_SECTIONS } from '../screens/settings/sections.ts';
 
@@ -68,7 +68,7 @@ export function CommandPalette({ open, onClose, repository }: { open: boolean; o
               out.push({
                 id: review.id,
                 group: 'Reviews',
-                title: '#' + review.prNumber + ' ' + (review.prTitle || 'Pull request'),
+                title: prLabel(review) + ' ' + prHeading(review),
                 hint: sha7(review.headSha),
                 run: go(base + '/reviews/' + review.id),
               });

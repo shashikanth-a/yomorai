@@ -169,7 +169,18 @@ yomorai review --production <url> --preview <url> [flags]
 | `--no-models` | Call no model. Otherwise configured models are used when their API keys are in the environment; a model whose key is missing is skipped and noted. |
 | `--html <file>` | Also write the report as HTML. |
 | `--trace` | Export a trace to the destination configured in the environment ([Observability](observability.md)). |
-| `--json` | One JSON document: `reviewId`, `status`, `exitCode`, `failedStage`, `conclusion`, `partial`, `partialReasons`, `failOn`, `categories`, `intent`, `findings`, `failingFindingIds`, `evidenceGaps`, `allowlisted`, `notes`, `costUsd`, `spend` (the review's spend view). |
+| `--json` | One JSON document: `reviewId`, `repository`, `branch`, `commit` (`author`, `subject`), `status`, `exitCode`, `failedStage`, `conclusion`, `partial`, `partialReasons`, `failOn`, `categories`, `intent`, `findings`, `failingFindingIds`, `evidenceGaps`, `allowlisted`, `notes`, `costUsd`, `spend` (the review's spend view). |
+
+A local review is named after what git reports in the working directory: the
+repository from the `origin` remote (`owner/name`, from an https or ssh URL on
+GitHub or another host; without a remote, `local/<directory>`), the branch, and
+the head commit's subject and author. The dashboard and the reports show these
+where a pull request would show its number, title and author. `--repo` or the
+linked project's repository takes precedence over the remote. Git is only read;
+on a detached HEAD there is no branch, and before the first commit no subject
+or author. Reviews recorded by earlier versions under `local/review` stay
+readable: `yomorai serve` lists that repository read-only beside the current
+one, and `--repo local/review` reaches it from `spend` and `memory`.
 
 When the review finishes, its estimated cost is printed: the total, by
 category, by model and by stage, the price table and its date, and the

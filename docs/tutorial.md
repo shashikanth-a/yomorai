@@ -112,7 +112,7 @@ npx yomorai evidence export rev_1m8st45ed4ergnb191b --out review.tar
 ```
 
 ```
-Review rev_1m8st45ed4ergnb191b · local/review#0 @ 10592aff48d7
+Review rev_1m8st45ed4ergnb191b · your-org/your-site @ 10592aff48d7
 State: succeeded
 Conclusion: failure
 Findings: 4 environmental_difference, 12 inconclusive, 2 confirmed_regression

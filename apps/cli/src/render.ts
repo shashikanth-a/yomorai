@@ -33,8 +33,11 @@ export function countByClassification(findings: Finding[]): Record<string, numbe
   return counts;
 }
 
+/** CLI-010: `owner/name#7` for a pull request; a local review (number 0) has none, so just the repository. */
+const targetName = (target: { repository: string; prNumber: number }): string => target.repository + (target.prNumber > 0 ? '#' + target.prNumber : '');
+
 function fallbackText(report: ReviewReport): string {
-  const lines = ['Review ' + report.reviewId + ' · ' + report.target.repository + '#' + report.target.prNumber + ' · conclusion ' + report.conclusion + (report.partial ? ' (partial)' : '')];
+  const lines = ['Review ' + report.reviewId + ' · ' + targetName(report.target) + ' · conclusion ' + report.conclusion + (report.partial ? ' (partial)' : '')];
   lines.push(
     'Categories: ' +
       Object.entries(report.categories)
@@ -84,10 +87,7 @@ export async function reportHtml(report: ReviewReport): Promise<{ html: string; 
 }
 
 export function statusText(review: Review, report: ReviewReport | null, findings: Finding[]): string {
-  const lines = [
-    'Review ' + review.id + ' · ' + review.target.repository + '#' + review.target.prNumber + ' @ ' + review.target.headSha.slice(0, 12),
-    'State: ' + review.state + (review.partial ? ' (partial)' : ''),
-  ];
+  const lines = ['Review ' + review.id + ' · ' + targetName(review.target) + ' @ ' + review.target.headSha.slice(0, 12), 'State: ' + review.state + (review.partial ? ' (partial)' : '')];
   if (review.failure) lines.push('Failed' + (review.failure.stage ? ' at stage ' + review.failure.stage : '') + ': ' + review.failure.code + ' - ' + plain(review.failure.message, 300));
   if (review.cancelReason) lines.push('Cancelled: ' + plain(review.cancelReason));
   if (report) lines.push('Conclusion: ' + report.conclusion);

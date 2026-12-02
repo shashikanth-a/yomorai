@@ -5,7 +5,7 @@ import type { ApproveResponse, ReviewSummary } from '@yomorai/schemas';
 import { isApiFailure, sendJson } from '../api/client.ts';
 import { fetchReviews, keys } from '../api/queries.ts';
 import { Counts, Empty, ErrorPanel, PageHead, ReviewState, Sha, SkeletonRows } from '../components/ui.tsx';
-import { STATE_LABEL, age, pct, sha7, usd } from '../lib/format.ts';
+import { STATE_LABEL, age, pct, prHeading, prLabel, sha7, usd } from '../lib/format.ts';
 import { useRepoName, useRights } from '../lib/repo.ts';
 
 export function ApproveButton({ review, onDone, size = 'small' }: { review: Pick<ReviewSummary, 'id' | 'headSha' | 'canApprove' | 'state'>; onDone?: () => void; size?: 'small' | 'normal' }) {
@@ -184,9 +184,9 @@ export function ReviewList() {
                     <div className="pr-cell">
                       <Link to={'/' + repository + '/reviews/' + r.id}>
                         <span className="mono muted" style={{ marginRight: 8 }}>
-                          #{r.prNumber}
+                          {prLabel(r)}
                         </span>
-                        <span className="pr-title">{r.prTitle || 'Pull request #' + r.prNumber}</span>
+                        <span className="pr-title">{prHeading(r)}</span>
                       </Link>
                       <span className="pr-sub">by {r.author || 'unknown'}</span>
                     </div>

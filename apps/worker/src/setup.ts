@@ -204,8 +204,11 @@ form{margin:1.5rem 0;padding:1.25rem;border:1px solid var(--rule);border-radius:
 label{display:block;font-weight:500;margin:0 0 .35rem}
 .hint{display:block;font-size:.875rem;color:var(--muted);margin:-.15rem 0 .5rem}
 input[type=text],input[type=password]{width:100%;padding:.6rem .7rem;margin:0 0 1rem;border:1px solid var(--rule);border-radius:4px;background:var(--bg);color:var(--text);font:inherit}
+input:invalid{box-shadow:none}
+input:user-invalid,input[aria-invalid=true]{border-color:var(--signal)}
 button{padding:.6rem 1rem;border:0;border-radius:4px;background:var(--primary-bg);color:var(--primary-fg);font:inherit;font-weight:600;cursor:pointer}
 :focus-visible{outline:2px solid var(--signal);outline-offset:2px}
+input:focus-visible{outline-color:var(--text)}
 a{color:var(--text)}
 .error{color:var(--signal)} .ok{color:var(--ok)}
 `;
@@ -239,11 +242,17 @@ function page(status: number, title: string, body: string, extraHeaders: Record<
 
 const notFound = (): Response => new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 
+/**
+ * The token field is marked invalid only once there is something to say: after the browser refused a submit
+ * (`:user-invalid`) or when the server answered with a message. An empty field on first view is not an error.
+ */
 const tokenForm = (message = ''): string =>
-  (message ? '<p class="error" role="alert">' + escapeHtml(message) + '</p>' : '') +
+  (message ? '<p class="error" role="alert" id="token-error">' + escapeHtml(message) + '</p>' : '') +
   '<p>This deployment has no GitHub App yet. Enter the <code>SETUP_TOKEN</code> you set when you deployed it, then create the App on GitHub.</p>' +
   '<form method="post" action="/setup"><label for="token">Setup token</label>' +
-  '<input id="token" name="token" type="password" autocomplete="off" required minlength="64" maxlength="64" autofocus>' +
+  '<input id="token" name="token" type="password" autocomplete="off" required minlength="64" maxlength="64" autofocus' +
+  (message ? ' aria-invalid="true" aria-describedby="token-error"' : '') +
+  '>' +
   '<button type="submit">Continue</button></form>';
 
 function appForm(origin: string): string {

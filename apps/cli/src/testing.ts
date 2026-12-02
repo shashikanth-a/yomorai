@@ -66,6 +66,7 @@ export async function startFakeDeployment(opts: { token?: string; permission?: '
     repository: r.target.repository,
     prNumber: r.target.prNumber,
     prTitle: null,
+    branch: null,
     author: r.author,
     headSha: r.target.headSha,
     baseSha: r.target.baseSha,

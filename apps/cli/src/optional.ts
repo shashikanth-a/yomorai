@@ -85,7 +85,7 @@ export interface LocalServer {
   token: string;
   close(): Promise<void>;
 }
-export type StartLocalServer = (options: { engine: LocalEngine; port?: number; host?: string; token?: string; staticDir?: string }) => Promise<LocalServer>;
+export type StartLocalServer = (options: { engine: LocalEngine; port?: number; host?: string; token?: string; staticDir?: string; readOnlyRepositories?: string[] }) => Promise<LocalServer>;
 
 export async function loadLocalServer(): Promise<StartLocalServer | null> {
   const adapters = (await import('@yomorai/adapters-node')) as Record<string, unknown>;

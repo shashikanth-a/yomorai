@@ -7,7 +7,8 @@ import { acceptNoiseCandidate, rememberFinding, removeMemoryEntry, renewMemoryEn
 import { Classification, Severity, YomoraiError, type AuditInput, type Finding, type Review, type ReviewReport, type SpendView, type TestCandidate } from '@yomorai/schemas';
 import { exportReview, verifyExport, type ExportMismatch } from '@yomorai/storage';
 import { CliExit, EXIT } from '../io.ts';
-import { list, LOCAL_REPOSITORY, openLocalState, requireReview } from '../local.ts';
+import { localRepository } from '../git.ts';
+import { list, openLocalState, requireReview } from '../local.ts';
 import { loadTestGen } from '../optional.ts';
 import { abs, assertRepository, dataDirFor, readProject } from '../project.ts';
 import { resolveRemote } from '../remote.ts';
@@ -297,7 +298,7 @@ export function registerSpend(program: Command, ctx: Ctx): void {
       } else {
         view = await withLocal(ctx, flags, async (s) => {
           if (reviewId) return readSpendView(s.store, { kind: 'review', id: (await requireReview(s, reviewId)).id, period: null });
-          const repository = flags.repo ?? readProject(ctx.io).repository ?? LOCAL_REPOSITORY;
+          const repository = flags.repo ?? (await localRepository(ctx.io));
           return readSpendView(s.store, flags.installation ? { kind: 'installation', id: 'local', period } : { kind: 'repository', id: repository, period });
         });
       }
@@ -315,14 +316,15 @@ export function registerSpend(program: Command, ctx: Ctx): void {
  */
 export function registerMemory(program: Command, ctx: Ctx): void {
   const memory = program.command('memory').description('Remembered noise masks and accepted differences (maintainers only)');
-  const repoOf = (flags: { repo?: string }) => flags.repo ?? readProject(ctx.io).repository ?? LOCAL_REPOSITORY;
+  // CLI-010: the repository local reviews are recorded under; `--repo local/review` reaches older ones.
+  const repoOf = async (flags: { repo?: string }) => flags.repo ?? (await localRepository(ctx.io));
   const actor = () => ({ login: 'local:' + (ctx.io.env.USER ?? 'user'), maintainer: true });
   const now = () => Date.now();
   const show = (flags: CommonFlags, value: unknown, text: string) => (flags.json ? ctx.out.json(value) : ctx.out.out(text));
   remoteOptions(memory.command('list').description('List entries and proposed noise masks'))
     .option('--repo <owner/name>', 'repository')
     .action(async (flags: CommonFlags & { repo?: string }) => {
-      const repository = repoOf(flags);
+      const repository = await repoOf(flags);
       const result = flags.remote
         ? await resolveRemote(ctx.io, flags).memory(assertRepository(repository))
         : await withLocal(ctx, flags, async (s) => ({
@@ -346,7 +348,7 @@ export function registerMemory(program: Command, ctx: Ctx): void {
       if (flags.kind !== 'accepted_baseline' && flags.kind !== 'noise_mask') throw new YomoraiError('invalid_input', '--kind is accepted_baseline or noise_mask.');
       const days = flags.days ? Number(flags.days) : undefined;
       const entry = flags.remote
-        ? await resolveRemote(ctx.io, flags).remember(assertRepository(repoOf(flags)), { reviewId, findingId, kind: flags.kind, ...(days ? { days } : {}) })
+        ? await resolveRemote(ctx.io, flags).remember(assertRepository(await repoOf(flags)), { reviewId, findingId, kind: flags.kind, ...(days ? { days } : {}) })
         : await withLocal(ctx, flags, async (s) => {
             const review = await requireReview(s, reviewId);
             const finding = (await s.store.listFindings(review.id)).find((f) => f.id === findingId);
@@ -368,7 +370,7 @@ export function registerMemory(program: Command, ctx: Ctx): void {
     .option('--repo <owner/name>', 'repository')
     .action(async (candidateId: string, flags: CommonFlags & { days?: string; repo?: string }) => {
       const days = flags.days ? Number(flags.days) : undefined;
-      const repository = repoOf(flags);
+      const repository = await repoOf(flags);
       const entry = flags.remote
         ? await resolveRemote(ctx.io, flags).remember(assertRepository(repository), { candidateId, ...(days ? { days } : {}) })
         : await withLocal(ctx, flags, (s) =>
@@ -381,7 +383,7 @@ export function registerMemory(program: Command, ctx: Ctx): void {
     .option('--repo <owner/name>', 'repository')
     .action(async (entryId: string, flags: CommonFlags & { days?: string; repo?: string }) => {
       const days = flags.days ? Number(flags.days) : undefined;
-      const repository = repoOf(flags);
+      const repository = await repoOf(flags);
       const entry = flags.remote
         ? await resolveRemote(ctx.io, flags).renewMemory(assertRepository(repository), entryId, days)
         : await withLocal(ctx, flags, (s) => renewMemoryEntry(s.store, { repository, id: entryId, actor: actor(), ...(days ? { days } : {}), nowMs: now() }));
@@ -390,7 +392,7 @@ export function registerMemory(program: Command, ctx: Ctx): void {
   remoteOptions(memory.command('remove <entry-id>').description('Remove an entry'))
     .option('--repo <owner/name>', 'repository')
     .action(async (entryId: string, flags: CommonFlags & { repo?: string }) => {
-      const repository = repoOf(flags);
+      const repository = await repoOf(flags);
       const entry = flags.remote
         ? await resolveRemote(ctx.io, flags).removeMemory(assertRepository(repository), entryId)
         : await withLocal(ctx, flags, (s) => removeMemoryEntry(s.store, { repository, id: entryId, actor: actor(), nowMs: now() }));

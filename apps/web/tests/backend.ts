@@ -9,7 +9,9 @@
  *
  *   tsx --tsconfig tsconfig.json apps/web/tests/backend.ts
  */
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +39,7 @@ export interface BackendManifest {
   control: string;
   /** What was seeded beyond the reviews themselves (CLASS-014 memory, BUDGET-008 spend). */
   seeded: Seeded;
-  backends: Record<'functional' | 'a11y' | 'visual' | 'tests' | 'empty' | 'live', BackendInfo>;
+  backends: Record<'functional' | 'a11y' | 'visual' | 'tests' | 'empty' | 'live' | 'local', BackendInfo>;
 }
 
 interface Running {
@@ -72,6 +74,58 @@ async function empty(): Promise<Running> {
   });
   const server = await startLocalServer({ engine, staticDir, port: 0 });
   return { info: { url: server.url, token: server.token, repository, reviewId: null, prNumber: null }, engine, server, close: async () => void (await Promise.all([server.close(), engine.close()])) };
+}
+
+/**
+ * CLI-010: a data directory as `yomorai serve` finds it after an upgrade: one review recorded under `local/review`
+ * by an earlier version, and one named after git (acme/shop, branch hero-note, the head commit's subject and
+ * author). The second stops at its first browser step; what it is called is what this backend shows.
+ */
+async function local(): Promise<Running> {
+  const dataDir = mkdtempSync(join(tmpdir(), 'yomorai-web-local-'));
+  const config = sampleConfig({ production: 'http://127.0.0.1:9', preview: 'http://127.0.0.1:9' });
+  const unavailable: BrowserProvider = {
+    name: 'unavailable',
+    execute: async () => {
+      throw new Error('no browser for this backend');
+    },
+    close: async () => {},
+  };
+  const legacy = await createLocalEngine({ repository: 'local/review', config, configVersion: 'test', dataDir, browser: unavailable, actor: 'local:reviewer' });
+  legacy.coordinator.requestReview({
+    pr: { number: 0, headSha: SHA_BASE, baseSha: SHA_BASE, baseRef: 'unknown', author: 'unknown', isFork: false, isDraft: false, labels: [], seq: 1 },
+    actor: 'local:reviewer',
+    permission: 'admin',
+    trigger: 'cli',
+  });
+  await legacy.close();
+  const repository = 'acme/shop';
+  const engine = await createLocalEngine({ repository, config, configVersion: 'test', dataDir, browser: unavailable, actor: 'local:reviewer' });
+  const deployment = (environment: 'production' | 'preview', sha: string | null) => ({
+    environment,
+    url: 'http://127.0.0.1:9/',
+    provider: 'static',
+    deploymentId: 'local-' + environment,
+    sha,
+    source: 'test',
+    readyAt: null,
+  });
+  const outcome = await engine.review({
+    pr: { repository, number: 0, title: '', body: '', labels: [], author: 'Ada Lovelace', baseRef: 'unknown', baseSha: SHA_BASE, headSha: SHA_HEAD, isFork: false, isDraft: false, files: [] },
+    deployments: { production: deployment('production', SHA_BASE), preview: deployment('preview', SHA_HEAD) },
+    source: { branch: 'hero-note', subject: 'Add a note to the hero' },
+  });
+  const server = await startLocalServer({ engine, staticDir, port: 0, readOnlyRepositories: ['local/review'] });
+  return {
+    info: { url: server.url, token: server.token, repository, reviewId: outcome.reviewId, prNumber: 0 },
+    engine,
+    server,
+    close: async () => {
+      await server.close();
+      await engine.close();
+      rmSync(dataDir, { recursive: true, force: true });
+    },
+  };
 }
 
 /** A repository with no reviews yet, able to run one when asked through the API. */
@@ -269,7 +323,7 @@ type BlobMap = Map<string, { bytes: Uint8Array; contentType: string }>;
 const blobsOf = (engine: LocalEngine): BlobMap => (engine.deps.blobs as unknown as { objects: BlobMap }).objects;
 
 async function main(): Promise<void> {
-  const [functional, a11y, visual, tests, none, running] = await Promise.all([
+  const [functional, a11y, visual, tests, none, running, named] = await Promise.all([
     reviewed('functional-regression', '/products'),
     reviewed('a11y-regression', '/products'),
     reviewed('visual-regression', '/checkout'),
@@ -277,10 +331,11 @@ async function main(): Promise<void> {
     reviewed('intended-visual', '/products'),
     empty(),
     live('visual-regression', '/checkout'),
+    local(),
   ]);
   await lowerBudget(a11y);
   const seeded: Seeded = { ...(await seedMemory(visual, running)), spend: await seedSpend(visual) };
-  const all = { functional, a11y, visual, tests, empty: none, live: running };
+  const all = { functional, a11y, visual, tests, empty: none, live: running, local: named };
   const saved = new Map<string, Uint8Array>();
 
   // Test control: corrupt or restore the stored bytes of one evidence item (STORE-002).
@@ -335,7 +390,7 @@ async function main(): Promise<void> {
   const manifest: BackendManifest = {
     control: 'http://127.0.0.1:' + (control.address() as AddressInfo).port,
     seeded,
-    backends: { functional: functional.info, a11y: a11y.info, visual: visual.info, tests: tests.info, empty: none.info, live: running.info },
+    backends: { functional: functional.info, a11y: a11y.info, visual: visual.info, tests: tests.info, empty: none.info, live: running.info, local: named.info },
   };
   process.stdout.write(JSON.stringify(manifest) + '\n');
 

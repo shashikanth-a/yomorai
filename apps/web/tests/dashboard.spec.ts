@@ -123,6 +123,41 @@ test.describe('repositories and reviews', () => {
     }
   });
 
+  test('[CLI-010] a local review is listed under its repository with its branch, commit subject and author; one stored as local/review is listed read-only', async ({ page }) => {
+    const b = be('local');
+    await open(page, 'local', '/');
+    const repos = page.getByTestId('repo-row');
+    await expect(repos).toHaveCount(2);
+    await expect(repos.first()).toContainText('acme/shop');
+    await expect(repos.first()).toContainText('hero-note');
+    await expect(repos.first()).toContainText('Add a note to the hero');
+    await expect(repos.nth(1)).toContainText('local/review');
+    await expect(repos.nth(1)).toContainText('read permission');
+
+    await open(page, 'local', '/acme/shop/reviews');
+    const row = page.getByTestId('review-row');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('hero-note');
+    await expect(row).toContainText('Add a note to the hero');
+    await expect(row).toContainText('by Ada Lovelace');
+    await expect(row).not.toContainText('#0');
+    await expect(row).not.toContainText('Pull request');
+
+    await open(page, 'local', '/acme/shop/reviews/' + b.reviewId);
+    const head = page.locator('header.review-head');
+    await expect(head.getByRole('heading', { level: 1 })).toHaveText('Add a note to the hero');
+    await expect(head.locator('.rh-crumbs')).toContainText('branch hero-note');
+    await expect(head.locator('.rh-crumbs')).not.toContainText('PR #');
+    await expect(head).toContainText('by Ada Lovelace');
+    await expect(head.getByRole('button', { name: 'Re-run' })).toBeDisabled();
+
+    await open(page, 'local', '/local/review/reviews');
+    const older = page.getByTestId('review-row');
+    await expect(older).toHaveCount(1);
+    await expect(older).toContainText('Local review');
+    await expect(older).not.toContainText('#0');
+  });
+
   test('[DASH-003] the review list shows status, head SHA and classification counts from the API', async ({ page }) => {
     const { body } = await api<ApiPage<ReviewSummary>>('visual', '/api/repos/larkspur/shop/reviews');
     const s = body.items[0]!;
