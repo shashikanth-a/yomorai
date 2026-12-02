@@ -1,4 +1,4 @@
-import { PART_NAME, type ApiTokenRecord, type MetadataStore, type Page, type SpendFilter, type StoredAuthProfile, type UsageSummary } from '@yomorai/core';
+import { PART_NAME, type ApiTokenRecord, type MetadataStore, type Page, type SpendFilter, type SpendSummary, type StoredAuthProfile, type UsageSummary } from '@yomorai/core';
 import {
   AuditRecord,
   BaselineCacheEntry,
@@ -23,6 +23,7 @@ import {
   YomoraiError,
   type AuditInput,
   type EvidenceKind,
+  type ReviewState,
   type SpendEntryInput,
 } from '@yomorai/schemas';
 import { canonicalJson, sha256Hex } from '@yomorai/security';
@@ -105,6 +106,23 @@ function decodeCursor(cursor: string): [string, string] {
 }
 
 const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, Math.trunc(n)));
+
+/**
+ * D1 binds at most 100 parameters to one statement. Lists that go into `IN (…)` are cut into chunks that leave
+ * room for the statement's other parameters.
+ */
+export const IN_CHUNK = 90;
+
+function chunks<T>(items: readonly T[], size: number = IN_CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+const marks = (n: number): string => Array.from({ length: n }, () => '?').join(', ');
+
+/** How long an expired or invalidated baseline-cache row is kept before the retention run removes it. */
+export const BASELINE_CACHE_PRUNE_MS = 24 * 60 * 60 * 1000;
 
 /** True if `secret` occurs in any string (key or value) of `value`. */
 function containsSecret(value: unknown, secrets: readonly string[]): boolean {
@@ -217,13 +235,18 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     return rows[0] ? readDoc(Review, rows[0].doc, 'review') : null;
   }
 
-  async listReviews(filter: { repository: string; prNumber?: number; limit?: number; cursor?: string | null }): Promise<Page<Review>> {
+  async listReviews(filter: { repository: string; prNumber?: number; state?: ReviewState; limit?: number; cursor?: string | null }): Promise<Page<Review>> {
     const limit = clamp(filter.limit ?? 50, 1, 200);
     const where = ['repository = ?'];
     const params: SqlValue[] = [filter.repository];
     if (filter.prNumber !== undefined) {
       where.push('pr_number = ?');
       params.push(filter.prNumber);
+    }
+    // DASH-012: filtered before LIMIT, so a page holds `limit` reviews in that state whenever there are that many.
+    if (filter.state !== undefined) {
+      where.push('state = ?');
+      params.push(filter.state);
     }
     if (filter.cursor) {
       const [createdAt, id] = decodeCursor(filter.cursor);
@@ -240,6 +263,15 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       items: page.map((row) => readDoc(Review, row.doc, 'review')),
       nextCursor: rows.length > limit && last ? encodeCursor(last.created_at, last.id) : null,
     };
+  }
+
+  async reviewPrNumbers(reviewIds: readonly string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (const ids of chunks([...new Set(reviewIds)])) {
+      const rows = await this.db.all<{ id: string; pr_number: number }>(`SELECT id, pr_number FROM reviews WHERE id IN (${marks(ids.length)})`, ids);
+      for (const row of rows) out.set(row.id, Number(row.pr_number));
+    }
+    return out;
   }
 
   /* ----------------------------------------------------------- evidence */
@@ -320,6 +352,25 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     if (changes > 0) return;
     const rows = await this.db.all('SELECT 1 AS x FROM evidence WHERE id = ?', [evidenceId]);
     if (rows.length === 0) throw new YomoraiError('not_found', `evidence ${evidenceId} does not exist`);
+  }
+
+  async markEvidenceExpiredMany(evidenceIds: readonly string[], atIso: string): Promise<void> {
+    const at = normIso(atIso, 'time');
+    const statements = chunks([...new Set(evidenceIds)]).map((ids) => ({ sql: `UPDATE evidence SET expired_at = ? WHERE expired_at IS NULL AND id IN (${marks(ids.length)})`, params: [at, ...ids] }));
+    if (statements.length > 0) await this.db.batch(statements);
+  }
+
+  async referencedBlobs(sha256s: readonly string[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    const now = this.nowIso();
+    for (const hashes of chunks([...new Set(sha256s)])) {
+      const rows = await this.db.all<{ sha256: string }>(
+        `SELECT DISTINCT sha256 FROM evidence WHERE sha256 IN (${marks(hashes.length)}) AND expired_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
+        [...hashes, now],
+      );
+      for (const row of rows) out.add(row.sha256);
+    }
+    return out;
   }
 
   /**
@@ -849,8 +900,7 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     throw new YomoraiError('internal', 'could not append to the spend ledger: too many concurrent writers', { retryable: true, cause: lastError });
   }
 
-  /** Entries in ledger order, filtered by review, repository, installation, operation or period (YYYY-MM or YYYY-MM-DD). */
-  async listSpend(filter: SpendFilter): Promise<SpendEntry[]> {
+  private spendWhere(filter: SpendFilter): { where: string[]; params: SqlValue[] } {
     const where: string[] = [];
     const params: SqlValue[] = [];
     const add = (sql: string, v: SqlValue) => {
@@ -866,11 +916,48 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       else if (/^\d{4}-\d{2}-\d{2}$/.test(filter.period)) add('day = ?', filter.period);
       else throw new YomoraiError('invalid_input', 'period must be YYYY-MM or YYYY-MM-DD');
     }
+    if (filter.afterSeq !== undefined) add('seq > ?', Math.trunc(filter.afterSeq));
+    return { where, params };
+  }
+
+  /**
+   * Entries in ledger order, filtered by review, repository, installation, operation or period (YYYY-MM or
+   * YYYY-MM-DD). At most `limit` (default 10,000) are returned; page on with `afterSeq` set to the last one's
+   * `seq`. Totals come from `spendSummary`, which is never cut short.
+   */
+  async listSpend(filter: SpendFilter): Promise<SpendEntry[]> {
+    const { where, params } = this.spendWhere(filter);
     const rows = await this.db.all<{ doc: string }>(`SELECT doc FROM spend_entries${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY seq LIMIT ?`, [
       ...params,
       clamp(filter.limit ?? 10_000, 1, 100_000),
     ]);
     return rows.map((r) => readDoc(SpendEntry, r.doc, 'spend entry'));
+  }
+
+  /** BUDGET-010: one GROUP BY over every matching entry; the groups are folded into the totals here. */
+  async spendSummary(filter: Omit<SpendFilter, 'limit' | 'afterSeq'>): Promise<SpendSummary> {
+    const { where, params } = this.spendWhere({ ...filter, afterSeq: undefined });
+    const rows = await this.db.all<{ category: string; model: string | null; stage: string | null; day: string; month: string; price_table: string | null; micros: number; n: number; first: number }>(
+      `SELECT category, model, stage, day, month, json_extract(doc, '$.priceTableVersion') AS price_table, SUM(cost_micros) AS micros, COUNT(*) AS n, MIN(seq) AS first
+       FROM spend_entries${where.length ? ' WHERE ' + where.join(' AND ') : ''} GROUP BY category, model, stage, day, month, price_table`,
+      params,
+    );
+    const summary: SpendSummary = { totalMicros: 0, entries: 0, byCategory: {}, byModel: {}, byStage: {}, byDay: {}, byMonth: {}, priceTableVersions: [] };
+    const add = (m: Record<string, number>, k: string, v: number) => void (m[k] = (m[k] ?? 0) + v);
+    const versions = new Map<string, number>();
+    for (const row of rows) {
+      const micros = Number(row.micros);
+      summary.totalMicros += micros;
+      summary.entries += Number(row.n);
+      add(summary.byCategory, row.category, micros);
+      if (row.model) add(summary.byModel, row.model, micros);
+      add(summary.byStage, row.stage ?? 'none', micros);
+      add(summary.byDay, row.day, micros);
+      add(summary.byMonth, row.month, micros);
+      if (row.price_table !== null) versions.set(String(row.price_table), Math.min(versions.get(String(row.price_table)) ?? Infinity, Number(row.first)));
+    }
+    summary.priceTableVersions = [...versions].sort((a, b) => a[1] - b[1]).map(([v]) => v);
+    return summary;
   }
 
   /** BUDGET-006: recompute the whole chain; a changed, removed or inserted entry breaks it. */
@@ -942,18 +1029,29 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     if (filter.productionCommitNot !== undefined) add('production_commit <> ?', filter.productionCommitNot);
     if (filter.originReviewId !== undefined) add('origin_review_id = ?', filter.originReviewId);
     if (params.length === 0) throw new YomoraiError('internal', 'refusing to invalidate every cache entry of every repository');
-    const rows = await this.db.all<{ key: string; doc: string }>(`SELECT key, doc FROM baseline_cache WHERE ${where.join(' AND ')}`, params);
     const at = this.nowIso();
-    for (const row of rows) {
-      const e = readDoc(BaselineCacheEntry, row.doc, 'baseline cache entry');
-      await this.db.run('UPDATE baseline_cache SET invalidated_at = ?, doc = ? WHERE key = ?', [at, JSON.stringify({ ...e, invalidatedAt: at, invalidatedReason: reason }), row.key]);
-    }
-    return rows.length;
+    // One statement whatever the number of rows; the document and its column change together.
+    const { changes } = await this.db.run(`UPDATE baseline_cache SET invalidated_at = ?, doc = json_set(doc, '$.invalidatedAt', ?, '$.invalidatedReason', ?) WHERE ${where.join(' AND ')}`, [
+      at,
+      at,
+      reason,
+      ...params,
+    ]);
+    return changes;
   }
 
   /** Repository deletion removes its cache entries outright (STORE-006). */
-  async deleteBaselineCache(repository: string): Promise<number> {
-    return (await this.db.run('DELETE FROM baseline_cache WHERE repository = ?', [repository])).changes;
+  async deleteBaselineCache(repository: string | readonly string[]): Promise<number> {
+    const repositories = typeof repository === 'string' ? [repository] : [...new Set(repository)];
+    const statements = chunks(repositories).map((rs) => ({ sql: `DELETE FROM baseline_cache WHERE repository IN (${marks(rs.length)})`, params: rs }));
+    if (statements.length === 0) return 0;
+    return (await this.db.batch(statements)).reduce((n, r) => n + r.changes, 0);
+  }
+
+  async pruneBaselineCache(beforeIso: string): Promise<number> {
+    const before = normIso(beforeIso, 'time');
+    const { changes } = await this.db.run('DELETE FROM baseline_cache WHERE expires_at < ? OR invalidated_at < ?', [before, before]);
+    return changes;
   }
 
   /* ---------------------------------------------------------------- memory */
@@ -1023,6 +1121,26 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       value,
       this.nowIso(),
     ]);
+  }
+
+  async getStates(keys: readonly string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (const part of chunks([...new Set(keys)])) {
+      const rows = await this.db.all<{ key: string; value: string }>(`SELECT key, value FROM host_state WHERE key IN (${marks(part.length)})`, part);
+      for (const row of rows) out.set(row.key, row.value);
+    }
+    return out;
+  }
+
+  async putStates(entries: readonly (readonly [string, string])[]): Promise<void> {
+    if (entries.length === 0) return;
+    const at = this.nowIso();
+    // Three parameters a row: 30 rows a statement, all statements in one transaction.
+    const statements = chunks(entries, 30).map((rows) => ({
+      sql: `INSERT INTO host_state (key, value, updated_at) VALUES ${rows.map(() => '(?, ?, ?)').join(', ')} ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      params: rows.flatMap(([key, value]) => [key, value, at]),
+    }));
+    await this.db.batch(statements);
   }
 
   /** StageResultStore (LIFE-008): the stored result of a completed stage. */

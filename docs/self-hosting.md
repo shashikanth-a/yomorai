@@ -257,23 +257,31 @@ file. The Worker reads them only from its environment.
 ## 4. Database schema
 
 The schema is defined in TypeScript (`packages/storage/src/migrations.ts`,
-currently version 3) and shared by D1 and local SQLite. The Worker answers
+currently version 5) and shared by D1 and local SQLite. The Worker answers
 **503 `schema_out_of_date`** on every API and webhook route until the database
 is at the version it needs, and `/healthz` reports both versions.
 
 The D1 migrations that `wrangler d1 migrations apply yomorai --remote` runs
 (the step `init --cloudflare` lists) are in `apps/worker/migrations`, one file
 per schema version: `0001_initial.sql` (version 1), `0002_spend_ledger.sql`
-(version 1 to 2) and `0003_app_credentials.sql` (version 2 to 3, the GitHub
-App credentials the [setup page](#one-click-deploy) stores). They are generated from the TypeScript migrations by
+(version 1 to 2), `0003_app_credentials.sql` (version 2 to 3, the GitHub
+App credentials the [setup page](#one-click-deploy) stores),
+`0004_report_summaries.sql` (version 3 to 4, the summary of each report that
+the dashboard's lists read instead of the whole report; reports stored before
+it get theirs the first time a list shows them) and `0005_query_indexes.sql`
+(version 4 to 5, indexes for the review list filtered by state and for the
+configuration in force). They are generated from the TypeScript migrations by
 `node_modules/.bin/tsx docs/scripts/d1-schema.ts --write`, and a test fails if
 a committed file is stale. Applied in order to local SQLite they create 25
 tables and 7 triggers and leave the store at the version the Worker expects.
 
 Wrangler records each file it has applied and applies only the ones it has
 not, so the same command both sets up a new database and upgrades one at an
-earlier version: a database migrated before version 2 gets `0002_spend_ledger.sql`
+earlier version: a database at version 4 gets `0005_query_indexes.sql`
 alone. A file never changes once released; a new schema version adds a file.
+After upgrading the Worker, apply the migrations before anything else: until
+they are applied the Worker answers 503 `schema_out_of_date` on every API and
+webhook route.
 
 `/healthz` (and `GET /healthz/deep`) then report the expected version.
 

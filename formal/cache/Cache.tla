@@ -22,9 +22,10 @@ VARIABLES
   prod,      \* commit production currently reports
   entries,   \* set of cache entries
   reused,    \* log of reuses: [entry, prodAtReuse, key]
-  now        \* abstract time
+  now,       \* abstract time
+  captures   \* captures so far; bounded so that pruning does not make the state space unbounded in practice
 
-vars == <<prod, entries, reused, now>>
+vars == <<prod, entries, reused, now, captures>>
 
 Entry == [commit: Commits, key: Keys, complete: BOOLEAN, created: 0..TTL+2, tampered: BOOLEAN, valid: BOOLEAN]
 
@@ -32,27 +33,32 @@ TypeOK ==
   /\ prod \in Commits
   /\ entries \subseteq Entry
   /\ now \in 0..TTL+2
+  /\ captures \in 0..MaxEntries+1
 
 Init ==
   /\ prod \in Commits
   /\ entries = {}
   /\ reused = {}
   /\ now = 0
+  /\ captures = 0
 
 (* Production is deployed at another commit. Nothing about the cache changes: validity is checked at reuse. *)
-Deploy == \E c \in Commits \ {prod}: prod' = c /\ UNCHANGED <<entries, reused, now>>
+Deploy == \E c \in Commits \ {prod}: prod' = c /\ UNCHANGED <<entries, reused, now, captures>>
 
 (* A review captures production at the commit it reports now; the capture may be partial. *)
+(* One capture more than the cache holds, so that a capture after a prune is explored. *)
 Capture ==
   /\ Cardinality(entries) < MaxEntries
+  /\ captures < MaxEntries + 1
+  /\ captures' = captures + 1
   /\ \E k \in Keys, complete \in BOOLEAN:
        entries' = entries \cup {[commit |-> prod, key |-> k, complete |-> complete, created |-> now, tampered |-> FALSE, valid |-> complete]}
   /\ UNCHANGED <<prod, reused, now>>
 
 (* Stored evidence is altered or lost behind the cache's back. *)
-Tamper == \E e \in entries: ~e.tampered /\ entries' = (entries \ {e}) \cup {[e EXCEPT !.tampered = TRUE]} /\ UNCHANGED <<prod, reused, now>>
+Tamper == \E e \in entries: ~e.tampered /\ entries' = (entries \ {e}) \cup {[e EXCEPT !.tampered = TRUE]} /\ UNCHANGED <<prod, reused, now, captures>>
 
-Tick == now < TTL + 2 /\ now' = now + 1 /\ UNCHANGED <<prod, entries, reused>>
+Tick == now < TTL + 2 /\ now' = now + 1 /\ UNCHANGED <<prod, entries, reused, captures>>
 
 Fresh(e) == now - e.created < TTL
 
@@ -69,7 +75,7 @@ Reuse ==
   \E e \in entries, k \in Keys:
     /\ Usable(e, k)
     /\ reused' = reused \cup {[entry |-> e, prodAtReuse |-> prod, key |-> k, at |-> now]}
-    /\ UNCHANGED <<prod, entries, now>>
+    /\ UNCHANGED <<prod, entries, now, captures>>
 
 (* A failed check invalidates the entry. *)
 Invalidate ==
@@ -77,9 +83,16 @@ Invalidate ==
     /\ e.valid
     /\ (e.tampered \/ ~Fresh(e) \/ e.commit /= prod)
     /\ entries' = (entries \ {e}) \cup {[e EXCEPT !.valid = FALSE]}
-    /\ UNCHANGED <<prod, reused, now>>
+    /\ UNCHANGED <<prod, reused, now, captures>>
 
-Next == Deploy \/ Capture \/ Tamper \/ Tick \/ Reuse \/ Invalidate
+(* The retention run removes entries that can never be reused again: invalidated or past their time to live. *)
+Prune ==
+  \E e \in entries:
+    /\ (~e.valid \/ ~Fresh(e))
+    /\ entries' = entries \ {e}
+    /\ UNCHANGED <<prod, reused, now, captures>>
+
+Next == Deploy \/ Capture \/ Tamper \/ Tick \/ Reuse \/ Invalidate \/ Prune
 
 Spec == Init /\ [][Next]_vars
 

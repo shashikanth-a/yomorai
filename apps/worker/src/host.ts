@@ -275,7 +275,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
     },
 
     async repositories() {
-      // Filled per request by `withRequest`; without a request there is nothing to list.
+      // Filled per request by `requestScoped`; without a request there is nothing to list.
       return [];
     },
 
@@ -439,29 +439,49 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
 }
 
 /**
- * The host for one request: the list of repositories comes from the signed-in
- * user's own access to the App's installations, which needs their session.
- * Installations learned this way are remembered, so a repository is usable
- * from the dashboard before its first webhook arrives.
+ * Record the installation of each repository the signed-in user can reach, so a repository is usable from the
+ * dashboard before its first webhook arrives: one read for all of them, one transaction for those that changed.
  */
-export function withRequest(host: ApiHost, p: Pick<WorkerHostParts, 'sessions' | 'store' | 'logger'>, request: Request): ApiHost {
-  let listed: Promise<string[]> | null = null;
+async function rememberInstallations(store: Pick<MetadataStore, 'getStates' | 'putStates'>, repos: readonly { repository: string; installationId: string }[]): Promise<void> {
+  const known = await store.getStates(repos.map((r) => installationKey(r.repository)));
+  const changed = repos.filter((r) => known.get(installationKey(r.repository)) !== r.installationId).map((r) => [installationKey(r.repository), r.installationId] as const);
+  await store.putStates(changed);
+}
+
+/**
+ * The host the API is built on once per host entry (index.ts). The list of repositories comes from the
+ * signed-in user's own access to the App's installations, which needs their session: the identity this host's
+ * `authenticate` returns for a request is the one the API passes to `repositories`, so the request is found
+ * through it, and the listing is made once per request. Installations learned this way are remembered, so a
+ * repository is usable from the dashboard before its first webhook arrives.
+ */
+export function requestScoped(host: ApiHost, p: Pick<WorkerHostParts, 'sessions' | 'store' | 'logger'>): ApiHost {
+  const requests = new WeakMap<Identity, { request: Request; listed: Promise<string[]> | null }>();
   return {
     ...host,
-    repositories: () =>
-      (listed ??= (async () => {
-        try {
-          const repos = await p.sessions.repositories(request);
-          for (const r of repos) {
-            if ((await p.store.getState(installationKey(r.repository))) !== r.installationId) await p.store.putState(installationKey(r.repository), r.installationId);
-          }
-          return repos.map((r) => r.repository);
-        } catch (error) {
-          p.logger.warn('repository_listing_failed', { error: error instanceof Error ? error.name : 'error' });
-          return [];
-        }
-      })()),
+    async authenticate(request) {
+      const identity = await host.authenticate(request);
+      if (identity) requests.set(identity, { request, listed: null });
+      return identity;
+    },
+    repositories: async (identity) => {
+      const entry = requests.get(identity);
+      // An identity this host did not authenticate (an API token) has no session to list repositories with.
+      if (!entry) return [];
+      return (entry.listed ??= listRepositories(p, entry.request));
+    },
   };
+}
+
+async function listRepositories(p: Pick<WorkerHostParts, 'sessions' | 'store' | 'logger'>, request: Request): Promise<string[]> {
+  try {
+    const repos = await p.sessions.repositories(request);
+    await rememberInstallations(p.store, repos);
+    return repos.map((r) => r.repository);
+  } catch (error) {
+    p.logger.warn('repository_listing_failed', { error: error instanceof Error ? error.name : 'error' });
+    return [];
+  }
 }
 
 /** LIFE-016, LIFE-017, LIFE-018: whether traces leave, with the effective sample rate and content level. */

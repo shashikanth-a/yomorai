@@ -47,7 +47,7 @@ import { BATCH_SIZE, chunk, runReviewSteps, type ReviewSteps, type StepRuntime }
 import { BrowserSlots, browserLimitOf, launchIntervalOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
-import { createWorkerHost, hostsByOrigin, withRequest } from '../../apps/worker/src/host.ts';
+import { createWorkerHost, hostsByOrigin, requestScoped } from '../../apps/worker/src/host.ts';
 import { checkKind, dashboardUrlOf } from '../../apps/worker/src/checks.ts';
 import type { Sessions } from '../../apps/worker/src/session.ts';
 import { parseSelfTestRequest, parseUnifiedDiff, SELFTEST_OWNER, selfTestReviewStatus, SelfTestError, startSelfTestReview, type SelfTestDeps } from '../../apps/worker/src/selftest-review.ts';
@@ -114,7 +114,7 @@ function fakeR2(objects = new Map<string, Uint8Array>()): R2BucketLike & { objec
       return {};
     },
     head: async (key) => (objects.has(key) ? {} : null),
-    delete: async (key) => void objects.delete(key),
+    delete: async (keys) => void (typeof keys === 'string' ? [keys] : keys).forEach((key) => objects.delete(key)),
   };
 }
 
@@ -1714,7 +1714,7 @@ describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, G
       const entry = hostOf(env, new URL(request.url).origin);
       // DEPLOY-008: the Worker's host is a hosted deployment.
       expect(entry.host.hosted).toBe(true);
-      const res = await createApi(withRequest(entry.host, entry.parts, request)).fetch(request);
+      const res = await createApi(requestScoped(entry.host, entry.parts)).fetch(request);
       expect(res.status).toBe(200);
       return (await w.agent.getReview(((await res.json()) as { reviewId: string }).reviewId))!;
     };

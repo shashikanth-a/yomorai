@@ -40,6 +40,7 @@ import {
 } from '@yomorai/schemas';
 import { generateKeyHex, sha256Hex } from '@yomorai/security';
 import { MemoryBlobStore, MIGRATIONS, putVerified, readTar, SqlMetadataStore, type MemoryBlobObject } from '@yomorai/storage';
+import { R2BlobStore, type R2BucketLike } from '../../packages/adapters-cloudflare/src/storage/r2.ts';
 import { noopLogger } from '@yomorai/telemetry';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -961,6 +962,140 @@ describe('API contract: operations', () => {
     const allowed = await open.request('http://yomorai.test/api/me', { headers: { 'x-test-user': 'maint-mia', origin: 'https://dash.example' } });
     expect(allowed.headers.get('access-control-allow-origin')).toBe('https://dash.example');
     expect((await open.request('http://yomorai.test/api/me', { method: 'OPTIONS', headers: { origin: 'https://dash.example', 'access-control-request-method': 'GET' } })).status).toBe(204);
+  });
+});
+
+/** Counts calls to each method of an object, passing them through. */
+function counted<T extends object>(target: T): { proxy: T; calls: Record<string, number> } {
+  const calls: Record<string, number> = {};
+  const proxy = new Proxy(target, {
+    get(t, key) {
+      const value = Reflect.get(t, key, t) as unknown;
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]) => {
+        calls[String(key)] = (calls[String(key)] ?? 0) + 1;
+        return (value as (...a: unknown[]) => unknown).apply(t, args);
+      };
+    },
+  });
+  return { proxy, calls };
+}
+
+/** An R2 look-alike that keeps the SHA-256 given at upload, as R2 does, and counts metadata requests and downloads. */
+function countingBucket() {
+  const objects = new Map<string, { bytes: Uint8Array; checksum: string | null }>();
+  const calls = { head: 0, get: 0 };
+  const bucket: R2BucketLike = {
+    head: async (key) => {
+      calls.head++;
+      const o = objects.get(key);
+      return o ? { size: o.bytes.byteLength, checksums: o.checksum ? { sha256: new Uint8Array(o.checksum.match(/../g)!.map((b) => parseInt(b, 16))).buffer as ArrayBuffer } : {} } : null;
+    },
+    get: async (key) => {
+      calls.get++;
+      const o = objects.get(key);
+      return o ? { arrayBuffer: async () => o.bytes.slice().buffer as ArrayBuffer } : null;
+    },
+    put: async (key, value, options) => {
+      if (objects.has(key)) return null;
+      objects.set(key, { bytes: new Uint8Array(value as ArrayBuffer).slice(), checksum: options?.sha256 ?? null });
+      return {};
+    },
+    delete: async (keys) => void (typeof keys === 'string' ? [keys] : keys).forEach((k) => objects.delete(k)),
+  };
+  return { bucket, objects, calls };
+}
+
+describe('API contract: bounded work per request', () => {
+  it('[STORE-008] listing N evidence items asks R2 for N heads and downloads nothing; the content is still read and verified', async () => {
+    const r2 = countingBucket();
+    const blobs = new R2BlobStore(r2.bucket);
+    const app = createApi({ ...w.host, blobs });
+    const get = (path: string) => app.request('http://yomorai.test' + path, { headers: { 'x-test-user': 'reader-rae' } });
+    const review = w.coordinator.getReview(w.reviewId)!;
+    const meta = { repository: REPO, prNumber: 7, commitSha: review.target.headSha };
+    const N = 7;
+    const shas: string[] = [];
+    for (let i = 0; i < N; i++) {
+      const stored = await putVerified(blobs, bytesOf('screenshot ' + i), 'image/png');
+      shas.push(stored.sha256);
+      await w.store.putEvidence(sampleEvidence({ id: 'ev-r2-' + i, reviewId: review.id, sha256: stored.sha256, bytes: stored.bytes, metadata: meta }));
+    }
+    r2.calls.head = 0;
+    const listed = await json<EvidenceView[]>(await get('/api/reviews/' + w.reviewId + '/evidence'));
+    expect(listed.map((e) => e.status)).toEqual(Array(N).fill('verified'));
+    expect(r2.calls).toEqual({ head: N, get: 0 });
+    expect((await json<EvidenceView>(await get('/api/evidence/ev-r2-0'))).status).toBe('verified');
+    expect(r2.calls).toEqual({ head: N + 1, get: 0 });
+
+    // Serving the bytes reads them and checks their hash.
+    const content = await get('/api/evidence/ev-r2-0/content');
+    expect(content.status).toBe(200);
+    expect(r2.calls.get).toBe(1);
+
+    // Someone replaces an object in the bucket: the listing and the content both report it.
+    r2.objects.set('evidence/sha256/' + shas[1], { bytes: bytesOf('replaced'), checksum: null });
+    const after = await json<EvidenceView[]>(await get('/api/reviews/' + w.reviewId + '/evidence'));
+    expect(after.find((e) => e.id === 'ev-r2-1')!.status).toBe('integrity_failed');
+    const refused = await get('/api/evidence/ev-r2-1/content');
+    expect(refused.status).toBe(409);
+    expect((await errorOf(refused)).code).toBe('evidence_integrity_failed');
+    r2.objects.delete('evidence/sha256/' + shas[2]);
+    expect((await json<EvidenceView>(await get('/api/evidence/ev-r2-2'))).status).toBe('missing');
+  });
+
+  it('[DASH-012] the schema version is read until it is found current, then not again by the same API', async () => {
+    const { proxy, calls } = counted(w.store);
+    const app = createApi({ ...w.host, store: proxy });
+    for (let i = 0; i < 4; i++) expect((await app.request('http://yomorai.test/api/me', { headers: { 'x-test-user': 'maint-mia' } })).status).toBe(200);
+    expect(calls.schemaStatus).toBe(1);
+  });
+
+  it('[DASH-012] an API token records its last use at most once an hour, through waitUntil where there is one', async () => {
+    const { secret, token } = await json<CreateTokenResponse>(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/tokens', { name: 'ci', scopes: ['read'] }));
+    const { proxy, calls } = counted(w.store);
+    const app = createApi({ ...w.host, store: proxy });
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException: () => {}, props: {} };
+    const use = async () => {
+      expect((await app.request('http://yomorai.test/api/me', { headers: { authorization: 'Bearer ' + secret } }, {}, ctx)).status).toBe(200);
+      await Promise.all(pending);
+    };
+    const lastUsed = async () => (await w.store.listApiTokens(REPO)).find((t) => t.id === token.id)!.lastUsedAt;
+
+    await use();
+    expect(calls.touchApiToken).toBe(1);
+    expect(pending).toHaveLength(1);
+    const first = await lastUsed();
+    expect(first).toBe(iso(w.clock.now()));
+    for (let i = 0; i < 5; i++) {
+      w.clock.advance(10 * 60_000);
+      await use();
+    }
+    expect(calls.touchApiToken).toBe(1);
+    expect(await lastUsed()).toBe(first);
+    w.clock.advance(10 * 60_000);
+    await use();
+    expect(calls.touchApiToken).toBe(2);
+    expect(await lastUsed()).toBe(iso(w.clock.now()));
+  });
+
+  it("[DASH-012] the usage view reads its reviews' pull-request numbers in one query, not one per review", async () => {
+    const month = monthKey(w.clock.now());
+    const ids = Array.from({ length: 12 }, (_, i) => 'rev-usage-' + i);
+    for (const [i, id] of ids.entries()) {
+      await w.store.saveReview({ ...w.coordinator.getReview(w.reviewId)!, id, target: { ...w.coordinator.getReview(w.reviewId)!.target, prNumber: 100 + i } });
+      await w.store.appendUsage([sampleUsage({ id: 'u-' + id, reviewId: id, at: iso(w.clock.now()), costUsd: 0.01 })], REPO);
+    }
+    await w.store.appendUsage([sampleUsage({ id: 'u-gone', reviewId: 'rev-gone', at: iso(w.clock.now()), costUsd: 0.01 })], REPO);
+    const { proxy, calls } = counted(w.store);
+    const app = createApi({ ...w.host, store: proxy });
+    const usage = await json<UsageResponse>(await app.request('http://yomorai.test/api/repos/acme/shop/usage?month=' + month, { headers: { 'x-test-user': 'maint-mia' } }));
+    const byId = new Map(usage.byReview.map((r) => [r.reviewId, r.prNumber]));
+    expect(ids.map((id) => byId.get(id))).toEqual(ids.map((_, i) => 100 + i));
+    expect(byId.get('rev-gone')).toBeNull();
+    expect(calls.getReview ?? 0).toBe(0);
+    expect(calls.reviewPrNumbers).toBe(1);
   });
 });
 

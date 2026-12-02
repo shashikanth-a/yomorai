@@ -286,7 +286,7 @@ async function publicationTimes(store: Pick<MetadataStore, 'getPart'>, reviewId:
 
 /** What GET /healthz/review/<id> answers: state and stage timings, findings, spend and every model call. */
 export async function selfTestReviewStatus(
-  deps: { store: Pick<MetadataStore, 'getReview' | 'getReport' | 'listSpend' | 'verifySpend' | 'getPart'>; agent(repository: string): Pick<SelfTestAgent, 'getReview'> },
+  deps: { store: Pick<MetadataStore, 'getReview' | 'getReport' | 'listSpend' | 'spendSummary' | 'verifySpend' | 'getPart'>; agent(repository: string): Pick<SelfTestAgent, 'getReview'> },
   reviewId: string,
 ): Promise<Record<string, unknown> | null> {
   const mirrored = await deps.store.getReview(reviewId);

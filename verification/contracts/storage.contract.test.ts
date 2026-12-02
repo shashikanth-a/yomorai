@@ -8,11 +8,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { BlobStore } from '@yomorai/core';
+import { readSpendView, type BlobStore } from '@yomorai/core';
 import { RepoConfig, YomoraiError, type AuditInput } from '@yomorai/schemas';
 import { sha256Hex } from '@yomorai/security';
 import {
   assertSchemaCurrent,
+  blobStatus,
+  deleteBlobs,
   EXPECTED_SCHEMA_VERSION,
   evidenceExpiredAt,
   expireEvidence,
@@ -30,7 +32,7 @@ import {
   type SqlDriver,
 } from '@yomorai/storage';
 import { d1Driver, type D1DatabaseLike, type D1PreparedStatementLike, type D1ResultLike } from '../../packages/adapters-cloudflare/src/storage/d1.ts';
-import { R2BlobStore, type R2BucketLike, type R2PutOptionsLike } from '../../packages/adapters-cloudflare/src/storage/r2.ts';
+import { R2BlobStore, type R2BucketLike, type R2ObjectLike, type R2PutOptionsLike } from '../../packages/adapters-cloudflare/src/storage/r2.ts';
 import { FileBlobStore } from '../../packages/adapters-node/src/storage/file-blob-store.ts';
 import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/sqlite.ts';
 import { sampleConfig } from '../../packages/schemas/src/testing.ts';
@@ -787,31 +789,213 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     });
     expect((await again.listNoiseCandidates('acme/shop')).map((c) => c.state)).toEqual(['proposed']);
   });
+
+  /* --------------------------------------------- bounded work (batched queries) */
+
+  /** A store over the same data whose driver counts its calls: one call is one D1 subrequest. */
+  const counting = () => {
+    const calls = { all: 0, run: 0, batch: 0 };
+    const d = raw;
+    const driver: SqlDriver = {
+      all: (sql, params) => (calls.all++, d.all(sql, params)),
+      run: (sql, params) => (calls.run++, d.run(sql, params)),
+      batch: (statements) => (calls.batch++, d.batch(statements)),
+    };
+    return { store: new SqlMetadataStore(driver, { clock }), calls, total: () => calls.all + calls.run + calls.batch };
+  };
+
+  it('[DASH-012] a state filter is applied before the page is cut', async () => {
+    const store = await migrated();
+    for (let i = 0; i < 30; i++) {
+      const at = iso(T0_MS + i * 60_000);
+      await store.saveReview(sampleReview({ id: 'rev-' + String(i).padStart(2, '0'), state: i < 5 ? 'pending_approval' : 'succeeded', createdAt: at, updatedAt: at }));
+    }
+    const page = await store.listReviews({ repository: 'acme/shop', state: 'pending_approval', limit: 3 });
+    expect(page.items.map((r) => r.id)).toEqual(['rev-04', 'rev-03', 'rev-02']);
+    const rest = await store.listReviews({ repository: 'acme/shop', state: 'pending_approval', limit: 3, cursor: page.nextCursor });
+    expect(rest).toEqual({ items: [expect.objectContaining({ id: 'rev-01' }), expect.objectContaining({ id: 'rev-00' })], nextCursor: null });
+    expect((await store.listReviews({ repository: 'acme/shop', state: 'pending_approval', limit: 25 })).items).toHaveLength(5);
+    expect((await store.listReviews({ repository: 'acme/shop', state: 'failed' })).items).toEqual([]);
+  });
+
+  it('[DASH-012] pull-request numbers and host state of many keys are read in one query per 90 and written in one transaction', async () => {
+    await migrated();
+    const { store, calls, total } = counting();
+    for (let i = 0; i < 200; i++) await store.saveReview(sampleReview({ id: 'rev-' + i, target: { ...sampleReview().target, prNumber: 1000 + i } }));
+    calls.run = 0;
+    const ids = [...Array.from({ length: 200 }, (_, i) => 'rev-' + i), 'rev-missing', 'rev-0'];
+    const numbers = await store.reviewPrNumbers(ids);
+    expect(numbers.size).toBe(200);
+    expect(numbers.get('rev-199')).toBe(1199);
+    expect(calls.all).toBe(3);
+
+    const entries = Array.from({ length: 100 }, (_, i) => ['installation:acme/r' + i, String(i)] as const);
+    const before = total();
+    await store.putStates(entries);
+    expect(total() - before).toBe(1);
+    const states = await store.getStates([...entries.map(([k]) => k), 'installation:acme/none']);
+    expect(total() - before).toBe(1 + 2);
+    expect(states.size).toBe(100);
+    expect(states.get('installation:acme/r42')).toBe('42');
+    await store.putStates([['installation:acme/r42', '4242']]);
+    expect(await reopen().getState('installation:acme/r42')).toBe('4242');
+  });
+
+  it('[STORE-006] invalidation is one statement however many entries match; a day after expiry or invalidation an entry is pruned', async () => {
+    await migrated();
+    const { store, total } = counting();
+    for (let i = 0; i < 40; i++) await store.putBaselineCache(cacheEntry({ key: i.toString(16).padStart(64, '0'), productionCommit: (i < 30 ? 'd' : 'c').repeat(40) }));
+    // An entry with a long time to live, invalidated now: pruned for its invalidation, not its expiry.
+    await store.putBaselineCache(cacheEntry({ key: '9'.repeat(64), productionCommit: 'd'.repeat(40), expiresAt: iso(T0_MS + 10 * DAY_MS) }));
+    const before = total();
+    expect(await store.invalidateBaselineCache({ repository: 'acme/shop', productionCommitNot: 'c'.repeat(40) }, 'production_deployed')).toBe(31);
+    expect(total() - before).toBe(1);
+    const again = reopen();
+    expect(await again.getBaselineCache('0'.repeat(64))).toMatchObject({ invalidatedAt: T0, invalidatedReason: 'production_deployed' });
+    expect(await again.getBaselineCache((35).toString(16).padStart(64, '0'))).toMatchObject({ invalidatedAt: null, invalidatedReason: null });
+    // Already invalidated entries keep their first date and reason.
+    clock.t = T0_MS + 60_000;
+    expect(await again.invalidateBaselineCache({ repository: 'acme/shop' }, 'other')).toBe(10);
+    expect(await again.getBaselineCache('0'.repeat(64))).toMatchObject({ invalidatedAt: T0, invalidatedReason: 'production_deployed' });
+
+    await again.putBaselineCache(cacheEntry({ key: 'f'.repeat(64), createdAt: iso(T0_MS + 2 * DAY_MS), expiresAt: iso(T0_MS + 3 * DAY_MS) }));
+    // Pruning removes what was invalidated or expired before the cutoff, nothing else.
+    expect(await again.pruneBaselineCache(iso(T0_MS))).toBe(0);
+    expect(await again.pruneBaselineCache(iso(T0_MS + DAY_MS))).toBe(41);
+    expect(await again.getBaselineCache('9'.repeat(64))).toBeNull();
+    expect(await again.getBaselineCache('f'.repeat(64))).not.toBeNull();
+    // Several removed repositories are deleted in one transaction.
+    await again.putBaselineCache(cacheEntry({ key: 'e'.repeat(64), repository: 'acme/other' }));
+    const c = counting();
+    expect(await c.store.deleteBaselineCache(['acme/shop', 'acme/other', 'acme/none'])).toBe(2);
+    expect(c.total()).toBe(1);
+  });
+
+  it('[STORE-009] a retention run of 500 rows from 3 repositories makes a handful of calls, not three per row', async () => {
+    await migrated();
+    const { store, calls, total } = counting();
+    const bucket = new FakeR2Bucket();
+    const blobs = new R2BlobStore(bucket);
+    const expiresAt = iso(T0_MS + DAY_MS);
+    const repos = ['acme/a', 'acme/b', 'acme/c'];
+    const shared = await putVerified(blobs, bytesOf('kept: still referenced'), 'image/png');
+    await store.putEvidence(sampleEvidence({ id: 'ev-keeper', sha256: shared.sha256, expiresAt: iso(T0_MS + 90 * DAY_MS) }));
+    for (let i = 0; i < 500; i++) {
+      const sha = i === 0 ? shared.sha256 : (await putVerified(blobs, bytesOf('expiring ' + i), 'image/png')).sha256;
+      await store.putEvidence(sampleEvidence({ id: 'ev-' + i, sha256: sha, expiresAt, metadata: { repository: repos[i % 3]! } }));
+    }
+    clock.t = T0_MS + 2 * DAY_MS;
+    const before = { ...calls, total: total() };
+    bucket.calls.delete = 0;
+    const result = await expireEvidence({ store, blobs, now: clock.now(), limit: 600 });
+    expect(result).toEqual({ expired: 500, blobsDeleted: 499, blobsRetained: 1, more: false });
+    // One list, ceil(500 / 90) = 6 reference queries, one transaction to mark, three audit appends of two calls each.
+    expect(calls.all - before.all).toBe(1 + 6 + 3);
+    expect(calls.batch - before.batch).toBe(1 + 3);
+    expect(total() - before.total).toBe(14);
+    expect(bucket.calls.delete).toBe(1);
+    expect(bucket.objects.size).toBe(1);
+    expect((await store.listAudit({})).map((a) => a.target.repository + ': ' + a.target.subject).sort()).toEqual([
+      'acme/a: 167 evidence items',
+      'acme/b: 167 evidence items',
+      'acme/c: 166 evidence items',
+    ]);
+    expect(evidenceExpiredAt((await store.getEvidence('ev-499'))!)).toBe(iso(clock.t));
+  });
+
+  it('[STORE-009] a run bounded to some repositories leaves the rows of the others for the next run', async () => {
+    const store = await migrated();
+    const blobs = new MemoryBlobStore();
+    for (let i = 0; i < 6; i++) {
+      const stored = await putVerified(blobs, bytesOf('row ' + i), 'image/png');
+      await store.putEvidence(sampleEvidence({ id: 'ev-' + i, sha256: stored.sha256, expiresAt: iso(T0_MS + DAY_MS - (6 - i)), metadata: { repository: 'acme/r' + (i % 3) } }));
+    }
+    clock.t = T0_MS + 2 * DAY_MS;
+    const first = await expireEvidence({ store, blobs, now: clock.now(), limit: 100, maxRepositories: 2 });
+    expect(first).toEqual({ expired: 4, blobsDeleted: 4, blobsRetained: 0, more: true });
+    expect(evidenceExpiredAt((await store.getEvidence('ev-2'))!)).toBeNull();
+    expect(await store.listAudit({})).toHaveLength(2);
+    const second = await expireEvidence({ store, blobs, now: clock.now(), limit: 100, maxRepositories: 2 });
+    expect(second).toEqual({ expired: 2, blobsDeleted: 2, blobsRetained: 0, more: false });
+  });
+
+  it('[BUDGET-010] spend totals cover every entry, beyond the 10,000 a listing returns', async () => {
+    const store = await migrated();
+    const total = 10_050;
+    for (let start = 0; start < total; start += 2500) {
+      await store.appendSpend(
+        Array.from({ length: Math.min(2500, total - start) }, (_, k) => {
+          const i = start + k;
+          return spendInput({ reviewId: 'rev-' + (i % 4), costMicros: 1 + (i % 7), at: iso(T0_MS + (i % 3) * DAY_MS), ...(i % 2 ? { category: 'browser', model: null, stage: null } : {}) });
+        }),
+      );
+    }
+    const expected = Array.from({ length: total }, (_, i) => 1 + (i % 7)).reduce((a, b) => a + b, 0);
+    expect(await store.listSpend({ repository: 'acme/shop' })).toHaveLength(10_000);
+    const summary = await store.spendSummary({ repository: 'acme/shop' });
+    expect(summary.totalMicros).toBe(expected);
+    expect(summary.entries).toBe(total);
+    expect(Object.values(summary.byDay).reduce((a, b) => a + b, 0)).toBe(expected);
+    expect(Object.keys(summary.byDay).sort()).toEqual([T0.slice(0, 10), iso(T0_MS + DAY_MS).slice(0, 10), iso(T0_MS + 2 * DAY_MS).slice(0, 10)]);
+    expect(summary.byCategory.model! + summary.byCategory.browser!).toBe(expected);
+    expect(summary.priceTableVersions).toEqual(['2026-12-01.1']);
+    const view = await readSpendView(store, { kind: 'installation', id: '42', period: null });
+    expect(view.totals).toMatchObject({ totalMicros: expected, entries: total });
+    expect(Object.keys(view.byMonth).sort()).toEqual(['2026-11', '2026-12']);
+    expect(view.byMonth['2026-11']! + view.byMonth['2026-12']!).toBe(expected);
+    // A review's model calls are read page by page, all of them.
+    const review = await readSpendView(store, { kind: 'review', id: 'rev-0', period: null });
+    expect(review.modelCalls).toHaveLength(Math.ceil(total / 4));
+    expect(review.totals.entries).toBe(Math.ceil(total / 4));
+    // Paging through entries returns each once.
+    const page = await store.listSpend({ reviewId: 'rev-1', limit: 1000, afterSeq: 4000 });
+    expect(page[0]!.seq).toBe(4002);
+    expect(page).toHaveLength(1000);
+  });
 });
 
 /* ------------------------------------------------------ blob backends */
 
+/**
+ * Like R2: a SHA-256 given at upload is checked against the bytes (a mismatch is refused) and kept as the
+ * object's checksum, which `head` returns. Bytes change only by a new upload, which replaces the checksum.
+ */
 class FakeR2Bucket implements R2BucketLike {
-  readonly objects = new Map<string, { bytes: Uint8Array; options: R2PutOptionsLike | undefined }>();
+  readonly objects = new Map<string, { bytes: Uint8Array; options: R2PutOptionsLike | undefined; checksum: string | null }>();
   writes = 0;
+  readonly calls = { head: 0, get: 0, delete: 0 };
 
-  async head(key: string): Promise<object | null> {
-    return this.objects.has(key) ? { key } : null;
+  async head(key: string): Promise<R2ObjectLike | null> {
+    this.calls.head++;
+    const object = this.objects.get(key);
+    if (!object) return null;
+    return { size: object.bytes.byteLength, checksums: object.checksum ? { sha256: hexBytes(object.checksum).buffer as ArrayBuffer } : {} };
   }
   async get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> {
+    this.calls.get++;
     const object = this.objects.get(key);
     return object ? { arrayBuffer: async () => object.bytes.slice().buffer as ArrayBuffer } : null;
   }
   async put(key: string, value: Uint8Array | ArrayBuffer, options?: R2PutOptionsLike): Promise<object | null> {
+    const bytes = new Uint8Array(value).slice();
+    if (options?.sha256 !== undefined && options.sha256 !== (await sha256Hex(bytes))) throw new Error('The SHA-256 checksum you specified did not match what we received.');
+    // The condition and the write are one step, as in R2.
     if (options?.onlyIf?.etagDoesNotMatch === '*' && this.objects.has(key)) return null;
     this.writes++;
-    this.objects.set(key, { bytes: new Uint8Array(value).slice(), options });
+    this.objects.set(key, { bytes, options, checksum: options?.sha256 ?? null });
     return { key };
   }
-  async delete(key: string): Promise<void> {
-    this.objects.delete(key);
+  async delete(keys: string | string[]): Promise<void> {
+    this.calls.delete++;
+    for (const key of typeof keys === 'string' ? [keys] : keys) this.objects.delete(key);
+  }
+  /** Someone with access to the bucket uploads other bytes under the key (R2 never lets bytes change otherwise). */
+  replace(key: string, bytes: Uint8Array, checksum: string | null = null): void {
+    this.objects.set(key, { bytes, options: undefined, checksum });
   }
 }
+
+const hexBytes = (hex: string): Uint8Array => new Uint8Array(hex.match(/../g)!.map((b) => parseInt(b, 16)));
 
 interface BlobBackend {
   blobs: BlobStore;
@@ -847,7 +1031,7 @@ const blobBackends: [string, () => BlobBackend][] = [
     'R2BlobStore on an R2 look-alike',
     () => {
       const bucket = new FakeR2Bucket();
-      return { blobs: new R2BlobStore(bucket), tamper: (sha, bytes) => void (bucket.objects.get(`evidence/sha256/${sha}`)!.bytes = bytes), close: () => undefined };
+      return { blobs: new R2BlobStore(bucket), tamper: (sha, bytes) => bucket.replace(`evidence/sha256/${sha}`, bytes), close: () => undefined };
     },
   ],
 ];
@@ -916,6 +1100,22 @@ describe.each(blobBackends)('blob store contract: %s', (_name, create) => {
     expect(await readVerified(backend.blobs, sha)).toEqual(bytes);
   });
 
+  it('[STORE-008] the status of an object: verified when intact, integrity_failed when replaced, missing when absent', async () => {
+    const stored = await putVerified(backend.blobs, bytesOf('a screenshot to list'), 'image/png');
+    expect(await blobStatus(backend.blobs, stored.sha256)).toBe('verified');
+    expect(await blobStatus(backend.blobs, await sha256Hex('never stored'))).toBe('missing');
+    backend.tamper(stored.sha256, bytesOf('other bytes under the same key'));
+    expect(await blobStatus(backend.blobs, stored.sha256)).toBe('integrity_failed');
+  });
+
+  it('[STORE-009] several objects are deleted at once; absent ones are ignored', async () => {
+    const a = await putVerified(backend.blobs, bytesOf('expiring a'), 'image/png');
+    const b = await putVerified(backend.blobs, bytesOf('expiring b'), 'image/png');
+    const kept = await putVerified(backend.blobs, bytesOf('kept'), 'image/png');
+    await deleteBlobs(backend.blobs, [a.sha256, b.sha256, await sha256Hex('never stored')]);
+    expect([await backend.blobs.has(a.sha256), await backend.blobs.has(b.sha256), await backend.blobs.has(kept.sha256)]).toEqual([false, false, true]);
+  });
+
   it('[STORE-004] a deleted object is gone and deleting again is harmless', async () => {
     const stored = await putVerified(backend.blobs, bytesOf('expiring'), 'image/png');
     await backend.blobs.delete(stored.sha256);
@@ -945,13 +1145,55 @@ describe('blob backend specifics', () => {
     const bucket = new FakeR2Bucket();
     const stored = await putVerified(new R2BlobStore(bucket), bytesOf('remote evidence'), 'image/png');
     const object = bucket.objects.get(`evidence/sha256/${stored.sha256}`);
-    expect(object?.options).toEqual({ onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: 'image/png' }, customMetadata: { sha256: stored.sha256 } });
+    // STORE-008: the upload carries its SHA-256, which R2 checks against the bytes and keeps.
+    expect(object?.options).toEqual({ onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: 'image/png' }, customMetadata: { sha256: stored.sha256 }, sha256: stored.sha256 });
+  });
+
+  it('[STORE-008] R2: an object uploaded with its hash is listed with one metadata request and no download', async () => {
+    const bucket = new FakeR2Bucket();
+    const blobs = new R2BlobStore(bucket);
+    const stored = await Promise.all(['one', 'two', 'three'].map((t) => putVerified(blobs, bytesOf('screenshot ' + t), 'image/png')));
+    bucket.calls.head = 0;
+    for (const s of stored) expect(await blobStatus(blobs, s.sha256)).toBe('verified');
+    expect(bucket.calls).toEqual({ head: 3, get: 0, delete: 0 });
+    expect(await blobs.head(stored[0]!.sha256)).toEqual({ bytes: bytesOf('screenshot one').byteLength, sha256: stored[0]!.sha256 });
+  });
+
+  it('[STORE-008] R2: an object without an attested hash (stored earlier, or replaced) is read and hashed', async () => {
+    const bucket = new FakeR2Bucket();
+    const blobs = new R2BlobStore(bucket);
+    const bytes = bytesOf('stored before uploads carried a hash');
+    const sha = await sha256Hex(bytes);
+    bucket.replace(blobs.keyFor(sha), bytes);
+    expect(await blobs.head(sha)).toEqual({ bytes: bytes.byteLength, sha256: null });
+    expect(await blobStatus(blobs, sha)).toBe('verified');
+    expect(bucket.calls.get).toBe(1);
+    // Replaced with other bytes and no hash: the read finds the mismatch.
+    bucket.replace(blobs.keyFor(sha), bytesOf('replaced'));
+    expect(await blobStatus(blobs, sha)).toBe('integrity_failed');
+    // Replaced with other bytes and their own hash, as R2 would require: the attested hash is not the key.
+    bucket.replace(blobs.keyFor(sha), bytesOf('replaced'), await sha256Hex(bytesOf('replaced')));
+    const gets = bucket.calls.get;
+    expect(await blobStatus(blobs, sha)).toBe('integrity_failed');
+    expect(bucket.calls.get).toBe(gets);
+    // R2 refuses an upload whose bytes do not match the hash it carries.
+    await expect(bucket.put('x', bytesOf('a'), { sha256: sha })).rejects.toThrow(/did not match/);
+  });
+
+  it('[STORE-009] R2: deleting 2500 objects takes three calls of at most 1000 keys', async () => {
+    const bucket = new FakeR2Bucket();
+    const blobs = new R2BlobStore(bucket);
+    const hashes = await Promise.all(Array.from({ length: 2500 }, (_, i) => sha256Hex('object ' + i)));
+    for (const h of hashes) bucket.replace(blobs.keyFor(h), new Uint8Array());
+    await deleteBlobs(blobs, hashes);
+    expect(bucket.calls.delete).toBe(3);
+    expect(bucket.objects.size).toBe(0);
   });
 
   it('[STORE-003] an R2 write is a conditional create: losing a race reports the object as existing', async () => {
     // `head` misses an object that another writer creates in the meantime.
     class RacingBucket extends FakeR2Bucket {
-      override async head(): Promise<object | null> {
+      override async head(): Promise<R2ObjectLike | null> {
         return null;
       }
     }

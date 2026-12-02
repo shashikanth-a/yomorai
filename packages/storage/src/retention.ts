@@ -1,5 +1,6 @@
 import type { BlobStore, MetadataStore } from '@yomorai/core';
 import type { AuditInput, EvidenceItem, EvidenceKind, RepoConfig } from '@yomorai/schemas';
+import { deleteBlobs } from './blobs.ts';
 
 /**
  * STORE-004. An expired evidence row keeps its shape; reads carry
@@ -43,8 +44,8 @@ export function expiryFor(kind: EvidenceKind, retention: Retention, nowMs: numbe
 }
 
 export interface ExpireEvidenceOptions {
-  store: Pick<MetadataStore, 'listExpiredEvidence' | 'blobReferenced' | 'markEvidenceExpired' | 'appendAudit'>;
-  blobs: Pick<BlobStore, 'delete'>;
+  store: Pick<MetadataStore, 'listExpiredEvidence' | 'referencedBlobs' | 'markEvidenceExpiredMany' | 'appendAudit'>;
+  blobs: Pick<BlobStore, 'delete' | 'deleteMany'>;
   /**
    * Epoch milliseconds. Use the same clock the metadata store was built with:
    * the store decides with its own clock whether a blob is still referenced.
@@ -52,6 +53,11 @@ export interface ExpireEvidenceOptions {
   now: number;
   /** Maximum number of evidence rows handled in this run. */
   limit: number;
+  /**
+   * Maximum number of repositories handled in this run (each costs one audit append). Rows of further
+   * repositories are left for the next run. Default: no limit.
+   */
+  maxRepositories?: number;
   /** Where audit records go; defaults to the store's audit log. */
   audit?: (record: AuditInput) => Promise<unknown>;
 }
@@ -61,37 +67,36 @@ export interface ExpireEvidenceResult {
   blobsDeleted: number;
   /** Blobs kept because evidence that has not expired references the same content. */
   blobsRetained: number;
-  /** True when the run stopped at `limit`; call again to continue. */
+  /** True when the run stopped at `limit` or `maxRepositories`; call again to continue. */
   more: boolean;
 }
 
 /**
- * One run of the retention job (STORE-004). For each expired row the blob is
- * deleted first (unless unexpired evidence shares it) and the row is marked
- * afterwards, so an interrupted run is simply repeated. Emits one
- * `evidence_expired` audit record per repository touched.
+ * One run of the retention job (STORE-004, STORE-009). The expired rows are read in one query; which of their
+ * blobs unexpired evidence still shares is asked in one query per chunk of hashes; the other blobs are deleted
+ * in as few calls as the blob store allows; then the rows are marked in one transaction. The blobs go first,
+ * so an interrupted run is simply repeated. Emits one `evidence_expired` audit record per repository touched.
  */
 export async function expireEvidence(opts: ExpireEvidenceOptions): Promise<ExpireEvidenceResult> {
   const nowIso = new Date(opts.now).toISOString();
-  const items = await opts.store.listExpiredEvidence(nowIso, opts.limit);
-  const deletedByHash = new Map<string, boolean>();
+  const listed = await opts.store.listExpiredEvidence(nowIso, opts.limit);
   const perRepository = new Map<string, number>();
-  let blobsDeleted = 0;
-  let blobsRetained = 0;
-
-  for (const item of items) {
-    if (!deletedByHash.has(item.sha256)) {
-      const referenced = await opts.store.blobReferenced(item.sha256);
-      if (referenced) blobsRetained++;
-      else {
-        await opts.blobs.delete(item.sha256);
-        blobsDeleted++;
-      }
-      deletedByHash.set(item.sha256, !referenced);
-    }
-    await opts.store.markEvidenceExpired(item.id, nowIso);
-    perRepository.set(item.metadata.repository, (perRepository.get(item.metadata.repository) ?? 0) + 1);
+  const items: typeof listed = [];
+  for (const item of listed) {
+    const repository = item.metadata.repository;
+    if (!perRepository.has(repository) && opts.maxRepositories !== undefined && perRepository.size >= opts.maxRepositories) continue;
+    perRepository.set(repository, (perRepository.get(repository) ?? 0) + 1);
+    items.push(item);
   }
+
+  const hashes = [...new Set(items.map((i) => i.sha256))];
+  const referenced = await opts.store.referencedBlobs(hashes);
+  const unreferenced = hashes.filter((h) => !referenced.has(h));
+  await deleteBlobs(opts.blobs, unreferenced);
+  await opts.store.markEvidenceExpiredMany(
+    items.map((i) => i.id),
+    nowIso,
+  );
 
   const audit = opts.audit ?? ((record: AuditInput) => opts.store.appendAudit(record));
   for (const [repository, count] of perRepository) {
@@ -105,5 +110,6 @@ export async function expireEvidence(opts: ExpireEvidenceOptions): Promise<Expir
     });
   }
 
-  return { expired: items.length, blobsDeleted, blobsRetained, more: items.length >= opts.limit && items.length > 0 };
+  const more = (listed.length >= opts.limit && listed.length > 0) || items.length < listed.length;
+  return { expired: items.length, blobsDeleted: unreferenced.length, blobsRetained: hashes.length - unreferenced.length, more };
 }

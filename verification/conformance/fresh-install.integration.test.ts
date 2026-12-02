@@ -78,7 +78,7 @@ function fakeR2(): R2BucketLike {
       return {};
     },
     head: async (key) => (objects.has(key) ? {} : null),
-    delete: async (key) => void objects.delete(key),
+    delete: async (keys) => void (typeof keys === 'string' ? [keys] : keys).forEach((key) => objects.delete(key)),
   };
 }
 

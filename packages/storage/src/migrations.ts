@@ -146,7 +146,28 @@ const V3: Migration = {
   ],
 };
 
-export const MIGRATIONS: readonly Migration[] = [V1, V2, V3];
+const V4: Migration = {
+  version: 4,
+  name: 'report summaries',
+  statements: [
+    // STORE-007: what a list of reviews shows of a report, written in the same statement as the report. Null for
+    // reports stored before this version until a list reads them.
+    'ALTER TABLE reports ADD COLUMN summary TEXT',
+  ],
+};
+
+const V5: Migration = {
+  version: 5,
+  name: 'query indexes',
+  statements: [
+    // DASH-012: the review list filtered by state, newest first, read from the index instead of filtered after LIMIT.
+    'CREATE INDEX reviews_by_repository_state ON reviews (repository, state, created_at DESC, id DESC)',
+    // The configuration in force: the newest version of a repository without sorting its versions.
+    'CREATE INDEX repo_config_versions_latest ON repo_config_versions (repository, seq DESC)',
+  ],
+};
+
+export const MIGRATIONS: readonly Migration[] = [V1, V2, V3, V4, V5];
 
 const latest = (migrations: readonly Migration[]): number => migrations.reduce((max, m) => Math.max(max, m.version), 0);
 
