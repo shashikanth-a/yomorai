@@ -130,12 +130,16 @@ export interface RunRef {
   index: Record<string, string>;
   checkpoints: string[];
   firstGuardedStep: number | null;
+  /** SCEN-013: the request that made that step guarded; absent in records written before it existed. */
+  firstGuardedRequest?: string | null;
   browserVersion: string;
   authenticated: boolean;
   completed: boolean;
   stoppedBefore: number | null;
   authChallenge: string | null;
   navigationFailed: boolean;
+  /** SCEN-013: the failed navigation's step message (or outcome); absent in records written before it existed. */
+  navigationReason?: string | null;
   /** STORE-006: this production execution was reused from an earlier capture. */
   reusedFrom?: { reviewId: string; executionId: string } | null;
 }

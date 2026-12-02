@@ -122,6 +122,24 @@ describe('consolidated comment', () => {
     expect(body).toContain('**◌ No verdict**');
   });
 
+  it('[SCEN-013] the terminal report shows why each scenario was not compared, in full and once per reason', () => {
+    const long =
+      'not compared: the route could not be opened in production (the production guard blocked POST /cdn-cgi/collect; if that request changes nothing, add it to the production safeRequests; if it is telemetry, to ignoredRequests)';
+    const report = sampleReport({
+      partial: true,
+      partialReasons: ['2 scenario(s) did not run in both environments'],
+      findings: [],
+      scenarios: [
+        sampleScenario({ id: 'sc-a', name: 'Visit /', route: '/', viewport: 'desktop-1440', status: 'preview_only', notes: [long] }),
+        sampleScenario({ id: 'sc-b', name: 'Visit /', route: '/', viewport: 'mobile-390', status: 'preview_only', notes: [long] }),
+      ],
+    });
+    const out = renderText(report);
+    expect(out).toContain(long);
+    expect(out.split(long).length - 1).toBe(1);
+    expect(out).toContain('Why (/ desktop-1440, / mobile-390)');
+  });
+
   it('[GH-002] shows the performance table with medians and every verdict', () => {
     const m = (metric: string, verdict: 'regression' | 'improvement' | 'within_noise' | 'incomparable' | 'not_measured', prod: number | null, prev: number | null) => ({
       metric,
@@ -458,7 +476,7 @@ describe('other formats', () => {
     expect(renderJson(report).indexOf('"baseline"')).toBeLessThan(renderJson(report).indexOf('"conclusion"'));
   });
 
-  it('[CLI-004] renderText lists findings, gaps, skipped scenarios, cost and the exit code', () => {
+  it('[CLI-004, CLI-007] renderText lists findings, gaps, skipped scenarios, cost and the exit code', () => {
     const report = sampleReport({
       evidenceGaps: [{ kind: 'ax_tree', environment: 'production', scenarioId: 'sc-1', checkpoint: 'final', reason: 'timeout' }],
       scenarios: [sampleScenario(), sampleScenario({ id: 'sc-2', name: 'Cart', status: 'skipped_limit', notes: ['limit'] })],
@@ -473,6 +491,8 @@ describe('other formats', () => {
     expect(text).toContain('Exit code: 1 (findings at or above the failing threshold)');
     expect(text).not.toMatch(/\u001b/);
     expect(exitCodeFor(sampleReport({ findings: [], conclusion: 'success' })).code).toBe(0);
-    expect(exitCodeFor(sampleReport({ findings: [], conclusion: 'neutral', partial: true })).code).toBe(3);
+    // CLI-007: a partial review that compared something exits by its findings; one that compared nothing exits 3.
+    expect(exitCodeFor(sampleReport({ findings: [], conclusion: 'neutral', partial: true, scenarios: [sampleScenario()] })).code).toBe(0);
+    expect(exitCodeFor(sampleReport({ findings: [], conclusion: 'neutral', partial: true, scenarios: [sampleScenario({ status: 'preview_only' })] })).code).toBe(3);
   });
 });

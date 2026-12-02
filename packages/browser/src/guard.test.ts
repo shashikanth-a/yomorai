@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideRequest, isSafeListed, wouldBeGuardedInProduction, type GuardPolicy } from './guard.ts';
+import { decideRequest, isSafeListed, isTelemetry, requestLabel, wouldBeGuardedInProduction, type GuardPolicy } from './guard.ts';
 
 const prod: GuardPolicy = {
   environment: 'production',
@@ -8,6 +8,56 @@ const prod: GuardPolicy = {
 };
 const prev: GuardPolicy = { environment: 'preview', allowedOrigins: ['https://preview.example.com'], safeRequests: [] };
 const req = (method: string, url: string, isMainFrameNavigation = false) => ({ method, url, isMainFrameNavigation });
+
+describe('telemetry (SCEN-012)', () => {
+  const withIgnored: GuardPolicy = { ...prod, ignoredRequests: [{ method: 'POST', url: 'https://app.example.com/api/telemetry*', reason: 'our analytics' }] };
+
+  it('[SCEN-012, SCEN-003] blocks Cloudflare Web Analytics and ignoredRequests (never sent) and marks them as telemetry', () => {
+    for (const [r, policy] of [
+      [req('POST', 'https://app.example.com/cdn-cgi/rum?'), prod],
+      [req('POST', 'https://app.example.com/api/telemetry/v1'), withIgnored],
+    ] as const) {
+      expect(decideRequest(r, policy), r.url).toMatchObject({ action: 'block', by: 'production_guard', telemetry: true });
+    }
+  });
+
+  it('[SCEN-012, SCEN-003] everything else that changes state is blocked without the telemetry mark, exactly as before', () => {
+    for (const url of ['https://app.example.com/api/orders', 'https://app.example.com/cdn-cgi/rum-not', 'https://app.example.com/x/cdn-cgi/rum', 'https://app.example.com/api/telemetry/v1']) {
+      const d = decideRequest(req('POST', url), prod);
+      expect(d, url).toMatchObject({ action: 'block', by: 'production_guard' });
+      expect('telemetry' in d && d.telemetry, url).toBeFalsy();
+    }
+    // ignoredRequests match method and URL exactly like safeRequests.
+    expect(isTelemetry({ method: 'PUT', url: 'https://app.example.com/api/telemetry/v1' }, withIgnored.ignoredRequests)).toBe(false);
+  });
+
+  it('[SCEN-012, SCEN-008] a navigation (a form submission) is never telemetry, even on a listed path', () => {
+    for (const url of ['https://app.example.com/api/telemetry/v1', 'https://app.example.com/cdn-cgi/rum']) {
+      expect(isTelemetry({ method: 'POST', url, isNavigation: true }, withIgnored.ignoredRequests), url).toBe(false);
+      const d = decideRequest({ method: 'POST', url, isMainFrameNavigation: true, isNavigation: true }, withIgnored);
+      expect('telemetry' in d && d.telemetry, url).toBeFalsy();
+    }
+  });
+
+  it('[SCEN-012] safe-listed requests are still sent, and preview is still never blocked', () => {
+    expect(decideRequest(req('POST', 'https://app.example.com/api/search?q=mug'), withIgnored)).toEqual({ action: 'allow' });
+    expect(decideRequest(req('POST', 'https://preview.example.com/cdn-cgi/rum?'), prev)).toEqual({ action: 'allow' });
+  });
+
+  it("[SCEN-012, SCEN-008] the preview's prediction does not stop production for telemetry, and still does for anything else", () => {
+    const production = { productionOrigin: 'https://app.example.com', safeRequests: prod.safeRequests, ignoredRequests: withIgnored.ignoredRequests! };
+    const previews = ['https://preview.example.com'];
+    expect(wouldBeGuardedInProduction({ method: 'POST', url: 'https://preview.example.com/cdn-cgi/rum?' }, previews, production)).toBe(false);
+    expect(wouldBeGuardedInProduction({ method: 'POST', url: 'https://preview.example.com/api/telemetry/x' }, previews, production)).toBe(false);
+    expect(wouldBeGuardedInProduction({ method: 'POST', url: 'https://preview.example.com/api/telemetry/x', isNavigation: true }, previews, production)).toBe(true);
+    expect(wouldBeGuardedInProduction({ method: 'POST', url: 'https://preview.example.com/api/orders' }, previews, production)).toBe(true);
+  });
+
+  it('[SCEN-013] names a request by method and path, never its query', () => {
+    expect(requestLabel('post', 'https://app.example.com/api/orders?token=secret')).toBe('POST /api/orders');
+    expect(requestLabel('DELETE', 'not a url?x=1')).toBe('DELETE not a url');
+  });
+});
 
 describe('request guard', () => {
   it('[SCEN-003] blocks every state-changing method to production origins', () => {

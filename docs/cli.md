@@ -23,7 +23,7 @@ replaced by `[REDACTED]` in all output.
 | 0 | Success. For `review`: completed with no confirmed regression or unintended change at or above `report.failOn`. |
 | 1 | `review`: such findings exist (remote: the conclusion is `failure`). `doctor`: a check failed. `evidence export`, `evidence verify`, `audit verify`: verification failed. |
 | 2 | Configuration, input or authorization error: invalid configuration, unknown review, missing or rejected token, refused approval, unknown flag. |
-| 3 | Incomplete: the review failed, was cancelled, exhausted its budget, or (remote) is waiting for approval; or the deployment could not be reached. |
+| 3 | Incomplete: the review failed, was cancelled, exhausted its budget, or (remote) is waiting for approval; the deployment could not be reached; or the review compared no page in both environments. A partial review that compared some pages exits by its findings. The report's "Exit code" line always matches. |
 
 Errors with the codes `invalid_config`, `invalid_input`, `not_authorized`,
 `not_found` and `origin_not_allowed` exit 2; every other error exits 3.

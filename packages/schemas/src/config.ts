@@ -54,6 +54,11 @@ export const EnvironmentConfig = z.object({
   discovery: z.array(DiscoverySource).min(1),
   readiness: Readiness.default({ paths: ['/'], timeoutSeconds: 300 }),
   safeRequests: z.array(SafeRequest).default([]),
+  /**
+   * SCEN-012: the environment's own telemetry (analytics, logging beacons). In production these requests are
+   * blocked and recorded like any guarded request, never sent, but they do not stop the step that caused them.
+   */
+  ignoredRequests: z.array(SafeRequest).default([]),
   /** Seed sets and test identities this environment provides (SCEN-009). */
   seedSets: z.array(Id).default([]),
 });

@@ -98,7 +98,7 @@ separate problems. The footer clock differs between the two loads: an **environm
 
 The exit code is for your CI: `0` when nothing at or above `report.failOn` (default `high`) is a regression or
 an unintended change, `1` when something is, `2` for a configuration or input error, `3` when the review did
-not complete. Exit `0` does not mean "nothing changed"; read the conclusion.
+not complete or compared no page. Exit `0` does not mean "nothing changed"; read the conclusion.
 
 ## 4. Look closer
 

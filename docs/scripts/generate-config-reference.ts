@@ -88,6 +88,11 @@ export const DESCRIPTIONS: Record<string, string> = {
   'environments.<env>.safeRequests[].method': 'HTTP method of the allowed request.',
   'environments.<env>.safeRequests[].url': 'Glob over the full URL, for example `https://app.example.com/api/search*`.',
   'environments.<env>.safeRequests[].reason': 'Why the request is safe. Required, so the allowlist documents itself.',
+  'environments.<env>.ignoredRequests':
+    'Your own telemetry on a production origin, which you declare does not change what a later step shows. In production these requests are blocked and recorded, never sent, but do not stop the step that sent them. A navigation (a form submission) is never treated this way. Cloudflare Web Analytics (`/cdn-cgi/rum`) is treated this way without being listed. Has no effect in preview.',
+  'environments.<env>.ignoredRequests[].method': 'HTTP method of the request.',
+  'environments.<env>.ignoredRequests[].url': 'Glob over the full URL, for example `https://app.example.com/api/telemetry*`.',
+  'environments.<env>.ignoredRequests[].reason': 'Why the request is telemetry. Required, so the list documents itself.',
   'environments.<env>.seedSets':
     'Names of seed data sets and test identities this environment provides. A scenario that `requires` a name missing here is reported `precondition_unavailable` for that environment.',
 

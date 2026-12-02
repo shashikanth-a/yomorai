@@ -36,11 +36,21 @@ interface ReviewJson {
   failedStage?: unknown;
   errorCode?: unknown;
   partial?: unknown;
+  partialReasons?: unknown;
   failOn?: unknown;
   findings?: unknown;
   failingFindingIds?: unknown;
   error?: { code?: unknown; message?: unknown };
 }
+
+/** A sentence from the CLI's JSON, safe for a workflow log: one line, no workflow command (`::`), bounded. */
+const sentence = (v: unknown): string =>
+  typeof v === 'string'
+    ? v
+        .replace(/[\r\n\t]+/g, ' ')
+        .replace(/::/g, ': :')
+        .slice(0, 200)
+    : '';
 
 const word = (v: unknown, fallback: string): string => (typeof v === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(v) ? v : fallback);
 
@@ -92,6 +102,17 @@ export function interpret(run: CliRun, inputs: Pick<Inputs, 'failOn'>): ActionRe
       };
     }
     case 3:
+      // CLI-007: the review finished but compared nothing in both environments; say why instead of "did not finish".
+      if (json.status === 'succeeded')
+        return {
+          exitCode: inputs.failOn === 'incomplete' ? 1 : 0,
+          outputs: { 'review-id': reviewId, conclusion: 'incomplete' },
+          message:
+            id +
+            ' compared no page in both environments, so no conclusion can be drawn from it' +
+            (Array.isArray(json.partialReasons) && json.partialReasons.length ? ': ' + json.partialReasons.map(sentence).filter(Boolean).slice(0, 5).join('; ') : '') +
+            '. The report lists why each page was not compared.',
+        };
       return {
         exitCode: inputs.failOn === 'incomplete' ? 1 : 0,
         outputs: { 'review-id': reviewId, conclusion: 'incomplete' },

@@ -3,7 +3,7 @@ import type { Browser, BrowserContext, Locator, Page, Request, Route } from 'pla
 import type { BrowserProvider, CapturedCheckpoint, ExecutionRequest, ExecutionResult, ImageDiffRequest, ImageDiffResult, Readiness } from '@yomorai/core';
 import { diffCore, rasteriseMask } from '@yomorai/analysis-visual';
 import { AxTree, DomSnapshot, YomoraiError, type AxeResult, type AxNode, type FocusOrder, type RuntimeEvent, type ScenarioStep, type StepOutcome, type Target } from '@yomorai/schemas';
-import { decideRequest, isMutating, originOf, restrictStorageState, wouldBeGuardedInProduction } from './guard.ts';
+import { decideRequest, isMutating, originOf, requestLabel, restrictStorageState, wouldBeGuardedInProduction } from './guard.ts';
 import { collectDom, collectResources, describeFocus, detectChallenge, dialogOpen, NO_MOTION_CSS } from './page-scripts.ts';
 
 /**
@@ -111,15 +111,20 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
     const outcomes: StepOutcome[] = [];
     let currentStep: number | null = null;
     let firstGuardedStep: number | null = null;
+    // SCEN-013: the request that made that step guarded, by method and path.
+    let firstGuardedRequest: string | null = null;
     let probeBlocked = false;
     let authChallenge: ExecutionResult['authChallenge'] = null;
     let resources: ExecutionResult['resources'] = { entries: [] };
     let context: BrowserContext | null = null;
     const production = req.environment === 'production';
-    const policy = { environment: req.environment, allowedOrigins: req.allowedOrigins, safeRequests: req.safeRequests };
+    const policy = { environment: req.environment, allowedOrigins: req.allowedOrigins, safeRequests: req.safeRequests, ignoredRequests: req.ignoredRequests ?? [] };
     const event = (e: Omit<RuntimeEvent, 'timestamp' | 'stepIndex'>, list = runtime) => void list.push({ ...e, message: e.message.slice(0, 1000), stepIndex: currentStep, timestamp: iso(now()) });
-    const noteGuarded = () => {
-      if (firstGuardedStep === null && currentStep !== null) firstGuardedStep = currentStep;
+    const noteGuarded = (method: string, url: string) => {
+      if (firstGuardedStep === null && currentStep !== null) {
+        firstGuardedStep = currentStep;
+        firstGuardedRequest = requestLabel(method, url);
+      }
     };
 
     try {
@@ -152,14 +157,19 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           probeBlocked = true;
           return route.abort('blockedbyclient');
         }
-        const decision = decideRequest({ method, url, isMainFrameNavigation: mainNav }, policy);
+        const isNavigation = request.isNavigationRequest();
+        const decision = decideRequest({ method, url, isMainFrameNavigation: mainNav, isNavigation }, policy);
         if (decision.action === 'block') {
           const by = decision.by;
-          event({ type: by === 'production_guard' ? 'request_blocked' : 'navigation_blocked', message: decision.reason, url, method, blockedBy: by }, blocked);
-          if (by === 'production_guard') noteGuarded();
+          event(
+            { type: by === 'production_guard' ? 'request_blocked' : 'navigation_blocked', message: decision.reason, url, method, blockedBy: by, ...(decision.telemetry ? { telemetry: true } : {}) },
+            blocked,
+          );
+          // SCEN-012: telemetry is blocked and recorded, but does not mark the step as guarded.
+          if (by === 'production_guard' && !decision.telemetry) noteGuarded(method, url);
           return route.abort('blockedbyclient');
         }
-        if (!production && req.guardPreview && wouldBeGuardedInProduction({ method, url }, req.allowedOrigins, req.guardPreview)) noteGuarded();
+        if (!production && req.guardPreview && wouldBeGuardedInProduction({ method, url, isNavigation }, req.allowedOrigins, req.guardPreview)) noteGuarded(method, url);
         if (mainNav) {
           // A server redirect is not re-intercepted, so follow it by hand and check where it leads.
           try {
@@ -189,7 +199,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           const origin = originOf(ws.url().replace(/^ws/, 'http'));
           if (origin && req.allowedOrigins.includes(origin)) {
             event({ type: 'request_blocked', message: 'WebSocket to production is blocked', url: ws.url(), method: 'WEBSOCKET', blockedBy: 'websocket_guard' }, blocked);
-            noteGuarded();
+            noteGuarded('WEBSOCKET', ws.url());
             void ws.close({ code: 1008, reason: 'blocked' });
           } else ws.connectToServer();
         });
@@ -434,10 +444,13 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         let stepReadiness: Readiness | undefined;
         if (step.action === 'navigate' && !legacy) stepReadiness = lastReadiness;
         else if (step.action !== 'checkpoint' && step.action !== 'assert' && step.action !== 'waitFor') stepReadiness = lastReadiness = await afterStep();
-        const guardHit = blocked.slice(blockedBefore).some((e) => e.blockedBy === 'production_guard' || e.blockedBy === 'websocket_guard');
-        if (guardHit) {
+        // SCEN-012: telemetry the guard blocked does not stop the step; anything else it blocked does (SCEN-008).
+        const stopper = blocked.slice(blockedBefore).find((e) => (e.blockedBy === 'production_guard' || e.blockedBy === 'websocket_guard') && !e.telemetry);
+        const guardHit = stopper !== undefined;
+        if (stopper) {
           outcome = 'blocked';
-          message = 'blocked_by_production_guard';
+          // SCEN-013: name the request (method and path, never the query) so the report can say why.
+          message = 'blocked_by_production_guard: ' + requestLabel(stopper.method ?? 'GET', stopper.url);
         }
         outcomes.push({
           index: i,
@@ -491,6 +504,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         resources,
         blocked,
         firstGuardedStep,
+        firstGuardedRequest,
         authChallenge,
         browserSeconds: (tick(), Math.max(0, share.seconds)),
         capture: variance ? 'variance' : 'full',

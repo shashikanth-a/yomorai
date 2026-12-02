@@ -223,6 +223,30 @@ describe('production-baseline cache: invalidation (adversarial)', () => {
     }
   });
 
+  it('[STORE-006, SCEN-012] a changed production guard list (origins, safeRequests, ignoredRequests) changes the key and nothing is reused', async () => {
+    const base = configOf().environments.production;
+    const variants = [
+      { ...base, origins: [...base.origins, 'https://cdn.example.com'] },
+      { ...base, safeRequests: [{ method: 'POST', url: 'https://app.example.com/api/search*', reason: 'read-only' }] },
+      { ...base, ignoredRequests: [{ method: 'POST', url: 'https://app.example.com/api/telemetry*', reason: 'analytics' }] },
+    ];
+    for (const [i, production] of variants.entries()) {
+      const dir = mkdtempSync(join(tmpdir(), 'yomorai-cache-'));
+      try {
+        const w = await world(configOf(), dir);
+        await push(w);
+        expect((await push(w)).production).toBe(0);
+        await w.engine.close();
+        const changed = await world(configOf({ environments: { ...configOf().environments, production } as RepoConfigInput['environments'] }), dir, 'test-' + (i + 2));
+        changed.clock.advance(60_000);
+        expect((await push(changed)).production, JSON.stringify(production)).toBe(2);
+        await changed.engine.close();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
   it('[STORE-006] a different browser version changes the key', async () => {
     const w = await world();
     await push(w);

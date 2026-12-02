@@ -146,3 +146,12 @@ export const ReviewReport = z.strictObject({
   notes: z.array(z.string()).optional(),
 });
 export type ReviewReport = z.infer<typeof ReviewReport>;
+
+/**
+ * CLI-007: a review that gives no assurance, because no scenario was compared in both environments while
+ * something was to be compared: planned scenarios exist, or the review is partial (application files changed but
+ * no scenario could be planned). A review with nothing to compare and nothing missing is not this.
+ */
+export function nothingCompared(report: Pick<ReviewReport, 'scenarios' | 'partial'>): boolean {
+  return !report.scenarios.some((s) => s.status === 'compared') && (report.scenarios.length > 0 || report.partial);
+}

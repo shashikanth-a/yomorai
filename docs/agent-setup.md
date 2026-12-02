@@ -73,7 +73,7 @@ npx -y yomorai review --production <production> --preview <preview> --routes /,/
 `--routes` takes a comma-separated list: pass every route you configured (routes left out are reported as not
 planned). The verdict is the line that starts with `●` (nothing blocking), `■` (changes need attention) or `◌` (no
 verdict: the review was partial or inconclusive; say so, never report it as a pass), and the exit code: `0` nothing blocking, `1` a confirmed regression or unintended change, `2` a
-configuration or input error, `3` the review did not finish. `Environmental difference` findings (clocks, ads) are
+configuration or input error, `3` the review did not finish or compared no page. `Environmental difference` findings (clocks, ads) are
 noise Yomorai already set aside. Tell the user the verdict and each regression.
 
 ## 6. Offer every pull request

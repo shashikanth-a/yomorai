@@ -98,16 +98,17 @@ export function renderText(report: ReviewReport, opts: TextOptions = {}): string
   if (view.notCompared.length > 0) {
     out.push(
       ...table(
-        view.notCompared.map((s) => [
-          '◌ ' + scenarioStatusLabel(s.status),
-          plain(s.name, 50),
-          plain(s.route, 40),
-          plain(s.viewport, 20),
-          plain((s.notes ?? []).join('; ') || 'no reason was recorded', 100),
-        ]),
+        view.notCompared.map((s) => ['◌ ' + scenarioStatusLabel(s.status), plain(s.name, 50), plain(s.route, 40), plain(s.viewport, 20)]),
         (cell) => cell,
       ),
     );
+    // SCEN-013: the reasons in full, below the table (a table cell cuts them off), each once with the scenarios it applies to.
+    const why = new Map<string, string[]>();
+    for (const sc of view.notCompared) {
+      const reason = plain((sc.notes ?? []).join('; ') || 'no reason was recorded', 600);
+      why.set(reason, [...(why.get(reason) ?? []), sc.route + ' ' + sc.viewport]);
+    }
+    for (const [reason, where] of why) out.push('  Why (' + plain(where.join(', '), 200) + '): ' + reason);
   }
 
   const perfRows = report.performance.flatMap((p) =>

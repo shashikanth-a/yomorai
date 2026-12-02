@@ -61,7 +61,7 @@ inputs:
     required: false
     default: 'false'
   fail-on:
-    description: '`findings` (default): fail the step when the review finds a regression or unintended change at or above report.failOn. `incomplete`: also fail when the review did not finish. `never`: only report.'
+    description: '`findings` (default): fail the step when the review finds a regression or unintended change at or above report.failOn. `incomplete`: also fail when the review did not finish or compared no page in both environments (a partial review that compared some pages passes on its findings). `never`: only report.'
     required: false
     default: findings
   github-token:

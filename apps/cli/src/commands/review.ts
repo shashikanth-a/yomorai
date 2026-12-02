@@ -1,7 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { TERMINAL_STATES, YomoraiError, type Finding, type ReviewEvent } from '@yomorai/schemas';
+import { nothingCompared, TERMINAL_STATES, YomoraiError, type Finding, type ReviewEvent, type ReviewReport } from '@yomorai/schemas';
 import { CliExit, EXIT } from '../io.ts';
+import { loadReporting } from '../optional.ts';
 import { failingFindings, list, parseScope, runLocalReview, type StageEvent } from '../local.ts';
 import { abs, assertRepository, dataDirFor, findConfigFile, readConfigFile, readProject } from '../project.ts';
 import { resolveRemote } from '../remote.ts';
@@ -29,6 +30,24 @@ function prNumber(value: string | undefined): number | undefined {
   const n = Number(value);
   if (!Number.isInteger(n) || n <= 0) throw new YomoraiError('invalid_input', '--pr takes a pull request number, got "' + value + '".');
   return n;
+}
+
+/**
+ * CLI-004, CLI-007: the exit code of `review`. A review that did not finish exits 3. With a report, the code the
+ * printed report states (`exitCodeFor` in packages/reporting). Without one (the remote API may omit it), whether
+ * anything was compared is unknown, so the review exits by its blocking findings alone, as before.
+ */
+export async function reviewExitCode(finished: boolean, report: ReviewReport | null | undefined, blocking: boolean): Promise<number> {
+  return exitFromReport(finished, report, blocking, (await loadReporting()).exitCodeFor);
+}
+
+/** `reviewExitCode` with the report's own rule passed in; without the reporting package, the same rule from schemas. */
+export function exitFromReport(finished: boolean, report: ReviewReport | null | undefined, blocking: boolean, exitCodeFor: ((report: ReviewReport) => { code: number }) | null): number {
+  if (!finished) return EXIT.incomplete;
+  if (!report) return blocking ? EXIT.findings : EXIT.ok;
+  if (exitCodeFor) return exitCodeFor(report).code;
+  if (blocking || report.conclusion === 'failure') return EXIT.findings;
+  return nothingCompared(report) ? EXIT.incomplete : EXIT.ok;
 }
 
 export function registerReview(program: Command, ctx: Ctx): void {
@@ -79,7 +98,7 @@ async function localReview({ io, out }: Ctx, flags: ReviewFlags): Promise<number
   });
   const failOn = loaded?.config.report.failOn ?? 'high';
   const failing = result.status === 'succeeded' ? failingFindings(result.findings, failOn) : [];
-  const exitCode = result.status !== 'succeeded' ? EXIT.incomplete : failing.length ? EXIT.findings : EXIT.ok;
+  const exitCode = await reviewExitCode(result.status === 'succeeded', result.report, failing.length > 0);
 
   if (flags.html && result.report) {
     const { html, full } = await reportHtml(result.report);
@@ -163,7 +182,7 @@ async function remoteReview({ io, out }: Ctx, flags: ReviewFlags): Promise<numbe
   const detail = await client.followReview(started.reviewId, { onEvent });
   const state = detail.review.state;
   const findings: Finding[] = TERMINAL_STATES.includes(state) ? await client.findings(started.reviewId) : [];
-  const exitCode = state !== 'succeeded' ? EXIT.incomplete : detail.report?.conclusion === 'failure' ? EXIT.findings : EXIT.ok;
+  const exitCode = await reviewExitCode(state === 'succeeded', detail.report, (detail.report?.conclusion ?? detail.summary.conclusion) === 'failure');
   const failedStage = detail.review.failure?.stage ?? null;
   if (flags.html && detail.report) writeFileSync(abs(io, flags.html), (await reportHtml(detail.report)).html);
   if (flags.json) {

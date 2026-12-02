@@ -46,11 +46,13 @@ export interface Reporting {
   renderText: ((report: ReviewReport) => string) | null;
   renderJson: ((report: ReviewReport) => unknown) | null;
   renderHtml: ((report: ReviewReport) => string | Promise<string>) | null;
+  /** CLI-004, CLI-007: the exit code the printed report states. */
+  exitCodeFor: ((report: ReviewReport) => { code: number }) | null;
 }
 
 export async function loadReporting(): Promise<Reporting> {
   const mod = (await import('@yomorai/reporting')) as Record<string, unknown>;
-  return { renderText: fn(mod, 'renderText'), renderJson: fn(mod, 'renderJson'), renderHtml: fn(mod, 'renderHtml') };
+  return { renderText: fn(mod, 'renderText'), renderJson: fn(mod, 'renderJson'), renderHtml: fn(mod, 'renderHtml'), exitCodeFor: fn(mod, 'exitCodeFor') };
 }
 
 /** The Lighthouse runner, when the performance application is present and its dependencies load. */

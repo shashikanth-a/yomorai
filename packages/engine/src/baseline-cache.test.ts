@@ -18,11 +18,12 @@ const base: CacheKeyInput = {
   browserVersion: '131.0',
   authProfile: 'none',
   analysis: config.analysis,
+  guard: { origins: ['https://app.example.com'], safeRequests: [], ignoredRequests: [] },
   pass: 1,
 };
 
 describe('production-baseline cache key', () => {
-  it('[STORE-006, BROWSER-014] is stable for identical inputs and changes with every component of the key, the device pixel ratio included', async () => {
+  it('[STORE-006, BROWSER-014, SCEN-012] is stable for identical inputs and changes with every component of the key, the device pixel ratio and the guard lists included', async () => {
     const key = await baselineCacheKey(base);
     expect(key).toMatch(/^[0-9a-f]{64}$/);
     expect(await baselineCacheKey({ ...base })).toBe(key);
@@ -44,6 +45,9 @@ describe('production-baseline cache key', () => {
       { browserVersion: '132.0' },
       { authProfile: 'shopper@k1:2026-11-30T10:00:00.000Z' },
       { analysis: { ...config.analysis, visual: { ...config.analysis.visual, masks: [{ selector: '.carousel', reason: 'rotates' }] } } },
+      { guard: { origins: ['https://app.example.com', 'https://cdn.example.com'], safeRequests: [], ignoredRequests: [] } },
+      { guard: { origins: ['https://app.example.com'], safeRequests: [{ method: 'POST', url: 'https://app.example.com/api/search*', reason: 'read-only' }], ignoredRequests: [] } },
+      { guard: { origins: ['https://app.example.com'], safeRequests: [], ignoredRequests: [{ method: 'POST', url: 'https://app.example.com/api/telemetry*', reason: 'analytics' }] } },
       { pass: 2 },
     ];
     const keys = await Promise.all(variants.map((v) => baselineCacheKey({ ...base, ...v })));

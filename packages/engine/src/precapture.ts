@@ -3,6 +3,7 @@ import { meterMicros, priceBook, scopesFor, settleOperation, type BlobStore, typ
 import { planScenarios, profileFor, viewportProfiles } from '@yomorai/scenarios';
 import { YomoraiError, type AuditInput, type IntentRecord, type Permission, type RepoConfig, type RepoSettings, type SpendEntryInput } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
+import { blockedAuditRecords } from './navigation.ts';
 import { expiryFor } from '@yomorai/storage';
 import { baselineCacheKey, cacheEntryFor, productionCommitNow } from './baseline-cache.ts';
 import type { LedgerPort } from './context.ts';
@@ -159,6 +160,7 @@ export async function precaptureProduction(
           // The production guard (SCEN-003) and the navigation allowlist apply as in any review.
           allowedOrigins: production.origins,
           safeRequests: production.safeRequests,
+          ignoredRequests: production.ignoredRequests,
           analysis: config.analysis,
           stopBefore: null,
           auth: null,
@@ -229,13 +231,13 @@ export async function precaptureProduction(
         ];
         micros = await settleOperation(deps, opId, entries);
         settled = true;
-        for (const b of result.blocked) {
+        for (const a of blockedAuditRecords(result.blocked, (t) => redactor.redact(t))) {
           await deps.store.appendAudit({
             actor: { type: 'system', id: 'browser' },
-            action: b.blockedBy === 'navigation_allowlist' ? 'navigation_blocked' : 'production_request_blocked',
-            target: { repository: input.repository, sha: input.commit, executionId, subject: (b.method ?? '') + ' ' + redactor.redact(b.url).slice(0, 200) },
+            action: a.action,
+            target: { repository: input.repository, sha: input.commit, executionId, subject: a.subject },
             outcome: 'denied',
-            reason: b.blockedBy ?? 'blocked',
+            reason: a.reason,
           });
         }
         const nav = result.steps.steps.find((s) => s.action === 'navigate');
@@ -246,12 +248,14 @@ export async function precaptureProduction(
             index: persisted.index,
             checkpoints: result.checkpoints.map((c) => c.name),
             firstGuardedStep: result.firstGuardedStep,
+            firstGuardedRequest: result.firstGuardedRequest ? redactor.redact(result.firstGuardedRequest).slice(0, 200) : null,
             browserVersion: result.browserVersion,
             authenticated: false,
             completed: result.steps.completed,
             stoppedBefore: result.steps.stoppedBefore,
             authChallenge: result.authChallenge,
             navigationFailed: Boolean(nav && nav.outcome !== 'succeeded'),
+            navigationReason: nav && nav.outcome !== 'succeeded' ? redactor.redact(nav.message ?? nav.outcome).slice(0, 300) : null,
           },
           gaps: persisted.gaps,
           domEvidence: last ? (persisted.index[last.name + ':dom_snapshot'] ?? null) : null,
@@ -264,6 +268,7 @@ export async function precaptureProduction(
           browserVersion: result.browserVersion,
           authProfile: 'none',
           analysis: config.analysis,
+          guard: { origins: config.environments.production.origins, safeRequests: config.environments.production.safeRequests, ignoredRequests: config.environments.production.ignoredRequests },
           pass,
         });
         const entry = await cacheEntryFor({

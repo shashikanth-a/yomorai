@@ -23,6 +23,12 @@ export interface CacheKeyInput {
   /** `<profile id>@<version>`, or `none` for a public scenario. */
   authProfile: string;
   analysis: RepoConfig['analysis'];
+  /** BROWSER-007, SCEN-003, SCEN-012: production's origins and guard lists decide whether a capture completes. */
+  guard: {
+    origins: RepoConfig['environments']['production']['origins'];
+    safeRequests: RepoConfig['environments']['production']['safeRequests'];
+    ignoredRequests: RepoConfig['environments']['production']['ignoredRequests'];
+  };
   pass: number;
 }
 
@@ -30,10 +36,12 @@ export interface CacheKeyInput {
 export async function baselineCacheKey(k: CacheKeyInput): Promise<string> {
   const stepsHash = await sha256Hex(utf8(canonicalJson({ route: k.scenario.route, steps: k.scenario.steps, productionStopBefore: k.scenario.productionStopBefore })));
   const analysisHash = await sha256Hex(utf8(canonicalJson(k.analysis)));
+  const guardHash = await sha256Hex(utf8(canonicalJson(k.guard)));
   return sha256Hex(
     utf8(
       canonicalJson({
-        v: 1,
+        // v2: the guard lists became part of the key; entries keyed without them are never reused.
+        v: 2,
         repository: k.repository,
         productionCommit: k.productionCommit,
         stepsHash,
@@ -41,6 +49,7 @@ export async function baselineCacheKey(k: CacheKeyInput): Promise<string> {
         browserVersion: k.browserVersion,
         authProfile: k.authProfile,
         analysisHash,
+        guardHash,
         pass: k.pass,
       }),
     ),

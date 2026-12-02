@@ -332,6 +332,8 @@ export interface ExecutionResult {
   blocked: RuntimeEvent[];
   /** Index of the first step that tried to send a guarded request, if any (SCEN-008). */
   firstGuardedStep: number | null;
+  /** SCEN-013: the request (method and path) that made `firstGuardedStep` guarded. */
+  firstGuardedRequest?: string | null;
   authChallenge: 'captcha' | 'mfa' | null;
   browserSeconds: number;
   /** `variance`: only screenshots and DOM snapshots were captured (BROWSER-013). */
@@ -349,6 +351,8 @@ export interface ExecutionRequest {
   viewportName: string;
   allowedOrigins: string[];
   safeRequests: RepoConfig['environments'][Environment]['safeRequests'];
+  /** SCEN-012: the environment's own telemetry: blocked in production without stopping its step. */
+  ignoredRequests?: RepoConfig['environments'][Environment]['ignoredRequests'];
   analysis: RepoConfig['analysis'];
   /** Steps are executed up to, not including, this index (SCEN-008). */
   stopBefore: number | null;
@@ -359,7 +363,7 @@ export interface ExecutionRequest {
    * guard (SCEN-008). The request is judged as if sent to `productionOrigin`
    * against production's safe-request allowlist. Nothing is blocked in preview.
    */
-  guardPreview?: { productionOrigin: string; safeRequests: RepoConfig['environments'][Environment]['safeRequests'] };
+  guardPreview?: { productionOrigin: string; safeRequests: RepoConfig['environments'][Environment]['safeRequests']; ignoredRequests?: RepoConfig['environments'][Environment]['ignoredRequests'] };
   /** Capture a checkpoint named `pre-step-<i>` before executing each of these step indexes. */
   checkpointBefore?: number[];
   /** Return the context's cookies and storage after the last step (used by login flows, AUTH-001). */

@@ -199,6 +199,10 @@ describe('production safety', () => {
     expect(guarded.productionStopBefore).toBe(4);
     expect(guarded.notes.join(' ')).toContain('preview-only');
     expect(applyGuardedStep({ ...base, productionStopBefore: 2 }, 4).productionStopBefore).toBe(2);
+    // SCEN-013: the note names the request when it is known.
+    expect(applyGuardedStep(base, 0, 'POST /api/orders').notes.at(-1)).toBe(
+      'step 1 changes state (POST /api/orders seen in preview; production would block it); production runs up to it and the rest is preview-only',
+    );
   });
 });
 

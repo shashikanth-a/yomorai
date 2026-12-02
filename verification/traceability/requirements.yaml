@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 204
-critical: 74
+count: 207
+critical: 75
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -539,6 +539,29 @@ requirements:
     tasks:
       - "1.1"
       - "1.2"
+  - id: CLI-007
+    title: Exit code of a partial review
+    capability: cli
+    critical: false
+    statement: "`review` SHALL exit with the code its printed report states, from one definition: 1 for findings at or above the failing threshold, 3 when no scenario was compared in both environments while planned scenarios exist or the review is partial, otherwise 0. A partial review that compared at least one scenario SHALL exit by its findings and SHALL say it is partial."
+    spec: openspec/changes/guard-telemetry/specs/cli/spec.md
+    acceptance:
+      - Nothing compared
+      - A new page
+      - Application files changed, nothing planned
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLI-007]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[CLI-007]"
+    tasks:
+      - "3.1"
+      - "3.2"
   - id: DEPLOY-001
     title: Supported discovery sources
     capability: deployment-discovery
@@ -3250,6 +3273,55 @@ requirements:
         ref: "[SCEN-011]"
     tasks:
       - "9.3"
+  - id: SCEN-012
+    title: Telemetry does not stop a step
+    capability: scenario-planning
+    critical: true
+    statement: A guarded production request that is telemetry SHALL be blocked and recorded as SCEN-003 requires, but SHALL NOT stop its step under SCEN-008. Telemetry is a request to `/cdn-cgi/rum` on a production origin, or one matching the environment's `ignoredRequests`, and is never a navigation (a form submission included). Every other guarded request SHALL stop its step as before.
+    spec: openspec/changes/guard-telemetry/specs/scenario-planning/spec.md
+    acceptance:
+      - Cloudflare Web Analytics
+      - A form post still stops the step
+      - A beacon is not telemetry
+      - The preview's prediction
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[SCEN-012]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[SCEN-012]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "1.4"
+      - "1.5"
+      - "1.6"
+  - id: SCEN-013
+    title: The reason a scenario was not compared
+    capability: scenario-planning
+    critical: false
+    statement: A scenario not compared because its production run failed or was blocked SHALL name the reason in the report, including the method and path of a request the production guard blocked.
+    spec: openspec/changes/guard-telemetry/specs/scenario-planning/spec.md
+    acceptance:
+      - Blocked navigation
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[SCEN-013]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[SCEN-013]"
+    tasks:
+      - "2.1"
+      - "2.2"
   - id: DEPLOYOPS-001
     title: No central service
     capability: self-hosted-deployment

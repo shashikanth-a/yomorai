@@ -183,6 +183,7 @@ export function createAuthResolver(deps: AuthResolverDeps): AuthResolver {
       allowedOrigins: env.origins,
       // AUTH-005: the production request guard stays active while signing in.
       safeRequests: env.safeRequests,
+      ignoredRequests: env.ignoredRequests,
       analysis: deps.analysis,
       stopBefore,
       auth: null,

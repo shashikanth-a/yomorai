@@ -154,10 +154,10 @@ Audit log intact: 4 record(s) verified.
 | 0 | Completed; no confirmed regression or unintended change at or above `report.failOn` (default `high`) |
 | 1 | Completed, and at least one such finding exists |
 | 2 | Configuration, input or authorization error (bad flag, invalid configuration, unknown review) |
-| 3 | Incomplete: the review failed, was cancelled, ran out of budget, or (remote) waits for approval |
+| 3 | Incomplete: the review failed, was cancelled, ran out of budget, (remote) waits for approval, or compared no page in both environments |
 
-Exit 0 is not "nothing changed": inconclusive findings and a partial review
-still exit 0. Read the conclusion (`success`, `neutral`, `failure`) and the
+Exit 0 is not "nothing changed": inconclusive findings, and a partial review
+that compared at least one page, still exit 0. Read the conclusion (`success`, `neutral`, `failure`) and the
 partial flag in the report or in `--json` output. All commands:
 [CLI reference](cli.md).
 

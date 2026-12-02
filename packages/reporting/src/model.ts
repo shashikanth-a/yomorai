@@ -2,7 +2,7 @@
  * The shared, renderer-independent view of a report: labels, ordering and the
  * split between items shown in full and items shown collapsed.
  */
-import type { Classification, Finding, PerfComparisonVerdict, ReviewReport, Scenario, ScenarioStatus, Severity } from '@yomorai/schemas';
+import { nothingCompared, type Classification, type Finding, type PerfComparisonVerdict, type ReviewReport, type Scenario, type ScenarioStatus, type Severity } from '@yomorai/schemas';
 
 /** Glyph plus text label. Meaning never rests on colour or on the glyph alone. */
 export const CLASSIFICATION_LABELS: Record<Classification, { glyph: string; label: string }> = {
@@ -142,9 +142,13 @@ export function verdictOf(report: ReviewReport, view: ReportView): { glyph: stri
   };
 }
 
-/** CLI-004: 0 no blocking findings, 1 blocking findings, 3 incomplete review. */
+/**
+ * CLI-004, CLI-007: 1 for blocking findings; 3 when no planned scenario was compared in both environments (the
+ * review gives no assurance); otherwise 0. A partial review that compared something exits by its findings and says
+ * it is partial. The CLI exits with this code, so the printed report and the process agree.
+ */
 export function exitCodeFor(report: ReviewReport): { code: 0 | 1 | 3; reason: string } {
   if (report.conclusion === 'failure') return { code: 1, reason: 'findings at or above the failing threshold' };
-  if (report.partial) return { code: 3, reason: 'the review is incomplete' };
-  return { code: 0, reason: 'no findings at or above the failing threshold' };
+  if (nothingCompared(report)) return { code: 3, reason: 'no scenario was compared in both environments' };
+  return { code: 0, reason: 'no findings at or above the failing threshold' + (report.partial ? '; the review is partial' : '') };
 }

@@ -309,11 +309,22 @@ export function applyDenylist(scenario: Scenario, denylist: string[], names?: (t
 }
 
 /** SCEN-008: once preview shows which step sends a guarded request, production stops before it. */
-export function applyGuardedStep(scenario: Scenario, firstGuardedStep: number | null): Scenario {
+export function applyGuardedStep(scenario: Scenario, firstGuardedStep: number | null, request: string | null = null): Scenario {
   if (firstGuardedStep === null) return scenario;
   const stop = scenario.productionStopBefore === null ? firstGuardedStep : Math.min(scenario.productionStopBefore, firstGuardedStep);
   if (stop === scenario.productionStopBefore) return scenario;
-  return { ...scenario, productionStopBefore: stop, notes: [...scenario.notes, 'step ' + (firstGuardedStep + 1) + ' changes state; production runs up to it and the rest is preview-only'] };
+  return {
+    ...scenario,
+    productionStopBefore: stop,
+    notes: [
+      ...scenario.notes,
+      'step ' +
+        (firstGuardedStep + 1) +
+        ' changes state' +
+        (request ? ' (' + request + ' seen in preview; production would block it)' : '') +
+        '; production runs up to it and the rest is preview-only',
+    ],
+  };
 }
 
 export type Runnable = { run: true } | { run: false; status: 'precondition_unavailable' | 'not_authorized'; reason: string };

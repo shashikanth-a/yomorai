@@ -65,7 +65,7 @@ request's title, description and diff through the API — as data.
 | `categories`, `routes`, `viewports` | all | local | Comma-separated subsets, as for the CLI |
 | `config-path` | first of the four standard names | local | Configuration file path on the default branch |
 | `models` | `false` | local | Use the models in the configuration (keys from the step's `env`) |
-| `fail-on` | `findings` | both | `findings`: fail on a regression at or above `report.failOn`; `incomplete`: also when the review did not finish; `never`: report only |
+| `fail-on` | `findings` | both | `findings`: fail on a regression at or above `report.failOn`; `incomplete`: also when the review did not finish or compared no page; `never`: report only |
 | `github-token` | `github.token` | local | Read access, for the configuration and the pull request |
 
 | Output | Values |
@@ -74,8 +74,9 @@ request's title, description and diff through the API — as data.
 | `conclusion` | forward: the review state (normally `pending_approval`), `skipped` or `error`; local: `success`, `neutral`, `failure`, `incomplete` or `error` |
 
 Step result in local mode: CLI exit 0 → success; 1 → failure unless
-`fail-on: never`; 3 (incomplete) → success with a warning unless
-`fail-on: incomplete`; 2 or anything else → failure.
+`fail-on: never`; 3 (incomplete: the review did not finish or compared no
+page) → success with a warning unless `fail-on: incomplete`. A partial review
+that compared some pages exits by its findings; 2 or anything else → failure.
 
 ## Why it is safe on pull requests from forks
 

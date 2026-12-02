@@ -25,6 +25,12 @@ environments:
     #   - method: POST
     #     url: https://app.example.com/api/search*
     #     reason: search is read-only
+    # Your own telemetry: blocked in production, never sent, without stopping the visit
+    # (Cloudflare Web Analytics, /cdn-cgi/rum, is handled without listing it):
+    # ignoredRequests:
+    #   - method: POST
+    #     url: https://app.example.com/api/telemetry*
+    #     reason: our analytics
   preview:
     # EDIT: the origins of your preview deployments.
     origins:

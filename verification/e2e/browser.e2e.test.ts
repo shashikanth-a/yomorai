@@ -154,12 +154,12 @@ describe('evidence capture', () => {
 });
 
 describe('production is read-only', () => {
-  it('[SCEN-003, AUTH-005] a production form submission never reaches the server and is recorded as blocked', async () => {
+  it('[SCEN-003, AUTH-005, SCEN-013] a production form submission never reaches the server and is recorded as blocked, with the request named', async () => {
     prod.reset();
     const r = await provider.execute(request(prod, 'production', checkout()));
     expect(mutating(prod)).toEqual([]);
     const click = r.steps.steps[4]!;
-    expect(click).toMatchObject({ action: 'click', outcome: 'blocked', message: 'blocked_by_production_guard' });
+    expect(click).toMatchObject({ action: 'click', outcome: 'blocked', message: 'blocked_by_production_guard: POST /api/orders' });
     expect(r.blocked).toEqual([expect.objectContaining({ type: 'request_blocked', method: 'POST', blockedBy: 'production_guard', stepIndex: 4 })]);
     expect(r.blocked[0]!.url).toContain('/api/orders');
     expect(r.firstGuardedStep).toBe(4);

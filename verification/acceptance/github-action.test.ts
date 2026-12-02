@@ -229,6 +229,17 @@ describe('GitHub Action', () => {
     expect(interpret({ code: 2, stdout: '{}' }, { failOn: 'never' })).toMatchObject({ exitCode: 1, outputs: { conclusion: 'error' } });
   });
 
+  it('[DEPLOYOPS-004, CLI-007] a review that finished but compared nothing says so, with its reasons, safe for the log', () => {
+    const stdout = JSON.stringify({ reviewId: 'r', status: 'succeeded', partial: true, partialReasons: ['2 scenario(s) did not run in both environments', '::error::injected\nline'] });
+    const r = interpret({ code: 3, stdout }, { failOn: 'findings' });
+    expect(r).toMatchObject({ exitCode: 0, outputs: { conclusion: 'incomplete' } });
+    expect(r.message).toContain('compared no page in both environments');
+    expect(r.message).toContain('2 scenario(s) did not run in both environments');
+    expect(r.message).not.toContain('::');
+    expect(r.message).not.toContain('\n');
+    expect(r.message).not.toContain('did not finish');
+  });
+
   it('[DEPLOYOPS-004] local mode refuses URLs with credentials and non-https URLs', () => {
     const c = fakeIo({}, sameRepoEvent);
     const base = { mode: 'local' as const, url: '', token: '', prNumber: null, categories: '', routes: '', viewports: '', configFile: '', models: false, failOn: 'findings' as const };

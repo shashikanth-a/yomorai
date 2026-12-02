@@ -114,6 +114,11 @@ export const RuntimeEvent = z.strictObject({
   timestamp: IsoTime,
   /** Set when the request was stopped by the production guard (SCEN-003). */
   blockedBy: z.enum(['production_guard', 'navigation_allowlist', 'websocket_guard']).optional(),
+  /**
+   * SCEN-012: the blocked request was telemetry that cannot change what the page shows (Cloudflare Web Analytics,
+   * a beacon, or the environment's `ignoredRequests`): blocked and recorded, but it did not stop its step.
+   */
+  telemetry: z.boolean().optional(),
 });
 export type RuntimeEvent = z.infer<typeof RuntimeEvent>;
 export const RuntimeEvents = z.strictObject({ events: z.array(RuntimeEvent) });

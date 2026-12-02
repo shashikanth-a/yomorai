@@ -9,3 +9,4 @@ export * from './memory.ts';
 export * from './baseline-cache.ts';
 export * from './precapture.ts';
 export * from './redact-image.ts';
+export * from './navigation.ts';

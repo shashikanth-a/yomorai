@@ -72,6 +72,7 @@ import { expiryFor, readVerified } from '@yomorai/storage';
 import { noopTracer, scoreRecords, stableSpanId, type Score, type Span } from '@yomorai/telemetry';
 import { ALL_CATEGORIES, DEFAULT_EXECUTION_POOL, type EngineDeps, type ReviewInput, type RunRef, type ScenarioRuns } from './context.ts';
 import { chooseDerived, derivationPlan } from './derive.ts';
+import { blockedAuditRecords, describeNavigationFailure } from './navigation.ts';
 import { derivedIds, Semaphore } from './pool.ts';
 import { aggregateObservations } from './aggregate.ts';
 import { matchMemory, proposeNoiseCandidates } from './memory.ts';
@@ -477,10 +478,19 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           viewportName: scenario.viewport,
           allowedOrigins: env.origins,
           safeRequests: env.safeRequests,
+          ignoredRequests: env.ignoredRequests,
           analysis: config.analysis,
           stopBefore: opts.stopBefore,
           auth,
-          ...(opts.guardPreview ? { guardPreview: { productionOrigin: new URL(d.production.url).origin, safeRequests: config.environments.production.safeRequests } } : {}),
+          ...(opts.guardPreview
+            ? {
+                guardPreview: {
+                  productionOrigin: new URL(d.production.url).origin,
+                  safeRequests: config.environments.production.safeRequests,
+                  ignoredRequests: config.environments.production.ignoredRequests,
+                },
+              }
+            : {}),
           ...(environment === 'preview' && scenario.productionStopBefore !== null ? { checkpointBefore: [scenario.productionStopBefore] } : {}),
           // BROWSER-013: the second production pass captures only what self-variance compares.
           audits: { axe: wants('accessibility') && opts.pass === 1, focusOrder: wants('accessibility') && opts.pass === 1 },
@@ -499,13 +509,13 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           ],
         };
       });
-      for (const b of result.blocked) {
+      for (const a of blockedAuditRecords(result.blocked, (t) => redactor.redact(t))) {
         await deps.store.appendAudit({
           actor: { type: 'system', id: 'browser' },
-          action: b.blockedBy === 'navigation_allowlist' ? 'navigation_blocked' : 'production_request_blocked',
-          target: { repository: target.repository, prNumber: target.prNumber, sha: target.headSha, reviewId, executionId, subject: (b.method ?? '') + ' ' + redactor.redact(b.url).slice(0, 200) },
+          action: a.action,
+          target: { repository: target.repository, prNumber: target.prNumber, sha: target.headSha, reviewId, executionId, subject: a.subject },
           outcome: 'denied',
-          reason: b.blockedBy ?? 'blocked',
+          reason: a.reason,
         });
       }
       span?.end({ output: { completed: result.steps.completed, checkpoints: result.checkpoints.map((c) => c.name), blocked: result.blocked.length, runtimeEvents: result.runtime.length } });
@@ -517,12 +527,15 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           index: persisted.index,
           checkpoints: result.checkpoints.map((c) => c.name),
           firstGuardedStep: result.firstGuardedStep,
+          firstGuardedRequest: result.firstGuardedRequest ? redactor.redact(result.firstGuardedRequest).slice(0, 200) : null,
           browserVersion: result.browserVersion,
           authenticated: auth !== null,
           completed: result.steps.completed,
           stoppedBefore: result.steps.stoppedBefore,
           authChallenge: result.authChallenge,
           navigationFailed: Boolean(nav && nav.outcome !== 'succeeded'),
+          // SCEN-013: why the navigation did not succeed, for the scenario's note.
+          navigationReason: nav && nav.outcome !== 'succeeded' ? redactor.redact(nav.message ?? nav.outcome).slice(0, 300) : null,
         },
         gaps: persisted.gaps,
         domEvidence: last ? (persisted.index[last.name + ':dom_snapshot'] ?? null) : null,
@@ -688,7 +701,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       const notes = !same.comparable
         ? [...run.scenario.notes, 'not compared: ' + same.reason]
         : first.ref.navigationFailed
-          ? [...run.scenario.notes, 'not compared: the route could not be opened in production']
+          ? [
+              ...run.scenario.notes,
+              'not compared: the route could not be opened in production' + (first.ref.navigationReason ? ' (' + describeNavigationFailure(first.ref.navigationReason) + ')' : ''),
+            ]
           : [...run.scenario.notes, ...reusedNote];
       return {
         run: { ...run, scenario: { ...run.scenario, status, notes }, production: status === 'preview_only' ? null : first.ref, productionSecond: status === 'preview_only' ? null : second },
@@ -720,6 +736,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       browserVersion: run.preview.browserVersion,
       authProfile,
       analysis: config.analysis,
+      guard: { origins: config.environments.production.origins, safeRequests: config.environments.production.safeRequests, ignoredRequests: config.environments.production.ignoredRequests },
       pass,
     });
   }
@@ -993,7 +1010,13 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     return launch('execute_preview', key, ctx, (seed, signal) =>
       execute(scenario, 'preview', d, { pass: 1, attempt: ctx.attempt, stopBefore: null, guardPreview: true, key, seed, signal, span: ctx.span }),
     ).then(async (out) => {
-      const run: ScenarioRuns = { scenario: applyGuardedStep(scenario, out.ref.firstGuardedStep), preview: out.ref, production: null, productionSecond: null, skipped: {} };
+      const run: ScenarioRuns = {
+        scenario: applyGuardedStep(scenario, out.ref.firstGuardedStep, out.ref.firstGuardedRequest ?? null),
+        preview: out.ref,
+        production: null,
+        productionSecond: null,
+        skipped: {},
+      };
       // Production and comparison of this scenario proceed now; stages 5 and 6 collect their results.
       const after = produce(run, d, ctx).then((p) => compared(p.run, d));
       after.catch(() => {});

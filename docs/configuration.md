@@ -79,6 +79,17 @@ Everything else has a default, shown in the tables below.
   A preview system that gives every pull request its own hostname needs each
   hostname listed, or a stable preview alias. This is a limitation of this
   release.
+- **Telemetry does not stop a visit.** In production the guard blocks every
+  state-changing request to a production origin, telemetry included: nothing
+  is sent. A blocked request stops the step that sent it, because what the
+  page shows next may then differ from production. Two kinds are blocked and
+  recorded without stopping the step: Cloudflare Web Analytics
+  (`/cdn-cgi/rum`, on any production origin) and the requests you list in
+  `ignoredRequests`, by which you state that they do not change what a later
+  step shows. A navigation (a form submission included) is never treated this
+  way, and beacons are not by default: a beacon can change server state. If a
+  page was not compared, the report names the request that stopped it.
+  Third-party analytics on other origins is not guarded at all.
 - **`safeRequests` apply to production only.** Preview is never guarded,
   because a preview is expected to be disposable. If your preview shares a
   database with production, treat it as production.
@@ -154,6 +165,10 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 | `environments.<env>.safeRequests[].method` | `"POST"` \| `"PUT"` \| `"PATCH"` \| `"DELETE"` | required | HTTP method of the allowed request. |
 | `environments.<env>.safeRequests[].url` | string | required | Glob over the full URL, for example `https://app.example.com/api/search*`. |
 | `environments.<env>.safeRequests[].reason` | string | required | Why the request is safe. Required, so the allowlist documents itself. |
+| `environments.<env>.ignoredRequests` | object[] | `[]` | Your own telemetry on a production origin, which you declare does not change what a later step shows. In production these requests are blocked and recorded, never sent, but do not stop the step that sent them. A navigation (a form submission) is never treated this way. Cloudflare Web Analytics (`/cdn-cgi/rum`) is treated this way without being listed. Has no effect in preview. |
+| `environments.<env>.ignoredRequests[].method` | `"POST"` \| `"PUT"` \| `"PATCH"` \| `"DELETE"` | required | HTTP method of the request. |
+| `environments.<env>.ignoredRequests[].url` | string | required | Glob over the full URL, for example `https://app.example.com/api/telemetry*`. |
+| `environments.<env>.ignoredRequests[].reason` | string | required | Why the request is telemetry. Required, so the list documents itself. |
 | `environments.<env>.seedSets` | id[] | `[]` | Names of seed data sets and test identities this environment provides. A scenario that `requires` a name missing here is reported `precondition_unavailable` for that environment. |
 
 ### `routes`
