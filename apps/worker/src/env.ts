@@ -27,8 +27,6 @@ export interface Env {
   LANGFUSE_BASE_URL?: string;
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?: string;
   YOMORAI_PROFILE_KEY_VERSION?: string;
-  /** DEPLOYOPS-010: label stored with the encrypted GitHub App credentials; change it when you rotate YOMORAI_CREDENTIALS_KEY. */
-  YOMORAI_CREDENTIALS_KEY_VERSION?: string;
   /** MODEL-015: the account plan whose default models apply to repositories that configure none (free or paid). */
   YOMORAI_PLAN?: string;
   /** BROWSER-012, BROWSER-016: remote browsers one repository may hold at once (default 12, within BROWSER_ACCOUNT_LIMIT). */
@@ -55,7 +53,7 @@ export interface Env {
   LANGFUSE_SECRET_KEY?: string;
   OTEL_EXPORTER_OTLP_HEADERS?: string;
   PERF_RUNNER_TOKEN?: string;
-  /** DEPLOYOPS-008: opens the setup page (/setup) while no GitHub App is configured. At least 32 characters. */
+  /** DEPLOYOPS-008: opens the setup page (/setup) while no GitHub App is configured; exactly 64 lower-case hex characters (`openssl rand -hex 32`). */
   SETUP_TOKEN?: string;
   /** DEPLOYOPS-010: 64 hex characters; AES-256-GCM key of the GitHub App credentials the setup page stores in D1. */
   YOMORAI_CREDENTIALS_KEY?: string;

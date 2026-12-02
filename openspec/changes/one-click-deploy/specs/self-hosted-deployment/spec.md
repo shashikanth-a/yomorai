@@ -18,7 +18,7 @@ ID DEPLOYOPS-007. The build SHALL produce a self-contained deploy package: the b
 - **THEN** it publishes nothing; on `main` its token is used only by the push and never stored in the checkout
 
 ### Requirement: Setup page access
-ID DEPLOYOPS-008 (critical). The setup page SHALL be served only while no GitHub App is configured. It SHALL refuse a `SETUP_TOKEN` that is not exactly 64 lower-case hex characters, compare tokens in constant time, and log a wrong token without writing anything. The proof SHALL be an HttpOnly, SameSite=Lax cookie, Secure on HTTPS, expiring within 30 minutes. Cross-site form posts SHALL be refused, and no unauthenticated answer SHALL name the page.
+ID DEPLOYOPS-008 (critical). The setup page SHALL be served only while no GitHub App is configured. It SHALL refuse a `SETUP_TOKEN` that is not exactly 64 lower-case hex characters, compare tokens in constant time, and log a wrong token without writing anything. The proof SHALL be an HttpOnly, SameSite=Lax cookie, Secure on HTTPS, expiring within 60 minutes. Cross-site form posts SHALL be refused, and no unauthenticated answer SHALL name the page.
 
 #### Scenario: Wrong token
 - **WHEN** a visitor submits a token that differs from `SETUP_TOKEN`
@@ -68,7 +68,7 @@ ID DEPLOYOPS-009 (critical). The setup page SHALL create the App through GitHub'
 - **THEN** the failure is logged and the setup completes
 
 ### Requirement: Encrypted App credentials
-ID DEPLOYOPS-010 (critical). Stored App credentials SHALL be encrypted with AES-256-GCM under `YOMORAI_CREDENTIALS_KEY`, with a random 96-bit IV per record and the record name and key version as additional authenticated data. A record that fails to decrypt SHALL be a configuration error, never absent. Worker secrets SHALL win field by field. Stored values SHALL be redacted by every logger and store of the deployment once read.
+ID DEPLOYOPS-010 (critical). Stored App credentials SHALL be encrypted with AES-256-GCM under `YOMORAI_CREDENTIALS_KEY`, with a random 96-bit IV per record and the record name as additional authenticated data. A record that fails to decrypt SHALL be a configuration error, never absent. The five App values SHALL come from one source, the secrets when they hold the App's id and key, else the record. An isolate SHALL redact stored values once it holds them.
 
 #### Scenario: Tampered record
 - **WHEN** one byte of a stored ciphertext is changed
@@ -80,7 +80,11 @@ ID DEPLOYOPS-010 (critical). Stored App credentials SHALL be encrypted with AES-
 
 #### Scenario: Some secrets set
 - **WHEN** only `GITHUB_WEBHOOK_SECRET` is set as a Worker secret and the App is stored
-- **THEN** the Worker uses the stored App with the operator's webhook secret
+- **THEN** the Worker uses all five values of the stored App and ignores that secret
+
+#### Scenario: Some secrets set, no App stored
+- **WHEN** some but not all App secrets are set and no App is stored
+- **THEN** the setup page says so and does not open
 
 #### Scenario: Database unavailable
 - **WHEN** the stored credentials cannot be read because a database read failed

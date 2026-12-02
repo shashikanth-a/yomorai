@@ -2,14 +2,15 @@ import { AgentWorkflow, type AgentWorkflowEvent, type AgentWorkflowStep } from '
 import { NonRetryableError } from 'cloudflare:workflows';
 import { chooseDerived, precaptureProduction } from '@yomorai/engine';
 import { effectiveConfig } from './repo-config.ts';
-import type { Scenario } from '@yomorai/schemas';
+import type { Scenario, YomoraiError } from '@yomorai/schemas';
 import { publishReviewCheck } from './checks.ts';
 import type { Env } from './env.ts';
 import { clock, githubOf, inputsOf, loggerOf, secretsOf, storeOf } from './platform.ts';
 import type { RepoAgent, ReviewWorkflowParams } from './repo-agent.ts';
 import {
-  lazyGithub,
+  deferredGithub,
   loadPrepared,
+  permanentlyFailing,
   plannedScenarios,
   prepareReview,
   probeDeployments,
@@ -59,11 +60,17 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     const logger = loggerOf(env, { component: 'review-workflow', reviewId, repository });
     // An operator self-test review (selftest-review.ts) never reads from or publishes to GitHub.
     const selftest = event.payload.selftest ?? null;
-    // DEPLOYOPS-010: resolved inside the steps that use it (review-run.ts `lazyGithub`).
-    const github = lazyGithub(Boolean(selftest), () => githubOf(env, installationId));
+    const nonRetryable = (e: YomoraiError) => new NonRetryableError(e.message, e.code);
+    /**
+     * DEPLOYOPS-010: the App's credentials may come from D1, where a read can fail, so they are resolved inside the
+     * steps that use them and never at the top of `run`. Steps that need the client resolve it with main's handling
+     * of permanent errors (the same as `withEnginePorts`); engine steps get a client that resolves on its first call.
+     */
+    const resolveGithub = () => permanentlyFailing(() => githubOf(env, installationId), nonRetryable);
+    const github = selftest ? null : deferredGithub(() => githubOf(env, installationId));
     const inputs = inputsOf(env);
     const context: PortsContext = { env, reviewId, repository, installationId, github, agent, ledger, logger };
-    const withPorts = <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> => withEnginePorts(context, holder, run, (e) => new NonRetryableError(e.message, e.code));
+    const withPorts = <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> => withEnginePorts(context, holder, run, nonRetryable);
     /**
      * A batch runs in its own Durable Object (`BatchRunner`), so its screenshots, DOM snapshots and browser
      * connection use that object's isolate and memory, not this instance's, whose steps share one isolate.
@@ -78,7 +85,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     if (event.payload.precapture) {
       const pre = event.payload.precapture;
       return step.do('precapture', { retries: { limit: 2, delay: '30 seconds', backoff: 'exponential' }, timeout: '25 minutes' }, async () => {
-        const gh = await github();
+        const gh = await resolveGithub();
         if (!gh) return { status: 'failed', reason: 'The GitHub App credentials are not set.' };
         const effective = await effectiveConfig(gh, storeOf(env), repository);
         if (!effective) return { status: 'skipped', reason: 'no configuration' };
@@ -99,7 +106,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         if (!input || input.reviewId !== reviewId) return { ok: false, code: 'stale_review', message: 'The self-test input is missing or belongs to another review.' };
         return { ok: true, inputKey: selftest.inputKey, maxDurationMinutes: input.config.budgets.limits.maxDurationMinutes };
       }
-      const gh = await github();
+      const gh = await resolveGithub();
       if (!gh) return { ok: false, code: 'invalid_config', message: 'The GitHub App credentials are not set.' };
       const review = await agent.getReview(reviewId);
       if (!review) return { ok: false, code: 'stale_review', message: 'The review no longer exists.' };
@@ -107,7 +114,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     });
 
     let outcome: { status: string; reason?: string };
-    // Missing credentials are answered by `prepare` itself, which now resolves them.
+    // Missing credentials are answered by `prepare` itself, which resolves them.
     if (!prepared.ok) {
       const message = prepared.message;
       await step.do('fail', { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '1 minute' }, async () => {
@@ -122,7 +129,8 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         sleep: (name, ms) => step.sleep(name, ms),
       };
       outcome = await runReviewSteps(runtime, {
-        probeDeployments: async () => probeDeployments({ github: await github(), secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, startedAt),
+        probeDeployments: async () =>
+          probeDeployments({ github: selftest ? null : await resolveGithub(), secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, startedAt),
         runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage)),
         runPerformance: () => withPorts('stage:measure_performance', (ports) => runPreparedPerformance(ports, inputs, inputKey)),
         runVision: () => withPorts('stage:describe_visual', (ports) => runPreparedVision(ports, inputs, inputKey)),
@@ -144,8 +152,8 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       if (prepared.ok) await inputs.delete(prepared.inputKey);
       const review = await agent.getReview(reviewId);
       // A finished review was published by the engine. Any other ending is shown as what it is, never as a result (LIFE-007).
-      if (review && review.state !== 'succeeded' && review.state !== 'running') {
-        const gh = await github();
+      if (!selftest && review && review.state !== 'succeeded' && review.state !== 'running') {
+        const gh = await resolveGithub();
         if (gh) await publishReviewCheck(gh, review, { dashboardUrl: env.DASHBOARD_URL ?? null });
       }
     });

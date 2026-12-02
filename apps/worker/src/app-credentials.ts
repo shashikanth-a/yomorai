@@ -12,15 +12,15 @@ import type { SqlDriver } from '@yomorai/storage';
  *
  *   - a random 96-bit IV per record;
  *   - additional authenticated data naming the table, the record and the key
- *     version, so a ciphertext moved to another record or relabelled with
- *     another version does not decrypt;
- *   - the key version stored with the record.
+ *     version (fixed `v1`: a new key means a new record, see docs), so a
+ *     ciphertext moved to another record or relabelled does not decrypt.
  *
- * Credentials set as Worker secrets take precedence: when `GITHUB_APP_ID` and
- * `GITHUB_APP_PRIVATE_KEY` are set, nothing stored is read; otherwise each
- * name the operator set keeps its value and only the others are filled. A stored record
- * that does not decrypt is a configuration error, never "not configured", so
- * a damaged record cannot reopen the setup page.
+ * One source for all five App values, never a mix of two Apps: when
+ * `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` are Worker secrets, all five
+ * come from the secrets and nothing stored is read; otherwise all five come
+ * from the stored record. A stored record that does not decrypt is a
+ * configuration error, never "not configured", so a damaged record cannot
+ * reopen the setup page.
  */
 
 /** The one record the setup page writes. */
@@ -47,7 +47,11 @@ export function credentialsKeyOf(settings: { YOMORAI_CREDENTIALS_KEY?: string | 
   return key.toLowerCase();
 }
 
-export const credentialsKeyVersionOf = (settings: { YOMORAI_CREDENTIALS_KEY_VERSION?: string | undefined }): string => settings.YOMORAI_CREDENTIALS_KEY_VERSION?.trim() || 'v1';
+/** The key version written with every record. There is no in-place rotation: a new key means a new record (docs). */
+export const KEY_VERSION = 'v1';
+
+/** Whether any of the App's secret names is set (DEPLOYOPS-008: the setup page then stays closed). */
+export const anyAppSecret = (settings: Record<string, unknown>): boolean => APP_ENV_NAMES.some((name) => isSet(settings[name]));
 
 export async function sealCredentials(keyHex: string, keyVersion: string, credentials: StoredAppCredentials, name: string = APP_RECORD): Promise<SealedRecord> {
   const valid = StoredAppCredentials.parse(credentials);
@@ -55,12 +59,15 @@ export async function sealCredentials(keyHex: string, keyVersion: string, creden
   return { name, iv: blob.iv, ciphertext: blob.ciphertext, keyVersion, createdAt: valid.createdAt };
 }
 
-/** The record as a validated row (AGENTS.md rule 7): a malformed IV, ciphertext or label is a configuration error. */
-function rowOf(record: SealedRecord): SealedCredentialsRow {
-  const parsed = SealedCredentialsRow.safeParse({ name: record.name, iv: record.iv, ciphertext: record.ciphertext, key_version: record.keyVersion, created_at: record.createdAt });
+/** A row validated with its schema (AGENTS.md rule 7): a malformed IV, ciphertext or label is a configuration error. */
+function parseRow(raw: unknown): SealedCredentialsRow {
+  const parsed = SealedCredentialsRow.safeParse(raw);
   if (!parsed.success) throw new YomoraiError('invalid_config', 'The stored GitHub App credentials record is malformed (' + (parsed.error.issues[0]?.path.join('.') ?? 'row') + ').');
   return parsed.data;
 }
+
+const rowOf = (record: SealedRecord): SealedCredentialsRow =>
+  parseRow({ name: record.name, iv: record.iv, ciphertext: record.ciphertext, key_version: record.keyVersion, created_at: record.createdAt });
 
 export async function openCredentials(keyHex: string, record: SealedRecord): Promise<StoredAppCredentials> {
   rowOf(record);
@@ -95,9 +102,7 @@ export async function readSealed(driver: SqlDriver, name: string = APP_RECORD): 
   }
   const raw = rows[0];
   if (!raw) return null;
-  const parsed = SealedCredentialsRow.safeParse(raw);
-  if (!parsed.success) throw new YomoraiError('invalid_config', 'The stored GitHub App credentials record is malformed (' + (parsed.error.issues[0]?.path.join('.') ?? 'row') + ').');
-  const row = parsed.data;
+  const row = parseRow(raw);
   return { name: row.name, iv: row.iv, ciphertext: row.ciphertext, keyVersion: row.key_version, createdAt: row.created_at };
 }
 
@@ -121,10 +126,12 @@ const isSet = (v: unknown): boolean => typeof v === 'string' && v.trim() !== '';
 /* ------------------------------------------------- redaction of stored values */
 
 /**
- * Secret values of stored credentials this isolate has decrypted or received
- * from GitHub. Loggers, stores and redactors built from any environment add
- * them (platform.ts `redactedValues`), so a value is redacted even where the
- * environment at hand was not derived with `appEnvOf`.
+ * Secret values of stored credentials this isolate has decrypted (through the resolver) or received from GitHub
+ * (the setup page). Loggers built with `liveRedaction` and stores given `redactedValues` as a function add them,
+ * whichever environment they were built from. What this covers, exactly: the logs and audit records of an isolate
+ * from the moment that isolate holds the values. An isolate that never reads the record (for example a repository
+ * agent that only coordinates) never holds the values, so it has nothing to redact; values that reach it in data
+ * from another isolate (an error message, for instance) are not redacted there.
  */
 const storedValues = new Set<string>();
 /** Bumped whenever a value is added, so redactors know when to rebuild. */
@@ -174,17 +181,13 @@ export function asSettings(credentials: StoredAppCredentials): Record<(typeof AP
 }
 
 /**
- * `env` with the stored credentials filled in under the secrets' names, so
- * every consumer (the GitHub client, the webhook check, the sign-in, the
- * redactor) sees them. Secrets win field by field: a name the operator set
- * (for example `GITHUB_WEBHOOK_SECRET` alone) keeps the operator's value, and
- * only names that are unset or empty are filled. The original stays the
- * prototype, so a binding that is not an own enumerable property is still reached.
+ * `env` with all five App values taken from the stored credentials, so every consumer (the GitHub client, the
+ * webhook check, the sign-in, the redactor) sees one App. Only called when the secrets do not configure the App;
+ * a stray secret of another App (a webhook secret, a client id) is replaced, never mixed in. The original stays
+ * the prototype, so a binding that is not an own enumerable property is still reached.
  */
 export function overlayStored<E extends object>(env: E, credentials: StoredAppCredentials): E {
-  const own = env as Record<string, unknown>;
-  const filled = Object.fromEntries(Object.entries(asSettings(credentials)).filter(([name]) => !isSet(own[name])));
-  return Object.assign(Object.create(env) as E, env, filled);
+  return Object.assign(Object.create(env) as E, env, asSettings(credentials));
 }
 
 /**
@@ -219,8 +222,10 @@ export interface StoredAppResolverOptions {
   onStale?(error: unknown, ageMs: number): void;
 }
 
+type CacheEntry = { at: number; fingerprint: string | null; env: object; failedAt?: number };
+
 /**
- * `withStoredApp` with a per-isolate cache. While the stored record is
+ * The resolver of the App's environment, with a per-isolate cache. While the stored record is
  * unchanged (same key version, IV and ciphertext) the same derived object is
  * returned, so caches keyed by it (the API host, the GitHub clients and their
  * installation tokens) survive. A found App is read again after `ttlMs`; "none"
@@ -229,18 +234,22 @@ export interface StoredAppResolverOptions {
  * verifying through a short database outage.
  */
 export function storedAppResolver(opts: StoredAppResolverOptions) {
-  const cache = new WeakMap<object, { at: number; fingerprint: string | null; env: object }>();
+  const cache = new WeakMap<object, CacheEntry>();
   async function resolve<E extends object>(env: E, driver: SqlDriver): Promise<E> {
     if (appInSecrets(env as Record<string, unknown>)) return env;
     const now = opts.now();
     const hit = cache.get(env);
     if (hit && now - hit.at < (hit.fingerprint === null ? opts.noneTtlMs : opts.ttlMs)) return hit.env as E;
+    // A read failed recently and the stale window is open: serve the entry without asking D1 again until `ttlMs`
+    // after that failure, so an outage is not hit by every request.
+    if (hit?.failedAt !== undefined && hit.fingerprint !== null && now - hit.failedAt < opts.ttlMs && now - hit.at < opts.maxStaleMs) return hit.env as E;
     let sealed: SealedRecord | null;
     try {
       sealed = await readSealed(driver);
     } catch (error) {
       const transient = !(error instanceof YomoraiError);
       if (transient && hit && hit.fingerprint !== null && now - hit.at < opts.maxStaleMs) {
+        hit.failedAt = now;
         opts.onStale?.(error, now - hit.at);
         return hit.env as E;
       }
@@ -253,6 +262,7 @@ export function storedAppResolver(opts: StoredAppResolverOptions) {
     const fingerprint = sealed.keyVersion + '|' + sealed.iv + '|' + sealed.ciphertext;
     if (hit && hit.fingerprint === fingerprint) {
       hit.at = now;
+      delete hit.failedAt;
       return hit.env as E;
     }
     const credentials = await openCredentials(credentialsKeyOf(env as { YOMORAI_CREDENTIALS_KEY?: string }), sealed);

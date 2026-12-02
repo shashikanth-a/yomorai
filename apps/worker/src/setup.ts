@@ -3,7 +3,7 @@ import { ManifestConversion, SetupAppForm, SetupCallbackQuery, SetupTokenForm, Y
 import { escapeHtml, fromHex, hmacSha256Hex, sha256Hex, timingSafeEqual, toHex, utf8 } from '@yomorai/security';
 import type { SqlDriver } from '@yomorai/storage';
 import type { Logger } from '@yomorai/telemetry';
-import { appInSecrets, credentialsKeyOf, credentialsKeyVersionOf, openCredentials, readSealed, rememberSecretValues, sealCredentials, writeSealed, type SealedRecord } from './app-credentials.ts';
+import { anyAppSecret, appInSecrets, credentialsKeyOf, KEY_VERSION, openCredentials, readSealed, rememberSecretValues, sealCredentials, writeSealed, type SealedRecord } from './app-credentials.ts';
 import { cookieOf, secureOf, setCookie } from './session.ts';
 
 /**
@@ -36,7 +36,7 @@ import { cookieOf, secureOf, setCookie } from './session.ts';
 export const SETUP_COOKIE = '__Host-yomorai_setup';
 const setupCookieName = (request: Request): string => (secureOf(request) ? SETUP_COOKIE : 'yomorai_setup');
 /** Lifetime of the setup cookie. GitHub's manifest code is valid for an hour; the setup takes minutes. */
-export const SETUP_COOKIE_TTL_MS = 30 * 60_000;
+export const SETUP_COOKIE_TTL_MS = 60 * 60_000;
 /** DEPLOYOPS-008 (design D7): what `openssl rand -hex 32` prints, and nothing else. */
 export const SETUP_TOKEN_FORMAT = /^[0-9a-f]{64}$/;
 
@@ -77,7 +77,7 @@ export interface SetupDeps {
 /** DEPLOYOPS-009: what the owner does when the code was (probably) converted but the answer could not be used. */
 const APP_PROBABLY_CREATED =
   'GitHub probably created the App, but this deployment could not use its answer, and the code it sent can be used only once. ' +
-  'Delete the new App in your GitHub App settings (App settings, Advanced), then start again at <a href="/setup">/setup</a>.';
+  'Delete the new App in your <a href="https://github.com/settings/apps">GitHub App settings</a> (for an organization: the organization\'s settings, Developer settings, GitHub Apps; then the App, Advanced, Delete), then start again at <a href="/setup">/setup</a>.';
 
 export const isSetupPath = (path: string): boolean => path === '/setup' || path.startsWith('/setup/');
 
@@ -242,6 +242,15 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   if (!known) return notFound();
   // Secrets configure the App: closed without touching the database.
   if (appInSecrets(deps.settings)) return notFound();
+  // DEPLOYOPS-008: some App secrets set, but not the App's id and key: an App stored here would be mixed with them.
+  if (anyAppSecret(deps.settings)) {
+    return page(
+      503,
+      'Setup is not available',
+      '<p>Some of the GitHub App Worker secrets (<code>GITHUB_APP_ID</code>, <code>GITHUB_APP_PRIVATE_KEY</code>, <code>GITHUB_WEBHOOK_SECRET</code>, <code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code>) are set, but not all of them. ' +
+        'Either set all five for your App, or delete them with <code>wrangler secret delete</code> and reload this page to create the App here.</p>',
+    );
+  }
 
   if (!(await deps.schemaUpToDate())) {
     return page(503, 'Database not ready', '<p>The database schema is behind this release. Apply the migrations (the deploy command does) and reload this page.</p>');
@@ -293,7 +302,12 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
     });
   }
 
-  if (!nonce) return page(403, 'Set up Yomorai', tokenForm('Your setup session has expired or was not started in this browser. Enter the token again.'));
+  if (!nonce) {
+    // A callback without a session: GitHub may well have created the App already (the session expired, another browser).
+    if (route === '/setup/github/callback')
+      return page(403, 'Setup not completed', '<p class="error" role="alert">Your setup session has expired or was started in another browser. ' + APP_PROBABLY_CREATED + '</p>');
+    return page(403, 'Set up Yomorai', tokenForm('Your setup session has expired or was not started in this browser. Enter the token again.'));
+  }
 
   if (route === '/setup/app') {
     if (crossSite(request)) return page(403, 'Create the GitHub App', appForm(url.origin));
@@ -327,11 +341,7 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   // DEPLOYOPS-009: the state must be the one issued to this browser's setup session; nothing reaches GitHub otherwise.
   if (!(await sameSecret(state, await setupState(token, nonce)))) {
     deps.logger.warn('setup_state_rejected', {});
-    return page(
-      403,
-      'Setup not completed',
-      '<p class="error" role="alert">This answer from GitHub does not belong to the setup started in this browser. Start again at <a href="/setup">/setup</a>.</p>',
-    );
+    return page(403, 'Setup not completed', '<p class="error" role="alert">This answer from GitHub does not belong to the setup started in this browser. ' + APP_PROBABLY_CREATED + '</p>');
   }
   if (!query.success) return page(400, 'Setup not completed', '<p class="error" role="alert">GitHub did not send a usable code. Start again at <a href="/setup">/setup</a>.</p>');
 
@@ -370,7 +380,7 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   rememberSecretValues(credentials);
   // The deployment's logger redacts values remembered here from now on (liveRedaction, app-credentials.ts).
   const logger = deps.logger;
-  const sealed = await sealCredentials(credentialsKey, credentialsKeyVersionOf(deps.settings), credentials);
+  const sealed = await sealCredentials(credentialsKey, KEY_VERSION, credentials);
   const stored = await storeSealed(deps, sealed, logger);
   if (stored === 'failed') return recoveryPage(credentials);
   if (stored === 'exists') {
@@ -421,7 +431,9 @@ async function storeSealed(deps: SetupDeps, sealed: SealedRecord, logger: Logger
     try {
       return (await writeSealed(deps.driver, sealed)) ? 'written' : 'exists';
     } catch (error) {
-      logger.warn('setup_store_failed', { attempt, error: error instanceof Error ? error.name : 'error' });
+      logger.warn('setup_store_failed', { attempt, error: error instanceof YomoraiError ? error.code : error instanceof Error ? error.name : 'error' });
+      // A YomoraiError is not a database failure (a record that does not validate, for instance): retrying cannot help.
+      if (error instanceof YomoraiError) return 'failed';
       if (attempt < STORE_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, (deps.retryDelayMs ?? 250) * attempt));
     }
   }

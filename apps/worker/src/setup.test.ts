@@ -21,7 +21,7 @@ const creds: StoredAppCredentials = {
 };
 
 describe('setup page primitives', () => {
-  it('[DEPLOYOPS-008] tokens are compared whole, and the setup cookie is bounded to 30 minutes and bound to the token', async () => {
+  it('[DEPLOYOPS-008] tokens are compared whole, and the setup cookie is bounded to 60 minutes, the life of the code GitHub sends, and bound to the token', async () => {
     expect(await sameSecret(TOKEN, TOKEN)).toBe(true);
     expect(await sameSecret(TOKEN, TOKEN.slice(1))).toBe(false);
     expect(await sameSecret('', TOKEN)).toBe(false);
@@ -30,7 +30,7 @@ describe('setup page primitives', () => {
     expect(await openSetupCookie(TOKEN, cookie, NOW)).toMatch(/^[0-9a-f]{32}$/);
     expect(await openSetupCookie(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS)).toBeNull();
     expect(await openSetupCookie('u'.repeat(40), cookie, NOW)).toBeNull();
-    expect(SETUP_COOKIE_TTL_MS).toBeLessThanOrEqual(30 * 60_000);
+    expect(SETUP_COOKIE_TTL_MS).toBeLessThanOrEqual(60 * 60_000);
     expect(SECRET_NAMES).toContain('SETUP_TOKEN');
   });
 

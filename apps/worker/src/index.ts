@@ -72,8 +72,7 @@ function selfTestAgent(env: Env, repository: string): SelfTestAgent {
  *   POST /healthz/models         live parameter check of the default Workers AI models
  */
 async function handleSelfTestRoutes(request: Request, env: Env, path: string): Promise<Response> {
-  const refused = selfTestRefusal(request, env);
-  if (refused) return refused;
+  // The token was checked by `fetch` before anything else (the one place).
   const fail = (status: number, message: string) => Response.json({ code: status === 404 ? 'not_found' : 'invalid_input', message, retryable: false }, { status });
   if (path === '/healthz/review' && request.method === 'POST') {
     const parsed = parseSelfTestRequest(await request.json().catch(() => null));

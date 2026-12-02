@@ -165,12 +165,38 @@ export const SECRET_NAMES = [
 ] as const;
 
 /**
- * DEPLOYOPS-010: the App's GitHub client as a function that a step calls when it needs the client, instead of a
- * value resolved at the top of the run. Credentials may now come from D1 (the setup page's stored record), and a
- * read there can fail; called inside the step, the failure is that step's error, handled as any other error of
- * the step is. A self-test review never resolves them.
+ * DEPLOYOPS-010: a GitHub client whose credentials are resolved on its first call, not when it is built. The
+ * credentials may now come from D1 (the setup page's stored record), and a read there can fail; with this, only
+ * work that actually calls GitHub can fail on it, as an error of that call, and an engine step that never calls
+ * GitHub is unaffected. Missing credentials are `invalid_config`, as main reports them. A failed resolution is not
+ * remembered, so the next call (a retried step) tries again.
  */
-export const lazyGithub = (selftest: boolean, resolve: () => Promise<GitHubPort | null>): (() => Promise<GitHubPort | null>) => (selftest ? () => Promise.resolve(null) : () => resolve());
+export function deferredGithub(resolve: () => Promise<GitHubPort | null>): GitHubPort {
+  let pending: Promise<GitHubPort> | null = null;
+  const client = (): Promise<GitHubPort> =>
+    (pending ??= resolve()
+      .then((github) => {
+        if (!github) throw new YomoraiError('invalid_config', 'The GitHub App credentials are not set.');
+        return github;
+      })
+      .catch((error: unknown) => {
+        pending = null;
+        throw error;
+      }));
+  return {
+    getPullRequest: async (...a) => (await client()).getPullRequest(...a),
+    listChangedFiles: async (...a) => (await client()).listChangedFiles(...a),
+    getPermission: async (...a) => (await client()).getPermission(...a),
+    getRepository: async (...a) => (await client()).getRepository(...a),
+    getFile: async (...a) => (await client()).getFile(...a),
+    listFiles: async (...a) => (await client()).listFiles(...a),
+    listDeployments: async (...a) => (await client()).listDeployments(...a),
+    listComments: async (...a) => (await client()).listComments(...a),
+    upsertCheckRun: async (...a) => (await client()).upsertCheckRun(...a),
+    upsertComment: async (...a) => (await client()).upsertComment(...a),
+    openPullRequestWithFiles: async (...a) => (await client()).openPullRequestWithFiles(...a),
+  };
+}
 
 export interface EnginePorts {
   store: MetadataStore;

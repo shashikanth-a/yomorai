@@ -83,8 +83,6 @@
     "LANGFUSE_BASE_URL": "",
     "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "",
     // Label stored with each encrypted authentication profile; change it when you rotate YOMORAI_PROFILE_KEY.
-    "YOMORAI_PROFILE_KEY_VERSION": "v1",
-    // Label stored with the GitHub App credentials the setup page encrypts (DEPLOYOPS-010); change it when you rotate YOMORAI_CREDENTIALS_KEY.
-    "YOMORAI_CREDENTIALS_KEY_VERSION": "v1"
+    "YOMORAI_PROFILE_KEY_VERSION": "v1"
   }
 }

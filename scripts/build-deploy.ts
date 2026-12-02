@@ -34,12 +34,18 @@ import { parseJsonc } from '../apps/cli/src/worker-config.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-/** The deploy script. Migrations go first, by binding name, so the Worker never starts on a schema it does not know (DEPLOYOPS-005). */
+/**
+ * The deploy script. Migrations go first, by binding name, so the Worker never starts on a schema it does not know
+ * (DEPLOYOPS-005). Cloudflare's deploy-button documentation: "The migration command should reference the binding
+ * name rather than the database name to ensure migrations are successful", with the example
+ * `"db:migrations:apply": "wrangler d1 migrations apply DB_BINDING --remote"` run from the `deploy` script.
+ * https://developers.cloudflare.com/workers/platform/deploy-buttons/
+ */
 export const DEPLOY_SCRIPT = 'wrangler d1 migrations apply DB --remote && wrangler deploy';
 
 /** The secrets the button asks for, in order. Everything else is optional and set later with `wrangler secret put`. */
 export const DEPLOY_SECRETS: readonly { name: string; comment: string }[] = [
-  { name: 'SETUP_TOKEN', comment: 'The output of openssl rand -hex 32 (exactly 64 hex characters). Opens /setup, where you create the GitHub App. Remove it afterwards.' },
+  { name: 'SETUP_TOKEN', comment: 'Exactly 64 lower-case hex characters (openssl rand -hex 32). Opens /setup, where you create the GitHub App. Remove it afterwards.' },
   { name: 'SESSION_SECRET', comment: 'At least 32 random characters (openssl rand -hex 32). Encrypts the dashboard sign-in cookie.' },
   { name: 'YOMORAI_CREDENTIALS_KEY', comment: 'Exactly 64 hex characters (openssl rand -hex 32). Encrypts the GitHub App credentials stored in D1. Keep a copy.' },
 ];
@@ -73,6 +79,11 @@ export function deployWranglerConfig(source: Json): Json {
   const { $schema: _schema, build: _build, rules: _rules, keep_names: _keepNames, containers: _containers, main: _main, ...rest } = source;
   const assets = { ...(source.assets as Json), directory: 'public' };
   const durable = source.durable_objects as { bindings: { name: string; class_name: string }[] };
+  // The binding keeps the Worker's default `database_id` (all zeros). The deploy-button documentation: "To ensure
+  // successful deployment, please make sure your source repository includes default values for resource names,
+  // resource IDs and any other properties for each binding", and "During deployment, Cloudflare will provision any
+  // necessary resources and update the Wrangler configuration where applicable" (for "newly created resources (e.g.
+  // database IDs and namespace IDs)"). https://developers.cloudflare.com/workers/platform/deploy-buttons/
   const d1 = (source.d1_databases as Json[]).map((db) => ({ ...db, migrations_dir: 'migrations' }));
   return {
     $schema: 'node_modules/wrangler/config-schema.json',

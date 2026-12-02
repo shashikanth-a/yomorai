@@ -25,7 +25,7 @@ It needs the Workers Paid plan (the CPU limit, Browser Run concurrency).
 
 | Secret | Purpose |
 |---|---|
-| `SETUP_TOKEN` | Opens the setup page while no GitHub App is configured. At least 32 characters. Remove it after the setup. |
+| `SETUP_TOKEN` | Opens the setup page while no GitHub App is configured; exactly 64 lower-case hex characters (`openssl rand -hex 32`). Remove it after the setup. |
 | `SESSION_SECRET` | Encrypts the dashboard sign-in cookie. |
 | `YOMORAI_CREDENTIALS_KEY` | 64 hex characters: encrypts the GitHub App credentials stored in D1. Keep a copy; without it they cannot be read. |
 
@@ -43,7 +43,7 @@ Workflows, but nothing has to exist beforehand. `BROWSER` (Browser Run) and
 1. Enter `SETUP_TOKEN`. It must be exactly 64 lower-case hex characters, the
    output of `openssl rand -hex 32`; generate it with that command. The
    Worker compares it in constant time and sets a
-   30-minute HttpOnly, Secure, SameSite=Lax cookie that holds a MAC, not
+   60-minute HttpOnly, Secure, SameSite=Lax cookie that holds a MAC, not
    the token. (Lax, so that GitHub's redirect back to the Worker carries it;
    the `state` below protects that redirect, and form posts from other sites
    are refused.)
@@ -56,16 +56,25 @@ Workflows, but nothing has to exist beforehand. `BROWSER` (Browser Run) and
    one-hour code for the App's id, private key, webhook secret and OAuth
    client, and stores them in the `app_credentials` table, encrypted with
    AES-256-GCM under `YOMORAI_CREDENTIALS_KEY` (a random IV per record, the
-   record name and key version as authenticated data). The creation is
+   record name as authenticated data). The creation is
    audited.
 4. Install the App on your repositories and sign in to the dashboard.
 
-From then on every `/setup` route answers 404. Credentials set as Worker
-secrets (`GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`, see
-[Secrets](#3-secrets)) take precedence over stored ones; otherwise each
-secret you set (for example only `GITHUB_WEBHOOK_SECRET`) wins over its
-stored counterpart and the rest come from the database. Stored values are
-redacted from logs, evidence and model input like those secrets.
+From then on every `/setup` route answers 404. The five App values come from
+one source, never a mix of two Apps: when `GITHUB_APP_ID` and
+`GITHUB_APP_PRIVATE_KEY` are Worker secrets (see [Secrets](#3-secrets)), all
+five come from the secrets and nothing stored is read; otherwise all five come
+from the stored record, and any other App secret you set is ignored. While
+some but not all App secrets are set and no App is stored, `/setup` says so
+and does not open: set all five, or delete them.
+
+Stored values are redacted from the logs and audit records of a Worker
+isolate from the moment that isolate has read the stored record (or, on the
+setup page, received the credentials from GitHub). An isolate that never
+reads the record, such as a repository agent that only coordinates, holds no
+stored value to redact; a value that reaches it inside data from another
+isolate (an error message) is not redacted there. The failure messages a
+review records carry an error's own text, as they always have.
 
 If GitHub created the App but the Worker could not store its credentials,
 the page says so and shows the App's id, slug and client id, never a secret:
@@ -95,9 +104,9 @@ elsewhere and set `PERF_RUNNER_URL` and `PERF_RUNNER_TOKEN`
   stored record with `wrangler d1 execute DB --remote --command "DELETE FROM
   app_credentials"`, set `SETUP_TOKEN` again and create a new App at `/setup`
   (delete the old App on GitHub).
-- `YOMORAI_CREDENTIALS_KEY`: the stored record is sealed under the old key, so
-  delete it as above, set the new key and a new
-  `YOMORAI_CREDENTIALS_KEY_VERSION`, and run the setup again.
+- `YOMORAI_CREDENTIALS_KEY`: there is no in-place rotation. The stored record
+  is sealed under the old key, so delete it as above, set the new key, and run
+  the setup again.
 - A Worker notices a replaced or deleted record within a minute. If the
   database cannot be read, a Worker keeps using the App it read for up to 15
   minutes, so webhooks keep verifying through a short outage.
@@ -195,8 +204,7 @@ the higher Browser Run limits need it).
 
 Variables (`vars`, not secret): `DASHBOARD_URL`, `CORS_ORIGINS`,
 `CLOUDFLARE_ACCOUNT_ID`, `PERF_RUNNER_URL`, `LANGFUSE_BASE_URL`,
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `YOMORAI_PROFILE_KEY_VERSION`,
-`YOMORAI_CREDENTIALS_KEY_VERSION`. Each is
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `YOMORAI_PROFILE_KEY_VERSION`. Each is
 explained in [`apps/worker/README.md`](../apps/worker/README.md).
 
 ## 3. Secrets
@@ -217,7 +225,7 @@ file. The Worker reads them only from its environment.
 | `CLOUDFLARE_API_TOKEN` | optional | Workers AI over REST, and required for `cloudflare-pages` / `cloudflare-workers` discovery |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `OTEL_EXPORTER_OTLP_HEADERS` | optional | [Trace export](observability.md) |
 | `PERF_RUNNER_TOKEN` | for performance analysis | At least 16 characters; passed to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. |
-| `SETUP_TOKEN`, `YOMORAI_CREDENTIALS_KEY` | [one-click deploy](#one-click-deploy) | The setup page's token, and the key of the GitHub App credentials it stores |
+| `SETUP_TOKEN`, `YOMORAI_CREDENTIALS_KEY` | [one-click deploy](#one-click-deploy) | The setup page's token (exactly 64 lower-case hex characters, `openssl rand -hex 32`), and the key of the GitHub App credentials it stores |
 | `SELFTEST_TOKEN` | optional | Enables the [operator self-test](#operator-self-test) routes. Unset: they answer 404. |
 
 <a id="secrets"></a>Generate random values locally, for example

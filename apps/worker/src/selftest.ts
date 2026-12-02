@@ -53,10 +53,8 @@ export function selfTestRefusal(request: Request, env: Pick<Env, 'SELFTEST_TOKEN
   return null;
 }
 
+/** The deep health check. The caller has checked the self-test token (index.ts, `selfTestRefusal`, the one place). */
 export async function handleSelfTest(request: Request, env: Env): Promise<Response> {
-  const refused = selfTestRefusal(request, env);
-  if (refused) return refused;
-
   const checks: Check[] = [];
 
   checks.push(

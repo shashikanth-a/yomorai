@@ -34,7 +34,7 @@ import {
   writeSealed,
   type SealedRecord,
 } from '../../apps/worker/src/app-credentials.ts';
-import { lazyGithub, SECRET_NAMES } from '../../apps/worker/src/review-run.ts';
+import { deferredGithub, permanentlyFailing, SECRET_NAMES } from '../../apps/worker/src/review-run.ts';
 import { runReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import { handleSetup, issueSetupCookie, openSetupCookie, SETUP_COOKIE, SETUP_COOKIE_TTL_MS, setupManifest, setupState, setupTokenProblem, type SetupDeps } from '../../apps/worker/src/setup.ts';
 
@@ -207,7 +207,7 @@ describe('one-click setup: access (DEPLOYOPS-008)', () => {
     // Lax, not Strict: GitHub's redirect back to the callback is a top-level cross-site GET (see the redirect test).
     expect(attributes).toMatch(/SameSite=Lax/);
     expect(attributes).toMatch(/Path=\//);
-    expect(Number(/Max-Age=(\d+)/.exec(attributes)?.[1])).toBeLessThanOrEqual(30 * 60);
+    expect(Number(/Max-Age=(\d+)/.exec(attributes)?.[1])).toBeLessThanOrEqual(60 * 60);
     expect(value).not.toContain(TOKEN);
     // With the cookie, the page offers the App form; without it, the token form.
     expect(await (await h.get('/setup', value)).text()).toContain('action="/setup/app"');
@@ -216,7 +216,7 @@ describe('one-click setup: access (DEPLOYOPS-008)', () => {
     expect(JSON.stringify(h.logs)).not.toContain(TOKEN);
   });
 
-  it('[DEPLOYOPS-008] the cookie stops working after 30 minutes, when altered, and when the token changes', async () => {
+  it('[DEPLOYOPS-008] the cookie stops working after 60 minutes, when altered, and when the token changes', async () => {
     const cookie = await issueSetupCookie(TOKEN, NOW);
     expect(await openSetupCookie(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS - 1)).not.toBeNull();
     expect(await openSetupCookie(TOKEN, cookie, NOW + SETUP_COOKIE_TTL_MS)).toBeNull();
@@ -379,9 +379,46 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
       await h.get('/setup/github/callback?code=abc', value),
     ]) {
       expect(res.status).toBe(403);
+      // GitHub may already have created the App: the page says how to delete it before starting again.
+      const text = await res.text();
+      expect(text).toMatch(/probably created the App/);
+      expect(text).toContain('https://github.com/settings/apps');
     }
     expect(h.calls).toHaveLength(0);
     expect(await readSealed(h.driver)).toBeNull();
+    expect(SETUP_COOKIE_TTL_MS).toBe(60 * 60_000);
+  });
+
+  it('[DEPLOYOPS-009] a record that does not validate is not retried as a database failure: the recovery page comes at once', async () => {
+    let inserts = 0;
+    const h = await harness({
+      wrap: (driver) => ({
+        run: async (sql, params) => {
+          if (sql.startsWith('INSERT INTO app_credentials')) {
+            inserts++;
+            throw new YomoraiError('invalid_config', 'The stored GitHub App credentials record is malformed (key_version).');
+          }
+          return driver.run(sql, params);
+        },
+        all: <T>(sql: string, params?: readonly (string | number | null)[]) => driver.all<T>(sql, params),
+        batch: (statements) => driver.batch(statements),
+      }),
+    });
+    const { value } = await signIn(h);
+    const res = await h.get('/setup/github/callback?code=abc&state=' + (await setupState(TOKEN, await nonceOf(value))), value);
+    expect(res.status).toBe(500);
+    expect(inserts).toBe(1);
+  });
+
+  it('[DEPLOYOPS-008, DEPLOYOPS-010] while some App secrets are set and no App is stored, /setup explains and does not open', async () => {
+    for (const settings of [{ GITHUB_WEBHOOK_SECRET: 'other-app-webhook-secret' }, { GITHUB_CLIENT_ID: 'Iv1.other' }, { GITHUB_APP_ID: '42' }, { GITHUB_APP_PRIVATE_KEY: PEM }]) {
+      const h = await harness({ settings });
+      for (const res of [await h.get('/setup'), await h.post('/setup', { token: TOKEN })]) {
+        expect(res.status).toBe(503);
+        expect(res.headers.get('set-cookie')).toBeNull();
+        expect(await res.text()).toMatch(/set all five/);
+      }
+    }
   });
 
   it('[DEPLOYOPS-009, DEPLOYOPS-010] the code is converted once, the credentials are stored encrypted and audited, and the page closes', async () => {
@@ -585,21 +622,21 @@ describe('one-click setup: encrypted credentials (DEPLOYOPS-010)', () => {
     });
   });
 
-  it('[DEPLOYOPS-010] secrets win field by field: an operator-set webhook secret or client is kept, only unset names are filled', async () => {
+  it('[DEPLOYOPS-010] the five App values come from one source: a stray secret of another App is never mixed with the stored App', async () => {
     const driver = nodeSqliteDriver(':memory:');
     await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
     await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials()));
-    const env = { YOMORAI_CREDENTIALS_KEY: KEY, GITHUB_WEBHOOK_SECRET: 'operator-webhook-secret', GITHUB_CLIENT_ID: 'operator-client', GITHUB_CLIENT_SECRET: '' };
-    const derived = await appEnv(env, driver);
-    expect(derived).toMatchObject({
+    const env = { YOMORAI_CREDENTIALS_KEY: KEY, GITHUB_WEBHOOK_SECRET: 'other-app-webhook-secret', GITHUB_CLIENT_ID: 'other-client', GITHUB_CLIENT_SECRET: '' };
+    expect(await appEnv(env, driver)).toMatchObject({
       GITHUB_APP_ID: '123456',
       GITHUB_APP_PRIVATE_KEY: PEM,
-      GITHUB_WEBHOOK_SECRET: 'operator-webhook-secret',
-      GITHUB_CLIENT_ID: 'operator-client',
-      // Empty counts as unset.
+      GITHUB_WEBHOOK_SECRET: conversion.webhook_secret,
+      GITHUB_CLIENT_ID: conversion.client_id,
       GITHUB_CLIENT_SECRET: conversion.client_secret,
     });
-    expect(env.GITHUB_WEBHOOK_SECRET).toBe('operator-webhook-secret');
+    // With the App's id and key in secrets, all five come from the secrets.
+    const secrets = { YOMORAI_CREDENTIALS_KEY: KEY, GITHUB_APP_ID: '42', GITHUB_APP_PRIVATE_KEY: 'k', GITHUB_WEBHOOK_SECRET: 'w' };
+    expect(await appEnv(secrets, driver)).toBe(secrets);
   });
 
   it('[DEPLOYOPS-010] the resolver returns the same derived environment while the record is unchanged, and a new one after it is replaced or removed', async () => {
@@ -823,6 +860,17 @@ describe('one-click setup: hardening', () => {
     now += 5 * 60_000;
     expect(await resolve(env, driver)).toBe(first);
     expect(stale).toEqual([5 * 60_000]);
+    // During the outage D1 is asked again only once a TTL has passed since the failure, not on every request.
+    let asked = 0;
+    const counting: SqlDriver = { ...driver, all: <T>(sql: string, params?: readonly (string | number | null)[]) => (asked++, driver.all<T>(sql, params)) };
+    now += 10_000;
+    expect(await resolve(env, counting)).toBe(first);
+    now += 10_000;
+    expect(await resolve(env, counting)).toBe(first);
+    expect(asked).toBe(0);
+    now += 60_000;
+    expect(await resolve(env, counting)).toBe(first);
+    expect(asked).toBe(1);
     now = NOW + 16 * 60_000;
     await expect(resolve(env, driver)).rejects.toThrow(/D1_ERROR/);
 
@@ -864,15 +912,31 @@ describe('one-click setup: hardening', () => {
 });
 
 describe('one-click setup: stored credentials in a review run', () => {
-  it("[DEPLOYOPS-010] credentials are resolved inside the step that needs them; a failed read is that step's error, retried and thrown like any other; a self-test never reads them", async () => {
+  it("[DEPLOYOPS-010] the engine's GitHub client resolves credentials on its first call: a step that never calls GitHub succeeds while the resolver fails", async () => {
     let reads = 0;
-    const failing = lazyGithub(false, async () => {
+    const failing = deferredGithub(async () => {
       reads++;
       throw new Error('D1_ERROR: network connection lost');
     });
-    // Nothing is read until a step asks.
+    // Building the client, and work that does not call GitHub, read nothing.
+    const stepWithoutGithub = async (_github: GitHubPort) => 'compared';
+    expect(await stepWithoutGithub(failing)).toBe('compared');
     expect(reads).toBe(0);
-    // A step runtime that retries like Workflows (the limit from review-steps.ts), and the review's real orchestration.
+    // A call is that call's error, and the next call (a retried step) tries again.
+    await expect(failing.getRepository('acme/shop')).rejects.toThrow(/D1_ERROR/);
+    await expect(failing.listFiles('acme/shop', 'main')).rejects.toThrow(/D1_ERROR/);
+    expect(reads).toBe(2);
+    // Missing credentials are invalid_config, as main reports them; a client, once resolved, is reused.
+    await expect(deferredGithub(async () => null).getPullRequest('acme/shop', 1)).rejects.toMatchObject({ code: 'invalid_config' });
+    let resolved = 0;
+    const real = { getRepository: async () => ({ defaultBranch: 'main', isOrgRepo: false, private: true }) } as unknown as GitHubPort;
+    const ok = deferredGithub(async () => (resolved++, real));
+    expect(await ok.getRepository('acme/shop')).toMatchObject({ defaultBranch: 'main' });
+    expect(await ok.getRepository('acme/shop')).toMatchObject({ defaultBranch: 'main' });
+    expect(resolved).toBe(1);
+  });
+
+  it('[DEPLOYOPS-010] a step that resolves the client treats a failed read as any other error of the step, and a permanent credential error as main treats permanent errors', async () => {
     const attempts = new Map<string, number>();
     const runtime: StepRuntime = {
       async do(name, config, run) {
@@ -881,16 +945,18 @@ describe('one-click setup: stored credentials in a review run', () => {
           try {
             return await run();
           } catch (error) {
-            if (attempt > config.retries.limit) throw error;
+            if ((error as Error).name === 'NonRetryable' || attempt > config.retries.limit) throw error;
           }
         }
       },
       sleep: async () => {},
     };
-    const probeFailingWith = (resolve: () => Promise<GitHubPort | null>) =>
+    // What workflow.ts does: the probe resolves the client through main's permanent-error handling.
+    const nonRetryable = (e: YomoraiError) => Object.assign(new Error(e.message), { name: 'NonRetryable' });
+    const probeResolving = (resolve: () => Promise<GitHubPort | null>) =>
       runReviewSteps(runtime, {
         probeDeployments: async () => {
-          await resolve();
+          await permanentlyFailing(resolve, nonRetryable);
           return { ready: true };
         },
         runUntil: async () => ({ status: 'succeeded' }),
@@ -899,18 +965,17 @@ describe('one-click setup: stored credentials in a review run', () => {
         chooseDerived: () => [],
         now: () => NOW,
       });
-    // The credential read failure surfaces as the probe step's error, after the step's retries...
-    await expect(probeFailingWith(failing)).rejects.toThrow(/D1_ERROR/);
-    expect(reads).toBe(attempts.get('deployments:probe:1'));
-    expect(reads).toBeGreaterThan(1);
-    // ...exactly as any other error of that step does.
+    await expect(probeResolving(() => Promise.reject(new Error('D1_ERROR: network connection lost')))).rejects.toThrow(/D1_ERROR/);
+    const transientAttempts = attempts.get('deployments:probe:1')!;
+    expect(transientAttempts).toBeGreaterThan(1);
+    // Any other transient error of the step: the same number of attempts.
     attempts.clear();
-    await expect(probeFailingWith(() => Promise.reject(new Error('GitHub answered 502')))).rejects.toThrow(/502/);
-    expect(attempts.get('deployments:probe:1')).toBe(reads);
-    // A self-test review never resolves credentials.
-    let selftestReads = 0;
-    expect(await lazyGithub(true, async () => (selftestReads++, {} as GitHubPort))()).toBeNull();
-    expect(selftestReads).toBe(0);
+    await expect(probeResolving(() => Promise.reject(new Error('GitHub answered 502')))).rejects.toThrow(/502/);
+    expect(attempts.get('deployments:probe:1')).toBe(transientAttempts);
+    // A record that no longer decrypts: permanent, not retried, as withEnginePorts treats permanent errors.
+    attempts.clear();
+    await expect(probeResolving(() => Promise.reject(new YomoraiError('invalid_config', 'does not decrypt')))).rejects.toMatchObject({ name: 'NonRetryable' });
+    expect(attempts.get('deployments:probe:1')).toBe(1);
   });
 
   it('[DEPLOYOPS-010] a logger built before an isolate reads the stored credentials (the repository agent wakes without reading them) redacts them once read', async () => {
