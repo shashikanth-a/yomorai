@@ -353,8 +353,7 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   if (route === '/setup/app') {
     if (crossSite(request)) return page(403, 'Create the GitHub App', appForm(url.origin));
     // Less than an hour left before the session's absolute limit: a renewal would be a short session. Start afresh.
-    const left = renewalLeftMs(session!, now);
-    if (left < SETUP_COOKIE_TTL_MS) {
+    if (sessionLeftMs(session!, now) < SETUP_COOKIE_TTL_MS) {
       return page(403, 'Set up Yomorai', tokenForm('Your setup session has less than an hour left. Enter the token again to start a fresh session.'), {
         'set-cookie': setupCookie(request, '', 0),
       });
@@ -378,11 +377,9 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
         '"><input type="hidden" name="manifest" value="' +
         escapeHtml(JSON.stringify(manifest)) +
         '"><button type="submit">Create the App on GitHub</button></form>' +
-        '<p class="hint">You have ' +
-        Math.floor(left / 60_000) +
-        ' minutes from here to create the App on GitHub and come back.</p>',
-      // The session starts again now, for an hour from creating the App on GitHub but never past SETUP_SESSION_MAX_MS
-      // from entering the token; the state stays the same.
+        '<p class="hint">You have an hour from here to create the App on GitHub and come back.</p>',
+      // The session starts again now, for an hour from creating the App on GitHub (the guard above leaves at least
+      // that much under SETUP_SESSION_MAX_MS); the state stays the same.
       { 'set-cookie': await renewedCookie(request, token, now, session!) },
       "'self' " + new URL(github).origin,
     );
@@ -501,13 +498,13 @@ async function storeSealed(
 /** Why the credentials were not stored: the database kept failing, or the record GitHub returned could not be stored. */
 type StoreFailure = 'database' | 'invalid_record';
 
-/** How long a cookie renewed now would live: a fresh hour, capped by the session's absolute limit. */
-const renewalLeftMs = (session: { enteredAtMs: number }, now: number): number => Math.min(SETUP_COOKIE_TTL_MS, session.enteredAtMs + SETUP_SESSION_MAX_MS - now);
+/** Time left before the session's absolute limit (SETUP_SESSION_MAX_MS from entering the token). */
+const sessionLeftMs = (session: { enteredAtMs: number }, now: number): number => session.enteredAtMs + SETUP_SESSION_MAX_MS - now;
 
-/** The setup cookie issued again at `POST /setup/app`, for `renewalLeftMs`. */
+/** The setup cookie issued again at `POST /setup/app`, for a full hour: only called with at least an hour left. */
 async function renewedCookie(request: Request, token: string, now: number, session: { nonce: string; enteredAtMs: number }): Promise<string> {
   const value = await issueSetupCookie(token, now, session.nonce, session.enteredAtMs);
-  return setupCookie(request, value, Math.max(0, Math.floor(renewalLeftMs(session, now) / 1000)));
+  return setupCookie(request, value, Math.floor(SETUP_COOKIE_TTL_MS / 1000));
 }
 
 /** The App stored now, read back with retries; `unknown` when no attempt could read and decrypt it. */

@@ -44,7 +44,7 @@
 ## 6. Second review of the minimal branch
 
 - [x] 6.1 One resolver of the GitHub client (`githubClient`) maps every failure through `configurationFailure`: an unreadable database is a retryable `provider_unavailable`, a record that does not decrypt a permanent `invalid_config`. Each step resolves it eagerly, once; `withEnginePorts` and the `BatchRunner` before building the ports (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` resolver, stage-runner and `secretValues` tests.
-- [x] 6.2 `prepare` answers a permanent credential problem with `invalid_config` as for missing credentials, so `fail` and `finish` run, and retries a transient one; `precapture` gives main's answer for a permanent problem and retries a transient one; the probe never fails for credentials and probes without a client, logged; `finish` retries a failed read three times inside the step (under 30 seconds), then gives up the final check, logged (DEPLOYOPS-010, as amended by 8.2). Verify: the `[DEPLOYOPS-010]` step tests.
+- [x] 6.2 `prepare` answers a permanent credential problem with `invalid_config` as for missing credentials, so `fail` and `finish` run, and retries a transient one; `precapture` gives main's answer for a permanent problem and retries a transient one; the probe treats a transient problem as "not ready yet" (the durable wait polls again) and probes without a client for a permanent one; `finish` throws a transient problem for its own retries and gives up the check, logged, for a permanent one (DEPLOYOPS-010, as amended by 9.1 and 9.2). Verify: the `[DEPLOYOPS-010]` step tests.
 - [x] 6.3 `/setup` checks for a configured App before the stray-secrets page, and a database that cannot be read for that check answers 503 with `retry-after` (DEPLOYOPS-008, design D4). Verify: the `[DEPLOYOPS-008]` ordering and 503 tests.
 - [x] 6.4 The setup cookie is issued again for a fresh hour at `POST /setup/app`; the recovery page states the attempts actually made (DEPLOYOPS-008, DEPLOYOPS-009, design D2). Verify: the renewal and recovery tests.
 - [x] 6.5 No stale `SETUP_TOKEN` wording anywhere: the documentation test scans every tracked file (DEPLOYOPS-008). Verify: the `[DEPLOYOPS-008]` documentation test.
@@ -52,14 +52,21 @@
 ## 7. Third review of the minimal branch
 
 - [x] 7.1 Every database read of `/setup` (the schema check, the check for a stored App) maps a failure to a 503 with `retry-after`; storing and reading back already retry and answer with their own pages (DEPLOYOPS-008). Verify: the `[DEPLOYOPS-008]` failing-read test, with a driver that throws.
-- [x] 7.2 The credential handling of `prepare`, `precapture`, the probe and `finish` lives in `prepareStep`, `precaptureStep`, `probeStep` and `finishStep`; the precapture resolves once (the probe and `finish` as amended by 8.2) (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` step tests.
+- [x] 7.2 The credential handling of `prepare`, `precapture`, the probe and `finish` lives in `prepareStep`, `precaptureStep`, `probeStep` and `finishStep`; the precapture resolves once (the probe and `finish` as amended by 9.1 and 9.2) (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` step tests.
 - [x] 7.3 The known gap of a permanent credential failure after `prepare` is stated in design D8 and as a DEPLOYOPS-010 scenario.
 - [x] 7.4 The recovery page says "1 attempt", and for a record that fails validation says so instead of blaming the database (DEPLOYOPS-009). Verify: the recovery tests.
 - [x] 7.5 The setup cookie carries when the token was entered, under its MAC; renewal never takes it past two hours from then (DEPLOYOPS-008, design D2). Verify: the `[DEPLOYOPS-008]` renewal-cap test.
 
 ## 8. Fourth review of the minimal branch
 
-- [x] 8.1 With less than an hour left under the two-hour limit, `POST /setup/app` asks for the token again instead of renewing into a short session; otherwise the page states the time left (DEPLOYOPS-008, design D2). Verify: the `[DEPLOYOPS-008]` renewal test.
-- [x] 8.2 The probe and `finish`, which read no database on main, never fail for credentials: the probe runs without a client; `finish` retries inside the step, then gives up the check (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` probe and finish tests.
+- [x] 8.1 With less than an hour left under the two-hour limit, `POST /setup/app` asks for the token again instead of renewing into a short session; otherwise it renews for a full hour and says so (DEPLOYOPS-008, design D2). Verify: the `[DEPLOYOPS-008]` renewal test.
+- [x] 8.2 Superseded by 9.1 and 9.2: probing without a client on a transient problem ended the durable wait early, and the in-step retry of `finish` covered only seconds of an outage.
 - [x] 8.3 `/setup` checks for a configured App (cached) before the schema, so a configured deployment answers without a database query within the cache's lifetime (DEPLOYOPS-008). Verify: the `[DEPLOYOPS-008]` no-query test.
 - [x] 8.4 `githubClient` is applied once, inside `stepGithub` and `withResolvedGithub`; one constant for "credentials not set"; no `openSetupCookie` shim.
+
+## 9. Final check of the minimal branch
+
+- [x] 9.1 The probe treats a transient credential problem as "not ready yet", with the probe's interval and the readiness deadline, so the durable wait polls again and the next poll resolves afresh; only a permanent problem or missing credentials probe without a client (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` probe test.
+- [x] 9.2 `finish` throws a transient credential problem, so the step's own retries cover an outage (closing the review and deleting its input are idempotent); a permanent one gives the check up, logged (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` finish test.
+- [x] 9.3 A renewal is always a full hour: fixed text and `Max-Age` (DEPLOYOPS-008).
+- [x] 9.4 The step tests pass raw resolvers, as production does, so the wrapping inside the helpers is what they exercise.

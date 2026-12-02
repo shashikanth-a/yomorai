@@ -242,49 +242,47 @@ export async function precaptureStep<R>(resolve: ResolveGithub, run: (github: Gi
   return run(resolved.github);
 }
 
+/** A deployment probe's answer: ready, or poll again after `retryInMs` until `deadlineMs`. */
+export type ProbeAnswer = { ready: true } | { ready: false; retryInMs: number; deadlineMs: number };
+
+/** How long the durable wait sleeps between two deployment probes. */
+export const PROBE_RETRY_MS = 10_000;
+
 /**
- * The deployment probe, which read no database on main: any credential problem, transient or permanent, runs it
- * without a client, as main runs it without credentials, and is logged. Credentials never fail the probe.
+ * The deployment probe. Missing credentials or a permanent credential problem probe without a client, as main
+ * probes without credentials (logged as `probe_without_client`). A transient one (the database could not be read)
+ * is "not ready yet": the durable wait polls again after PROBE_RETRY_MS, until `deadline()`, and the next poll
+ * resolves the client afresh. It never ends the wait early, and never fails the probe step.
  */
-export async function probeStep<R>(resolve: ResolveGithub, logger: Logger, run: (github: GitHubPort | null) => Promise<R>): Promise<R> {
+export async function probeStep(resolve: ResolveGithub, logger: Logger, probe: (github: GitHubPort | null) => Promise<ProbeAnswer>, deadline: () => Promise<number>): Promise<ProbeAnswer> {
   let github: GitHubPort | null;
   try {
     github = await githubClient(resolve);
   } catch (error) {
-    logger.warn('probe_without_client', { code: (error as YomoraiError).code });
+    const code = (error as YomoraiError).code;
+    if (!isPermanent(error)) {
+      logger.warn('probe_credentials_unavailable', { code });
+      return { ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs: await deadline() };
+    }
+    logger.warn('probe_without_client', { code });
     github = null;
   }
-  return run(github);
+  return probe(github);
 }
 
-/** Attempts at resolving the client for the final check, and the pause before each retry (1 s, then 2 s). */
-export const FINISH_RESOLVE_ATTEMPTS = 3;
-const FINISH_RESOLVE_DELAY_MS = 1_000;
-
 /**
- * The final check of `finish`, after its cleanup. Credentials never fail `finish`: a transient problem is retried
- * here a few times (under 30 seconds in all), then the check is given up; a permanent one gives it up at once. Each
- * is logged (`check_not_published`) and leaves the check as it is.
+ * The final check of `finish`, after its cleanup. A transient credential problem is thrown, so the `finish` step's
+ * own retries cover an outage; a permanent one gives the check up (`check_not_published`) and never throws.
  */
-export async function finishStep(
-  resolve: ResolveGithub,
-  logger: Logger,
-  publish: (github: GitHubPort) => Promise<unknown>,
-  sleep: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
-): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
-    let github: GitHubPort | null;
-    try {
-      github = await githubClient(resolve);
-    } catch (error) {
-      const code = (error as YomoraiError).code;
-      if (isPermanent(error) || attempt >= FINISH_RESOLVE_ATTEMPTS) return void logger.warn('check_not_published', { code, attempts: attempt });
-      await sleep(FINISH_RESOLVE_DELAY_MS * attempt);
-      continue;
-    }
-    if (github) await publish(github);
-    return;
+export async function finishStep(resolve: ResolveGithub, logger: Logger, publish: (github: GitHubPort) => Promise<unknown>): Promise<void> {
+  let github: GitHubPort | null;
+  try {
+    github = await githubClient(resolve);
+  } catch (error) {
+    if (!isPermanent(error)) throw error;
+    return void logger.warn('check_not_published', { code: (error as YomoraiError).code });
   }
+  if (github) await publish(github);
 }
 
 export interface EnginePorts {
@@ -481,22 +479,26 @@ export async function runPreparedBatch(
   return { derived: outcome.derived ?? {}, status: outcome.status };
 }
 
+/** When the durable wait for deployments ends: the longer of the two readiness timeouts after the review started. */
+export const readinessDeadline = (config: RepoConfig, startedAtMs: number): number =>
+  startedAtMs + Math.max(config.environments.preview.readiness.timeoutSeconds, config.environments.production.readiness.timeoutSeconds) * 1000;
+
+/** The readiness deadline of a prepared review. */
+export async function probeDeadline(inputs: BlobStore, inputKey: string, startedAtMs: number): Promise<number> {
+  return readinessDeadline((await loadPrepared(inputs, inputKey)).config, startedAtMs);
+}
+
 /**
  * Are both deployments ready? One check, no waiting: discovery is run with a sleep that ends the check,
  * and the Workflow sleeps durably before the next one (LIFE-013).
  */
-export async function probeDeployments(
-  p: Pick<EnginePorts, 'github' | 'secrets' | 'fetch' | 'clock'>,
-  inputs: BlobStore,
-  inputKey: string,
-  startedAtMs: number,
-): Promise<{ ready: true } | { ready: false; retryInMs: number; deadlineMs: number }> {
+export async function probeDeployments(p: Pick<EnginePorts, 'github' | 'secrets' | 'fetch' | 'clock'>, inputs: BlobStore, inputKey: string, startedAtMs: number): Promise<ProbeAnswer> {
   const input = await loadPrepared(inputs, inputKey);
   const { target, config } = input;
   // Deployments given with the input (an operator self-test) are not discovered; without GitHub the stage decides.
   if (input.deployments || !p.github) return { ready: true };
   const github = p.github;
-  const deadlineMs = startedAtMs + Math.max(config.environments.preview.readiness.timeoutSeconds, config.environments.production.readiness.timeoutSeconds) * 1000;
+  const deadlineMs = readinessDeadline(config, startedAtMs);
   class NotYet extends Error {}
   for (const environment of ['preview', 'production'] as const) {
     try {
@@ -520,7 +522,7 @@ export async function probeDeployments(
         },
       );
     } catch (error) {
-      if (error instanceof NotYet) return { ready: false, retryInMs: 10_000, deadlineMs };
+      if (error instanceof NotYet) return { ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs };
       // Anything else is decided by the stage itself, which records it properly.
       return { ready: true };
     }

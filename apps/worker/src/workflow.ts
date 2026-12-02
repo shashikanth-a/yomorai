@@ -19,6 +19,7 @@ import {
   runPreparedUntil,
   runPreparedVision,
   precaptureStep,
+  probeDeadline,
   prepareStep,
   probeStep,
   type ResolveGithub,
@@ -135,7 +136,12 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       };
       outcome = await runReviewSteps(runtime, {
         probeDeployments: () =>
-          probeStep(resolveGithub, logger, (github) => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, startedAt)),
+          probeStep(
+            resolveGithub,
+            logger,
+            (github) => probeDeployments({ github, secrets: secretsOf(env), fetch: (input, init) => fetch(input, init), clock }, inputs, inputKey, startedAt),
+            () => probeDeadline(inputs, inputKey, startedAt),
+          ),
         runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage)),
         runPerformance: () => withPorts('stage:measure_performance', (ports) => runPreparedPerformance(ports, inputs, inputKey)),
         runVision: () => withPorts('stage:describe_visual', (ports) => runPreparedVision(ports, inputs, inputKey)),
@@ -152,6 +158,8 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       });
     }
 
+    // Retried as a whole (a transient credential problem in the final check is thrown for that), so everything before
+    // the check is idempotent: closing a closed review releases nothing more, and deleting a deleted input is a no-op.
     await step.do('finish', { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' }, async () => {
       await ledger.closeReview(reviewId);
       if (prepared.ok) await inputs.delete(prepared.inputKey);

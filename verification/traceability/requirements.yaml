@@ -3369,6 +3369,7 @@ requirements:
       - "7.5"
       - "8.1"
       - "8.3"
+      - "9.3"
   - id: DEPLOYOPS-009
     title: App created from a manifest
     capability: self-hosted-deployment
@@ -3439,7 +3440,8 @@ requirements:
       - "6.2"
       - "7.2"
       - "7.3"
-      - "8.2"
+      - "9.1"
+      - "9.2"
   - id: AUTH-001
     title: Authentication modes
     capability: test-authentication

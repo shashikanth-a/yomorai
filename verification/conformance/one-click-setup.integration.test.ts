@@ -37,11 +37,11 @@ import {
 import {
   CREDENTIALS_NOT_SET,
   finishStep,
-  FINISH_RESOLVE_ATTEMPTS,
   githubClient,
   isPermanent,
   precaptureStep,
   prepareStep,
+  PROBE_RETRY_MS,
   probeStep,
   SECRET_NAMES,
   withResolvedGithub,
@@ -497,7 +497,7 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
     h.setNow(NOW + 50 * 60_000);
     const res = await h.post('/setup/app', { name: 'Yomorai acme' }, value);
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('You have 60 minutes from here to create the App on GitHub');
+    expect(await res.text()).toContain('You have an hour from here to create the App on GitHub');
     const header = res.headers.get('set-cookie') ?? '';
     expect(header).toContain('Max-Age=' + SETUP_COOKIE_TTL_MS / 1000);
     expect(header).toMatch(/HttpOnly/i);
@@ -526,7 +526,7 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
     const first = await renew(50);
     expect(first.res.status).toBe(200);
     expect(first.header).toContain('Max-Age=3600');
-    expect(first.text).toContain('You have 60 minutes from here');
+    expect(first.text).toContain('You have an hour from here');
     value = first.cookie;
     // 61 minutes after the token: only 59 minutes are left under the limit. No short session: enter the token again.
     const second = await renew(61);
@@ -540,7 +540,7 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
     const third = await renew(62);
     expect(third.res.status).toBe(200);
     expect(third.header).toContain('Max-Age=3600');
-    expect(third.text).toContain('You have 60 minutes from here');
+    expect(third.text).toContain('You have an hour from here');
     // The limit holds in the cookie itself: never past two hours from entering the token, and not forgeable.
     expect(await openSetupSession(TOKEN, await issueSetupCookie(TOKEN, NOW + 100 * 60_000, nonce, NOW), NOW + 100 * 60_000)).toEqual({
       nonce,
@@ -1108,7 +1108,7 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(seen).toEqual([]);
     expect(await prepareStep(async () => client, run)).toBe(prepared);
     expect(seen).toEqual([client]);
-    const thrown = await prepareStep(() => githubClient(d1Blip), run).catch((e: unknown) => e);
+    const thrown = await prepareStep(d1Blip, run).catch((e: unknown) => e);
     expect(thrown).toMatchObject({ code: 'provider_unavailable', retryable: true });
     expect(isPermanent(thrown)).toBe(false);
   });
@@ -1116,9 +1116,9 @@ describe('one-click setup: stored credentials in a review run', () => {
   it('[DEPLOYOPS-010] precapture: missing credentials and a permanent problem fail it with their reason; a transient one is thrown; the client is resolved once for the whole step', async () => {
     const used: GitHubPort[] = [];
     const run = async (github: GitHubPort) => (used.push(github), { status: 'succeeded' });
-    expect(await precaptureStep(() => githubClient(undecryptable), run)).toEqual({ status: 'failed', reason: 'The stored GitHub App credentials do not decrypt.' });
+    expect(await precaptureStep(undecryptable, run)).toEqual({ status: 'failed', reason: 'The stored GitHub App credentials do not decrypt.' });
     expect(await precaptureStep(async () => null, run)).toEqual({ status: 'failed', reason: CREDENTIALS_NOT_SET });
-    await expect(precaptureStep(() => githubClient(d1Blip), run)).rejects.toMatchObject({ code: 'provider_unavailable', retryable: true });
+    await expect(precaptureStep(d1Blip, run)).rejects.toMatchObject({ code: 'provider_unavailable', retryable: true });
     expect(used).toEqual([]);
     let resolutions = 0;
     expect(await precaptureStep(async () => (resolutions++, client), run)).toEqual({ status: 'succeeded' });
@@ -1126,31 +1126,59 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(used).toEqual([client]);
   });
 
-  it('[DEPLOYOPS-010] the probe never fails for credentials: a database outage or a permanent problem probes without a client, logged, in one attempt', async () => {
+  it('[DEPLOYOPS-010] the probe: a database blip is "not ready yet" and the durable wait polls again, reaching the real probe once the database is back; a permanent problem probes without a client', async () => {
     const attempts = new Map<string, number>();
+    const sleeps: string[] = [];
+    const runtime: StepRuntime = { ...workflowRuntime(attempts), sleep: async (name) => void sleeps.push(name) };
     const { sink, events } = memorySink();
     const logger = createLogger({ sink });
+    const deadline = NOW + 10 * 60_000;
     let probedWith: (GitHubPort | null)[] = [];
+    let stages = 0;
+    // The real probe answers ready with a client; without one, ready too (the stage decides, as on main).
     const steps = (resolve: () => Promise<GitHubPort | null>) =>
-      runReviewSteps(workflowRuntime(attempts), {
-        probeDeployments: () => probeStep(resolve, logger, async (github) => (probedWith.push(github), { ready: true as const })),
-        runUntil: async () => ({ status: 'succeeded' }),
+      runReviewSteps(runtime, {
+        probeDeployments: () =>
+          probeStep(
+            resolve,
+            logger,
+            async (github) => (probedWith.push(github), { ready: true as const }),
+            async () => deadline,
+          ),
+        runUntil: async () => (stages++, { status: 'succeeded' }),
         planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
         runBatch: async () => ({ derived: {} }),
         chooseDerived: () => [],
         now: () => NOW,
       });
-    for (const resolve of [d1Blip, undecryptable]) {
+    // D1 down for the first poll, back for the second: one durable wait, then the real probe with the client.
+    const blip = flaky(1);
+    expect(await steps(blip.resolve)).toMatchObject({ status: 'succeeded' });
+    expect(attempts.get('deployments:probe:1')).toBe(1);
+    expect(sleeps).toEqual(['deployments:wait:1']);
+    expect(attempts.get('deployments:probe:2')).toBe(1);
+    expect(probedWith).toEqual([client]);
+    expect(stages).toBeGreaterThan(0);
+    expect(events.filter((e) => e.event === 'probe_credentials_unavailable').map((e) => (e as unknown as { code: string }).code)).toEqual(['provider_unavailable']);
+    // The not-ready answer itself: the probe's interval and the review's deadline, the step not failed.
+    expect(
+      await probeStep(
+        d1Blip,
+        logger,
+        async () => ({ ready: true as const }),
+        async () => deadline,
+      ),
+    ).toEqual({ ready: false, retryInMs: PROBE_RETRY_MS, deadlineMs: deadline });
+    // A permanent problem, or no credentials: probe without a client, at once, as main does.
+    for (const resolve of [undecryptable, async () => null]) {
       attempts.clear();
+      sleeps.length = 0;
       probedWith = [];
       expect(await steps(resolve)).toMatchObject({ status: 'succeeded' });
-      expect(attempts.get('deployments:probe:1')).toBe(1);
+      expect(sleeps).toEqual([]);
       expect(probedWith).toEqual([null]);
     }
-    expect(events.filter((e) => e.event === 'probe_without_client').map((e) => (e as unknown as { code: string }).code)).toEqual(['provider_unavailable', 'invalid_config']);
-    probedWith = [];
-    expect(await steps(async () => client)).toMatchObject({ status: 'succeeded' });
-    expect(probedWith).toEqual([client]);
+    expect(events.filter((e) => e.event === 'probe_without_client').map((e) => (e as unknown as { code: string }).code)).toEqual(['invalid_config']);
   });
 
   it('[DEPLOYOPS-010] a stage step resolves the client eagerly: a database blip is retried by the stage runner, never turned into an internal or permanent failure', async () => {
@@ -1159,7 +1187,7 @@ describe('one-click setup: stored credentials in a review run', () => {
     let built = 0;
     const stage = (resolve: () => Promise<GitHubPort | null>) =>
       withResolvedGithub(
-        () => githubClient(resolve),
+        resolve,
         (github) => (built++, { ports: { github }, done: async () => {} }),
         async (ports) => ({ status: ports.github ? ('succeeded' as const) : ('failed' as const) }),
         nonRetryable,
@@ -1190,32 +1218,31 @@ describe('one-click setup: stored credentials in a review run', () => {
     expect(attempts.get('stage:discover_deployments')).toBe(1);
   });
 
-  it('[DEPLOYOPS-010] finish never fails for credentials: a transient problem is retried inside the step a bounded number of times, then the check is given up, logged', async () => {
+  it('[DEPLOYOPS-010] finish: a transient credential problem is thrown, so the finish step retries as a whole; a permanent one gives the check up, logged, and never throws', async () => {
     const { sink, events } = memorySink();
     const logger = createLogger({ sink });
     const published: GitHubPort[] = [];
     const publish = async (github: GitHubPort) => void published.push(github);
-    const pauses: number[] = [];
-    const sleep = async (ms: number) => void pauses.push(ms);
-    const notPublished = () => events.filter((e) => e.event === 'check_not_published').map((e) => e as unknown as { code: string; attempts: number });
-    // Permanent: given up at once.
-    await finishStep(undecryptable, logger, publish, sleep);
-    expect(pauses).toEqual([]);
-    expect(notPublished()).toEqual([expect.objectContaining({ code: 'invalid_config', attempts: 1 })]);
-    // A database that stays down: FINISH_RESOLVE_ATTEMPTS attempts, pauses under 30 seconds in all, then given up.
-    await finishStep(d1Blip, logger, publish, sleep);
-    expect(notPublished()[1]).toEqual(expect.objectContaining({ code: 'provider_unavailable', attempts: FINISH_RESOLVE_ATTEMPTS }));
-    expect(pauses).toHaveLength(FINISH_RESOLVE_ATTEMPTS - 1);
-    expect(pauses.reduce((a, b) => a + b, 0)).toBeLessThan(30_000);
-    // A blip: retried inside the step, and the check is published.
-    const blip = flaky(1);
-    await finishStep(blip.resolve, logger, publish, sleep);
-    expect(blip.calls()).toBe(2);
+    // Permanent: given up, logged, no error.
+    await finishStep(undecryptable, logger, publish);
+    expect(events.filter((e) => e.event === 'check_not_published').map((e) => (e as unknown as { code: string }).code)).toEqual(['invalid_config']);
+    // No credentials: nothing to publish.
+    await finishStep(async () => null, logger, publish);
+    expect(published).toEqual([]);
+    // Transient: thrown, retryable, for the step's own retries.
+    await expect(finishStep(d1Blip, logger, publish)).rejects.toMatchObject({ code: 'provider_unavailable', retryable: true });
+    // Through the step runtime with the workflow's finish retries: the cleanup runs again on each attempt (idempotent),
+    // and the check is published once the database answers.
+    const attempts = new Map<string, number>();
+    const blip = flaky(2);
+    let cleanups = 0;
+    await workflowRuntime(attempts).do('finish', { retries: { limit: 4, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' }, async () => {
+      cleanups++;
+      await finishStep(blip.resolve, logger, publish);
+    });
+    expect(attempts.get('finish')).toBe(3);
+    expect(cleanups).toBe(3);
     expect(published).toEqual([client]);
-    // No credentials: nothing to publish, nothing logged.
-    await finishStep(async () => null, logger, publish, sleep);
-    expect(published).toEqual([client]);
-    expect(notPublished()).toHaveLength(2);
   });
 
   it('[DEPLOYOPS-010] ports built after the resolution carry the stored values in secretValues, in an isolate that had read nothing before', async () => {
