@@ -1,1 +1,0 @@
-{"steps":[{"index":0,"action":"navigate","outcome":"succeeded","url":"http://127.0.0.1:4174/products","dialogOpen":false,"durationMs":659,"readiness":"network_idle"}],"completed":true,"stoppedBefore":null}

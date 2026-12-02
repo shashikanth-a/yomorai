@@ -40,3 +40,6 @@ apps/worker/wrangler.deploy.jsonc
 # Generated at Worker build time
 apps/worker/src/generated/
 tsconfig.tsbuildinfo
+
+# Local review data (SQLite and evidence) written by the CLI wherever it runs; never part of the repository.
+**/.yomorai/data/
