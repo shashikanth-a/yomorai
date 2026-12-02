@@ -34,9 +34,20 @@ import {
   writeSealed,
   type SealedRecord,
 } from '../../apps/worker/src/app-credentials.ts';
-import { deferredGithub, permanentlyFailing, SECRET_NAMES } from '../../apps/worker/src/review-run.ts';
+import { finishGithub, githubClient, isPermanent, SECRET_NAMES, stepGithub, withResolvedGithub } from '../../apps/worker/src/review-run.ts';
 import { runReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
-import { handleSetup, issueSetupCookie, openSetupCookie, SETUP_COOKIE, SETUP_COOKIE_TTL_MS, setupManifest, setupState, setupTokenProblem, type SetupDeps } from '../../apps/worker/src/setup.ts';
+import {
+  handleSetup,
+  issueSetupCookie,
+  openSetupCookie,
+  SETUP_COOKIE,
+  SETUP_COOKIE_TTL_MS,
+  setupManifest,
+  setupState,
+  setupTokenProblem,
+  STORE_ATTEMPTS,
+  type SetupDeps,
+} from '../../apps/worker/src/setup.ts';
 
 const ORIGIN = 'https://yomorai.acme.workers.dev';
 const TOKEN = '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0';
@@ -408,6 +419,8 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
     const res = await h.get('/setup/github/callback?code=abc&state=' + (await setupState(TOKEN, await nonceOf(value))), value);
     expect(res.status).toBe(500);
     expect(inserts).toBe(1);
+    // The page states the attempts actually made.
+    expect(await res.text()).toContain('after 1 attempts');
   });
 
   it('[DEPLOYOPS-008, DEPLOYOPS-010] while some App secrets are set and no App is stored, /setup explains and does not open', async () => {
@@ -419,6 +432,56 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
         expect(await res.text()).toMatch(/set all five/);
       }
     }
+  });
+
+  it('[DEPLOYOPS-008, DEPLOYOPS-010] a stored App with a stray App secret beside it answers 404: a configured App closes the page before the conflict check', async () => {
+    const h = await harness({ settings: { GITHUB_WEBHOOK_SECRET: 'stray-webhook-secret-0123456789' } });
+    expect(await writeSealed(h.driver, await sealCredentials(KEY, 'v1', credentials()))).toBe(true);
+    for (const res of [await h.get('/setup'), await h.post('/setup', { token: TOKEN })]) {
+      expect(res.status).toBe(404);
+      expect(res.headers.get('set-cookie')).toBeNull();
+    }
+  });
+
+  it('[DEPLOYOPS-008] a database that cannot be read when checking for a configured App: a 503 asking to try again, with retry-after, never a bare 500', async () => {
+    const h = await harness();
+    h.deps.configured = () => Promise.reject(new Error('D1_ERROR: network connection lost'));
+    for (const res of [await h.get('/setup'), await h.post('/setup', { token: TOKEN })]) {
+      expect(res.status).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('30');
+      expect(res.headers.get('set-cookie')).toBeNull();
+      const text = await res.text();
+      expect(text).toMatch(/Reload this page in a moment/);
+      expect(text).not.toContain('D1_ERROR');
+    }
+    // Also with a stray secret: the database question comes first.
+    const stray = await harness({ settings: { GITHUB_CLIENT_ID: 'Iv1.other' } });
+    stray.deps.configured = () => Promise.reject(new Error('D1_ERROR: network connection lost'));
+    expect((await stray.get('/setup')).status).toBe(503);
+    expect(await (await stray.get('/setup')).text()).not.toMatch(/set all five/);
+  });
+
+  it('[DEPLOYOPS-008, DEPLOYOPS-009] continuing to GitHub starts the session again: the cookie is issued anew for an hour from creating the App, with the same state', async () => {
+    const h = await harness();
+    const { value } = await signIn(h);
+    const state = await setupState(TOKEN, await nonceOf(value));
+    // 50 minutes after signing in, the owner continues to GitHub.
+    h.setNow(NOW + 50 * 60_000);
+    const res = await h.post('/setup/app', { name: 'Yomorai acme' }, value);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('You have an hour from here to create the App on GitHub');
+    const header = res.headers.get('set-cookie') ?? '';
+    expect(header).toContain('Max-Age=' + SETUP_COOKIE_TTL_MS / 1000);
+    expect(header).toMatch(/HttpOnly/i);
+    expect(header).toMatch(/SameSite=Lax/i);
+    const renewed = header.split(';')[0]!.slice(SETUP_COOKIE.length + 1);
+    expect(await openSetupCookie(TOKEN, renewed, NOW + 50 * 60_000)).toBe(await nonceOf(value));
+    // 40 minutes on GitHub: past the first cookie's hour, inside the renewed one; the state still matches.
+    h.setNow(NOW + 90 * 60_000);
+    expect(await openSetupCookie(TOKEN, value, NOW + 90 * 60_000)).toBeNull();
+    const back = await h.get('/setup/github/callback?code=abc&state=' + state, renewed);
+    expect(back.status).toBe(200);
+    expect(await readSealed(h.driver)).not.toBeNull();
   });
 
   it('[DEPLOYOPS-009, DEPLOYOPS-010] the code is converted once, the credentials are stored encrypted and audited, and the page closes', async () => {
@@ -514,6 +577,7 @@ describe('one-click setup: the App from a manifest (DEPLOYOPS-009)', () => {
     expect(res.status).toBe(500);
     expect(res.headers.get('cache-control')).toBe('no-store');
     const text = await res.text();
+    expect(text).toContain('after ' + STORE_ATTEMPTS + ' attempts');
     expect(text).toContain('123456');
     expect(text).toContain('yomorai-acme');
     expect(text).toContain(conversion.client_id);
@@ -912,51 +976,59 @@ describe('one-click setup: hardening', () => {
 });
 
 describe('one-click setup: stored credentials in a review run', () => {
-  it("[DEPLOYOPS-010] the engine's GitHub client resolves credentials on its first call: a step that never calls GitHub succeeds while the resolver fails", async () => {
-    let reads = 0;
-    const failing = deferredGithub(async () => {
-      reads++;
-      throw new Error('D1_ERROR: network connection lost');
-    });
-    // Building the client, and work that does not call GitHub, read nothing.
-    const stepWithoutGithub = async (_github: GitHubPort) => 'compared';
-    expect(await stepWithoutGithub(failing)).toBe('compared');
-    expect(reads).toBe(0);
-    // A call is that call's error, and the next call (a retried step) tries again.
-    await expect(failing.getRepository('acme/shop')).rejects.toThrow(/D1_ERROR/);
-    await expect(failing.listFiles('acme/shop', 'main')).rejects.toThrow(/D1_ERROR/);
-    expect(reads).toBe(2);
-    // Missing credentials are invalid_config, as main reports them; a client, once resolved, is reused.
-    await expect(deferredGithub(async () => null).getPullRequest('acme/shop', 1)).rejects.toMatchObject({ code: 'invalid_config' });
-    let resolved = 0;
-    const real = { getRepository: async () => ({ defaultBranch: 'main', isOrgRepo: false, private: true }) } as unknown as GitHubPort;
-    const ok = deferredGithub(async () => (resolved++, real));
-    expect(await ok.getRepository('acme/shop')).toMatchObject({ defaultBranch: 'main' });
-    expect(await ok.getRepository('acme/shop')).toMatchObject({ defaultBranch: 'main' });
-    expect(resolved).toBe(1);
+  /** The Workflows step runtime, enough for the stage runner: retries up to the limit, never a NonRetryable. */
+  const workflowRuntime = (attempts: Map<string, number>): StepRuntime => ({
+    async do(name, config, run) {
+      for (let attempt = 1; ; attempt++) {
+        attempts.set(name, attempt);
+        try {
+          return await run();
+        } catch (error) {
+          if ((error as Error).name === 'NonRetryable' || attempt > config.retries.limit) throw error;
+        }
+      }
+    },
+    sleep: async () => {},
+  });
+  const nonRetryable = (e: YomoraiError) => Object.assign(new Error(e.message), { name: 'NonRetryable', code: e.code });
+  const d1Blip = () => Promise.reject(new Error('D1_ERROR: network connection lost'));
+  const undecryptable = () => Promise.reject(new YomoraiError('invalid_config', 'The stored GitHub App credentials do not decrypt.'));
+  const client = { getRepository: async () => ({ defaultBranch: 'main', isOrgRepo: false, private: true }) } as unknown as GitHubPort;
+  /** Fails `times` times with a database error, then answers the client. */
+  const flaky = (times: number) => {
+    let calls = 0;
+    return { calls: () => calls, resolve: async () => (++calls <= times ? d1Blip() : client) };
+  };
+
+  it('[DEPLOYOPS-010] the one resolver maps every failure: an unreadable database is provider_unavailable and retryable, a record that does not decrypt is invalid_config and permanent', async () => {
+    await expect(githubClient(d1Blip)).rejects.toMatchObject({ code: 'provider_unavailable', retryable: true });
+    expect(isPermanent(await githubClient(d1Blip).catch((e: unknown) => e))).toBe(false);
+    await expect(githubClient(undecryptable)).rejects.toMatchObject({ code: 'invalid_config' });
+    expect(isPermanent(await githubClient(undecryptable).catch((e: unknown) => e))).toBe(true);
+    // A schema behind the release keeps its own code, as the API reports it.
+    await expect(githubClient(() => Promise.reject(new YomoraiError('schema_out_of_date', 'migrate')))).rejects.toMatchObject({ code: 'schema_out_of_date' });
+    // Missing credentials stay null, as on main; a client is the client.
+    expect(await githubClient(async () => null)).toBeNull();
+    expect(await githubClient(async () => client)).toBe(client);
   });
 
-  it('[DEPLOYOPS-010] a step that resolves the client treats a failed read as any other error of the step, and a permanent credential error as main treats permanent errors', async () => {
+  it('[DEPLOYOPS-010] prepare, precapture and the probe: a permanent credential problem is answered like missing credentials, a transient one is thrown so the step retries', async () => {
+    // prepare answers { ok: false, code: 'invalid_config' } (then `fail` and `finish` run); precapture answers failed.
+    expect(await stepGithub(undecryptable)).toEqual({ failure: { code: 'invalid_config', message: 'The stored GitHub App credentials do not decrypt.' } });
+    expect(await stepGithub(async () => null)).toEqual({ github: null });
+    expect(await stepGithub(async () => client)).toEqual({ github: client });
+    const thrown = await stepGithub(d1Blip).catch((e: unknown) => e);
+    expect(thrown).toMatchObject({ code: 'provider_unavailable', retryable: true });
+    expect(isPermanent(thrown)).toBe(false);
+
+    // The probe through the real stage runner: a blip is retried and the review goes on.
     const attempts = new Map<string, number>();
-    const runtime: StepRuntime = {
-      async do(name, config, run) {
-        for (let attempt = 1; ; attempt++) {
-          attempts.set(name, attempt);
-          try {
-            return await run();
-          } catch (error) {
-            if ((error as Error).name === 'NonRetryable' || attempt > config.retries.limit) throw error;
-          }
-        }
-      },
-      sleep: async () => {},
-    };
-    // What workflow.ts does: the probe resolves the client through main's permanent-error handling.
-    const nonRetryable = (e: YomoraiError) => Object.assign(new Error(e.message), { name: 'NonRetryable' });
-    const probeResolving = (resolve: () => Promise<GitHubPort | null>) =>
-      runReviewSteps(runtime, {
+    let probedWith: (GitHubPort | null)[] = [];
+    const steps = (resolve: () => Promise<GitHubPort | null>) =>
+      runReviewSteps(workflowRuntime(attempts), {
         probeDeployments: async () => {
-          await permanentlyFailing(resolve, nonRetryable);
+          const resolved = await stepGithub(resolve);
+          probedWith.push('failure' in resolved ? null : resolved.github);
           return { ready: true };
         },
         runUntil: async () => ({ status: 'succeeded' }),
@@ -965,17 +1037,82 @@ describe('one-click setup: stored credentials in a review run', () => {
         chooseDerived: () => [],
         now: () => NOW,
       });
-    await expect(probeResolving(() => Promise.reject(new Error('D1_ERROR: network connection lost')))).rejects.toThrow(/D1_ERROR/);
-    const transientAttempts = attempts.get('deployments:probe:1')!;
-    expect(transientAttempts).toBeGreaterThan(1);
-    // Any other transient error of the step: the same number of attempts.
+    const blip = flaky(2);
+    expect(await steps(blip.resolve)).toMatchObject({ status: 'succeeded' });
+    expect(attempts.get('deployments:probe:1')).toBe(3);
+    expect(probedWith).toEqual([client]);
+    // A record that does not decrypt: one attempt, and the probe runs without a client, as main runs it without credentials.
     attempts.clear();
-    await expect(probeResolving(() => Promise.reject(new Error('GitHub answered 502')))).rejects.toThrow(/502/);
-    expect(attempts.get('deployments:probe:1')).toBe(transientAttempts);
-    // A record that no longer decrypts: permanent, not retried, as withEnginePorts treats permanent errors.
-    attempts.clear();
-    await expect(probeResolving(() => Promise.reject(new YomoraiError('invalid_config', 'does not decrypt')))).rejects.toMatchObject({ name: 'NonRetryable' });
+    probedWith = [];
+    expect(await steps(undecryptable)).toMatchObject({ status: 'succeeded' });
     expect(attempts.get('deployments:probe:1')).toBe(1);
+    expect(probedWith).toEqual([null]);
+  });
+
+  it('[DEPLOYOPS-010] a stage step resolves the client eagerly: a database blip is retried by the stage runner, never turned into an internal or permanent failure', async () => {
+    const attempts = new Map<string, number>();
+    const blip = flaky(2);
+    let built = 0;
+    const stage = (resolve: () => Promise<GitHubPort | null>) =>
+      withResolvedGithub(
+        () => githubClient(resolve),
+        (github) => (built++, { ports: { github }, done: async () => {} }),
+        async (ports) => ({ status: ports.github ? ('succeeded' as const) : ('failed' as const) }),
+        nonRetryable,
+      );
+    const run = (resolve: () => Promise<GitHubPort | null>) =>
+      runReviewSteps(workflowRuntime(attempts), {
+        probeDeployments: async () => ({ ready: true }),
+        runUntil: () => stage(resolve),
+        planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
+        runBatch: async () => ({ derived: {} }),
+        chooseDerived: () => [],
+        now: () => NOW,
+      });
+    expect(await run(blip.resolve)).toMatchObject({ status: 'succeeded' });
+    expect(attempts.get('stage:discover_deployments')).toBe(3);
+    expect(blip.calls()).toBe(3);
+    // Ports are built once per attempt that resolved: none for the failed attempts.
+    expect(built).toBe(1);
+    // A database that stays down exhausts the step's retries with the retryable error, not a NonRetryable one.
+    attempts.clear();
+    const down = await run(d1Blip).catch((e: unknown) => e);
+    expect(down).toMatchObject({ code: 'provider_unavailable', retryable: true });
+    expect((down as Error).name).not.toBe('NonRetryable');
+    expect(attempts.get('stage:discover_deployments')).toBe(4);
+    // A record that does not decrypt: permanent at once.
+    attempts.clear();
+    await expect(run(undecryptable)).rejects.toMatchObject({ name: 'NonRetryable', code: 'invalid_config' });
+    expect(attempts.get('stage:discover_deployments')).toBe(1);
+  });
+
+  it('[DEPLOYOPS-010] finish resolves the client for the final check best effort: any failure is logged and is no client, never an error after the cleanup', async () => {
+    const { sink, events } = memorySink();
+    const logger = createLogger({ sink });
+    expect(await finishGithub(d1Blip, logger)).toBeNull();
+    expect(await finishGithub(undecryptable, logger)).toBeNull();
+    expect(await finishGithub(() => Promise.reject(new TypeError('boom')), logger)).toBeNull();
+    expect(await finishGithub(async () => client, logger)).toBe(client);
+    expect(events.filter((e) => e.event === 'check_without_client').map((e) => (e as unknown as { code: string }).code)).toEqual(['provider_unavailable', 'invalid_config', 'provider_unavailable']);
+  });
+
+  it('[DEPLOYOPS-010] ports built after the resolution carry the stored values in secretValues, in an isolate that had read nothing before', async () => {
+    const driver = nodeSqliteDriver(':memory:');
+    await new SqlMetadataStore(driver, { clock: { now: () => NOW } }).migrate();
+    const secret = { webhookSecret: 'fresh-isolate-webhook-0123456789', clientSecret: 'fresh-isolate-client-0123456789' };
+    await writeSealed(driver, await sealCredentials(KEY, 'v1', credentials(secret)));
+    const base = { YOMORAI_CREDENTIALS_KEY: KEY, SESSION_SECRET: 'session-secret-0123456789abcdef' };
+    // A fresh isolate: its own resolver, nothing read, the stored values unknown.
+    expect(withStoredSecretValues(secretValues(base, SECRET_NAMES))).not.toContain(secret.webhookSecret);
+    const resolve = storedAppResolver({ now: () => NOW, ttlMs: 60_000, noneTtlMs: 15_000, maxStaleMs: 15 * 60_000 });
+    // What withEnginePorts does: resolve the client, then build the ports (engine-ports.ts: secretValues = redactedValues(env)).
+    const secretValuesOfPorts = await withResolvedGithub(
+      async () => (((await resolve(base, driver)) as Record<string, unknown>).GITHUB_APP_ID ? client : null),
+      (github) => ({ ports: { github, secretValues: withStoredSecretValues(secretValues(base, SECRET_NAMES)) }, done: async () => {} }),
+      async (ports) => (expect(ports.github).toBe(client), ports.secretValues),
+      nonRetryable,
+    );
+    expect(secretValuesOfPorts).toEqual(expect.arrayContaining([secret.webhookSecret, secret.clientSecret, PEM, base.SESSION_SECRET]));
   });
 
   it('[DEPLOYOPS-010] a logger built before an isolate reads the stored credentials (the repository agent wakes without reading them) redacts them once read', async () => {

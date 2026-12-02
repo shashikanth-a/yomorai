@@ -3,7 +3,19 @@ import { ManifestConversion, SetupAppForm, SetupCallbackQuery, SetupTokenForm, Y
 import { escapeHtml, fromHex, hmacSha256Hex, sha256Hex, timingSafeEqual, toHex, utf8 } from '@yomorai/security';
 import type { SqlDriver } from '@yomorai/storage';
 import type { Logger } from '@yomorai/telemetry';
-import { anyAppSecret, appInSecrets, credentialsKeyOf, KEY_VERSION, openCredentials, readSealed, rememberSecretValues, sealCredentials, writeSealed, type SealedRecord } from './app-credentials.ts';
+import {
+  anyAppSecret,
+  appInSecrets,
+  configurationFailure,
+  credentialsKeyOf,
+  KEY_VERSION,
+  openCredentials,
+  readSealed,
+  rememberSecretValues,
+  sealCredentials,
+  writeSealed,
+  type SealedRecord,
+} from './app-credentials.ts';
 import { cookieOf, secureOf, setCookie } from './session.ts';
 
 /**
@@ -18,8 +30,8 @@ import { cookieOf, secureOf, setCookie } from './session.ts';
  *   GET  /setup/github/callback   GitHub's redirect: check the state, convert the code, store
  *
  * Every route answers 404 once an App is configured, by secrets or stored
- * credentials. Until then they need `SETUP_TOKEN` (at least 32 characters),
- * compared in constant time. The setup cookie proves the token was presented
+ * credentials. Until then they need `SETUP_TOKEN` (exactly 64 lower-case hex
+ * characters, `openssl rand -hex 32`), compared in constant time. The setup cookie proves the token was presented
  * without containing it: an expiry and a nonce, MACed with the token. It is
  * SameSite=Lax, not Strict: GitHub's redirect to the callback is a top-level
  * cross-site navigation, and a Strict cookie would not come with it. The
@@ -35,7 +47,10 @@ import { cookieOf, secureOf, setCookie } from './session.ts';
 /** The setup cookie's name on HTTPS (every deployment); `yomorai_setup` on plain-HTTP development servers. */
 export const SETUP_COOKIE = '__Host-yomorai_setup';
 const setupCookieName = (request: Request): string => (secureOf(request) ? SETUP_COOKIE : 'yomorai_setup');
-/** Lifetime of the setup cookie. GitHub's manifest code is valid for an hour; the setup takes minutes. */
+/**
+ * Lifetime of the setup cookie: an hour. It is issued again, for a fresh hour, when the owner continues to GitHub
+ * (`POST /setup/app`), so the session outlives the code GitHub then issues (valid for an hour).
+ */
 export const SETUP_COOKIE_TTL_MS = 60 * 60_000;
 /** DEPLOYOPS-008 (design D7): what `openssl rand -hex 32` prints, and nothing else. */
 export const SETUP_TOKEN_FORMAT = /^[0-9a-f]{64}$/;
@@ -242,15 +257,6 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   if (!known) return notFound();
   // Secrets configure the App: closed without touching the database.
   if (appInSecrets(deps.settings)) return notFound();
-  // DEPLOYOPS-008: some App secrets set, but not the App's id and key: an App stored here would be mixed with them.
-  if (anyAppSecret(deps.settings)) {
-    return page(
-      503,
-      'Setup is not available',
-      '<p>Some of the GitHub App Worker secrets (<code>GITHUB_APP_ID</code>, <code>GITHUB_APP_PRIVATE_KEY</code>, <code>GITHUB_WEBHOOK_SECRET</code>, <code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code>) are set, but not all of them. ' +
-        'Either set all five for your App, or delete them with <code>wrangler secret delete</code> and reload this page to create the App here.</p>',
-    );
-  }
 
   if (!(await deps.schemaUpToDate())) {
     return page(503, 'Database not ready', '<p>The database schema is behind this release. Apply the migrations (the deploy command does) and reload this page.</p>');
@@ -259,9 +265,22 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   try {
     if (await deps.configured()) return notFound();
   } catch (error) {
+    const failure = configurationFailure(error);
+    // The database could not be read: say so and ask to try again, never a bare 500.
+    if (failure.retryable) {
+      return page(503, 'Try again shortly', '<p>This deployment could not read its database just now. Reload this page in a moment.</p>', { 'retry-after': '30' });
+    }
     // A stored record that does not decrypt is an App that exists: the page stays closed. /healthz says why.
-    if (error instanceof YomoraiError) return notFound();
-    throw error;
+    return notFound();
+  }
+  // DEPLOYOPS-008: no App configured, yet some App secrets are set: an App created here would be mixed with them.
+  if (anyAppSecret(deps.settings)) {
+    return page(
+      503,
+      'Setup is not available',
+      '<p>Some of the GitHub App Worker secrets (<code>GITHUB_APP_ID</code>, <code>GITHUB_APP_PRIVATE_KEY</code>, <code>GITHUB_WEBHOOK_SECRET</code>, <code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code>) are set, but not all of them. ' +
+        'Either set all five for your App, or delete them with <code>wrangler secret delete</code> and reload this page to create the App here.</p>',
+    );
   }
 
   const token = deps.settings.SETUP_TOKEN ?? '';
@@ -329,8 +348,10 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
         escapeHtml(target) +
         '"><input type="hidden" name="manifest" value="' +
         escapeHtml(JSON.stringify(manifest)) +
-        '"><button type="submit">Create the App on GitHub</button></form>',
-      {},
+        '"><button type="submit">Create the App on GitHub</button></form>' +
+        '<p class="hint">You have an hour from here to create the App on GitHub and come back.</p>',
+      // The session starts again now, for an hour from creating the App on GitHub; the state stays the same.
+      { 'set-cookie': setupCookie(request, await issueSetupCookie(token, now, nonce), Math.floor(SETUP_COOKIE_TTL_MS / 1000)) },
       "'self' " + new URL(github).origin,
     );
   }
@@ -381,8 +402,8 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
   // The deployment's logger redacts values remembered here from now on (liveRedaction, app-credentials.ts).
   const logger = deps.logger;
   const sealed = await sealCredentials(credentialsKey, KEY_VERSION, credentials);
-  const stored = await storeSealed(deps, sealed, logger);
-  if (stored === 'failed') return recoveryPage(credentials);
+  const { outcome: stored, attempts } = await storeSealed(deps, sealed, logger);
+  if (stored === 'failed') return recoveryPage(credentials, attempts);
   if (stored === 'exists') {
     // Another setup stored first, or an earlier attempt of ours did after all. Only a record positively read back
     // decides which: a different App gets the "finished first" page; one that cannot be read, the unconfirmed page.
@@ -426,19 +447,19 @@ export async function handleSetup(request: Request, deps: SetupDeps): Promise<Re
 export const STORE_ATTEMPTS = 3;
 
 /** Write the sealed record, retrying failed writes. `exists`: another setup stored a record first. */
-async function storeSealed(deps: SetupDeps, sealed: SealedRecord, logger: Logger): Promise<'written' | 'exists' | 'failed'> {
+async function storeSealed(deps: SetupDeps, sealed: SealedRecord, logger: Logger): Promise<{ outcome: 'written' | 'exists' | 'failed'; attempts: number }> {
   for (let attempt = 1; attempt <= STORE_ATTEMPTS; attempt++) {
     try {
-      return (await writeSealed(deps.driver, sealed)) ? 'written' : 'exists';
+      return { outcome: (await writeSealed(deps.driver, sealed)) ? 'written' : 'exists', attempts: attempt };
     } catch (error) {
       logger.warn('setup_store_failed', { attempt, error: error instanceof YomoraiError ? error.code : error instanceof Error ? error.name : 'error' });
       // A YomoraiError is not a database failure (a record that does not validate, for instance): retrying cannot help.
-      if (error instanceof YomoraiError) return 'failed';
+      if (error instanceof YomoraiError) return { outcome: 'failed', attempts: attempt };
       if (attempt < STORE_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, (deps.retryDelayMs ?? 250) * attempt));
     }
   }
   logger.error('setup_store_gave_up', { attempts: STORE_ATTEMPTS });
-  return 'failed';
+  return { outcome: 'failed', attempts: STORE_ATTEMPTS };
 }
 
 /** The App stored now, read back with retries; `unknown` when no attempt could read and decrypt it. */
@@ -506,7 +527,7 @@ function concurrentPage(created: StoredAppCredentials, existing: StoredAppCreden
  * finishes the installation with Worker secrets and no page ever displays a
  * credential.
  */
-function recoveryPage(created: StoredAppCredentials): Response {
+function recoveryPage(created: StoredAppCredentials, attempts: number): Response {
   const code = (text: string) => '<code>' + escapeHtml(text) + '</code>';
   return page(
     500,
@@ -514,7 +535,7 @@ function recoveryPage(created: StoredAppCredentials): Response {
     '<p class="error" role="alert">GitHub created the App <strong>' +
       escapeHtml(created.slug) +
       '</strong>, but this deployment could not store its credentials in the database after ' +
-      STORE_ATTEMPTS +
+      attempts +
       ' attempts. The code GitHub sent cannot be used again, so finish the installation with Worker secrets:</p>' +
       '<ol>' +
       '<li>Open the App on GitHub (<a href="' +

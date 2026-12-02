@@ -11,7 +11,7 @@ import type { Review, Scenario, YomoraiError } from '@yomorai/schemas';
 import { settingsOf, type Env } from './env.ts';
 import { agentName, clock, evidenceOf, githubOf, inputsOf, loggerOf, performanceOf, redactedValues, secretsOf, storeOf } from './platform.ts';
 import { BROWSER_KEEP_ALIVE_MS, type RepoAgent } from './repo-agent.ts';
-import { deferredGithub, isPermanent, permanentlyFailing, runPreparedBatch, type EnginePorts } from './review-run.ts';
+import { githubClient, isPermanent, runPreparedBatch, withResolvedGithub, type EnginePorts } from './review-run.ts';
 import { contextsPerBrowserOf, type SlotAnswer } from './browser-slots.ts';
 
 /** The repository agent's RPC surface as review steps use it. */
@@ -45,7 +45,11 @@ export interface PortsContext {
   reviewId: string;
   repository: string;
   installationId: string;
-  github: GitHubPort | null;
+  /**
+   * DEPLOYOPS-010: the App's GitHub client, resolved at the start of each step (review-run.ts `githubClient`), so a
+   * failure follows the step's handling: `provider_unavailable` is retried, `invalid_config` is permanent.
+   */
+  github: () => Promise<GitHubPort | null>;
   agent: AgentRpc;
   ledger: LedgerRpc;
   logger: Logger;
@@ -56,7 +60,7 @@ export interface PortsContext {
  * (BROWSER-012), reconnects a warm session when one is free, and gives slot and session back when the step
  * ends. Steps that need no browser (every record is already there) never take a slot.
  */
-export function enginePorts(c: PortsContext, holder: string): { ports: EnginePorts; done: () => Promise<void> } {
+export function enginePorts(c: PortsContext, holder: string, github: GitHubPort | null): { ports: EnginePorts; done: () => Promise<void> } {
   const { env, agent, ledger } = c;
   let slot = false;
   const remote = browserRunProvider(env.BROWSER, {
@@ -99,7 +103,7 @@ export function enginePorts(c: PortsContext, holder: string): { ports: EnginePor
     store: storeOf(env),
     blobs: evidenceOf(env),
     secrets: secretsOf(env),
-    github: c.github,
+    github,
     browser,
     performance: performanceOf(env),
     coordinator,
@@ -127,12 +131,8 @@ export function enginePorts(c: PortsContext, holder: string): { ports: EnginePor
 
 /** Run `run` with a step's ports; permanent failures become `wrap(error)` (the Workflows `NonRetryableError`). */
 export async function withEnginePorts<T>(c: PortsContext, holder: string, run: (ports: EnginePorts) => Promise<T>, wrap: (error: YomoraiError) => Error): Promise<T> {
-  const { ports, done } = enginePorts(c, c.reviewId + ':' + holder);
-  try {
-    return await permanentlyFailing(() => run(ports), wrap);
-  } finally {
-    await done();
-  }
+  // Resolved before the ports are built, so their `secretValues` include stored credentials read here.
+  return withResolvedGithub(c.github, (github) => enginePorts(c, c.reviewId + ':' + holder, github), run, wrap);
 }
 
 export interface BatchInput {
@@ -169,8 +169,7 @@ export class BatchRunner extends DurableObject<Env> {
       reviewId: input.reviewId,
       repository: input.repository,
       installationId: input.installationId,
-      // DEPLOYOPS-010: resolved on the client's first call, so a batch that never calls GitHub cannot fail on it.
-      github: input.selftest ? null : deferredGithub(() => githubOf(env, input.installationId)),
+      github: input.selftest ? async () => null : () => githubClient(() => githubOf(env, input.installationId)),
       agent,
       ledger,
       logger,

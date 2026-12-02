@@ -3341,6 +3341,8 @@ requirements:
       - Already configured
       - Return from GitHub
       - Token of the wrong form
+      - Database unreadable
+      - Session renewed on the way to GitHub
       - Secrets configure the App
       - Cross-site form post
     methods:
@@ -3360,6 +3362,9 @@ requirements:
       - "4.6"
       - "5.4"
       - "5.6"
+      - "6.3"
+      - "6.4"
+      - "6.5"
   - id: DEPLOYOPS-009
     title: App created from a manifest
     capability: self-hosted-deployment
@@ -3388,6 +3393,7 @@ requirements:
       - "4.2"
       - "5.1"
       - "5.3"
+      - "6.4"
   - id: DEPLOYOPS-010
     title: Encrypted App credentials
     capability: self-hosted-deployment
@@ -3421,9 +3427,10 @@ requirements:
       - "4.6"
       - "4.8"
       - "5.1"
-      - "5.2"
       - "5.4"
       - "5.7"
+      - "6.1"
+      - "6.2"
   - id: AUTH-001
     title: Authentication modes
     capability: test-authentication

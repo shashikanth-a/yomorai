@@ -13,6 +13,8 @@ GitHub ends the manifest flow with a redirect to `/setup/github/callback`. That 
 - the callback's CSRF defence is the `state` parameter, an HMAC under `SETUP_TOKEN` of the nonce in this browser's cookie. A forged callback cannot produce it, and a callback for another browser's session does not match.
 - browsers do not send a Lax cookie with a cross-site POST, and the two form posts are also refused by their headers: an `Origin` other than the Worker's, or a `Sec-Fetch-Site` other than `same-origin` or `none`.
 
+The cookie lives an hour and is issued again, for a fresh hour with the same nonce (so the same `state`), when the owner continues to GitHub (`POST /setup/app`). The owner then has an hour from creating the App on GitHub, which covers the code GitHub issues (valid for an hour), however long the first page took.
+
 ## D3. The recovery page shows no credential
 
 After GitHub converts the one-time code, the private key exists only in the Worker's memory. Storing it is retried three times. If a setup in another tab stored first, the page names both Apps and changes nothing; the new App is unused and can be deleted. If storing still fails, the page could show the private key, webhook secret and client secret once so the owner could copy them into Worker secrets.
@@ -23,7 +25,7 @@ A failed audit write after the record is stored is logged (`setup_audit_failed`)
 
 ## D4. One source for the App's values
 
-The five App values (id, private key, webhook secret, client id, client secret) come from one source, never a mix of two Apps. When `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` are Worker secrets, all five come from the secrets and nothing stored is read. Otherwise all five come from the stored record, and a stray secret of another App is ignored. An earlier design filled only the unset names from the record, which could pair one App's key with another App's webhook secret. While some but not all App secrets are set and no App is stored, the setup page refuses to open and says why, so an App created there cannot be mixed with them.
+The five App values (id, private key, webhook secret, client id, client secret) come from one source, never a mix of two Apps. When `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` are Worker secrets, all five come from the secrets and nothing stored is read. Otherwise all five come from the stored record, and a stray secret of another App is ignored. An earlier design filled only the unset names from the record, which could pair one App's key with another App's webhook secret. While some but not all App secrets are set and no App is stored, the setup page refuses to open and says why, so an App created there cannot be mixed with them. A configured App is checked first: with an App stored, a stray secret beside it does not turn the closed page (404) into that explanation. When the database cannot be read for that check, the page answers 503 with `retry-after` and asks to reload, never a bare 500.
 
 ## D5. Where stored values are redacted
 
@@ -45,7 +47,14 @@ No unauthenticated answer of the Worker (`/healthz`, the API's 503) names `/setu
 
 ## D8. Credentials in a review run
 
-A review run resolves the App's credentials only where GitHub is called, because they may now come from D1 and a read there can fail. Steps that need the client itself (`prepare`, `precapture`, `deployments:probe`, `finish`) resolve it inside the step, through main's handling of permanent errors (`permanentlyFailing`, as `withEnginePorts` does). Engine steps get a client that resolves on its first call (`deferredGithub`), so a step that never calls GitHub (a comparison, for instance) cannot fail on credentials, as on main. Beyond that, a credential error inside a step follows main's existing behaviour for errors in that step; main's handling has known gaps of its own, described in the parked `review-failure-semantics` change on its own branch. Missing credentials still answer `prepare` with `invalid_config`, as before. A self-test review never reads them.
+The credentials may now come from D1, and a read there can fail, so a review run has one resolver of the GitHub client (`githubClient` in `review-run.ts`). It maps every failure to a `YomoraiError` with the mapping the API already uses (`configurationFailure`): a database that cannot be read is `provider_unavailable`, retryable; a record that does not decrypt is `invalid_config`, permanent; a schema behind the release keeps `schema_out_of_date`. Missing credentials are no client, as on main. Every step resolves the client eagerly, once, at its start, as main did:
+
+- engine steps and batches (`withEnginePorts`, the `BatchRunner`) resolve it before the ports are built, so the ports' `secretValues` include stored values read by that resolution, in an isolate that had read nothing before. A retryable failure is thrown and the step is retried; a permanent one is main's permanent failure of the step.
+- `prepare`: a permanent credential problem answers `{ ok: false, code: 'invalid_config' }`, exactly as main answers missing credentials, so `fail` and `finish` run; a transient one is thrown and retried.
+- `precapture` and the deployment probe: a permanent problem gives main's answer for missing credentials (the precapture fails with its reason; the probe runs without a client); a transient one is retried.
+- `finish`: the client for the final check is best effort after the cleanup; any failure is logged and leaves the check as it is, never an error.
+
+An earlier version of this branch resolved the client lazily, on its first call; that let a database blip surface mid-stage as an internal error and left the ports' redaction list without the stored values, so it was dropped. Main's handling of other errors has known gaps of its own, described in the parked `review-failure-semantics` change on its own branch. A self-test review never reads the credentials.
 
 A found App is read again every minute. If that read fails (D1 unreachable), the isolate keeps using what it read for up to 15 minutes after its last successful read, so webhooks, which GitHub does not deliver again, keep verifying. A record that no longer decrypts is not bridged: it means the record changed. "No App" is trusted for 15 seconds; the setup page drops it in its own isolate when it stores an App. The setup page asks the same resolver as the rest of the deployment (`appEnvOf`); there is no second one.
 

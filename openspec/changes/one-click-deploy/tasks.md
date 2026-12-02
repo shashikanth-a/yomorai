@@ -28,15 +28,23 @@
 - [x] 4.5 `SETUP_TOKEN` must be exactly 64 lower-case hex characters; a wrong token is logged and refused, nothing is written; no unauthenticated answer names `/setup` (DEPLOYOPS-008, design D7). Verify: the token-format and source tests.
 - [x] 4.6 Schemas for the setup forms, the callback query and the stored row (DEPLOYOPS-008, DEPLOYOPS-010). Verify: the malformed-row test.
 - [x] 4.7 The deploy-branch workflow runs for `main` only, in two jobs: build without a write token and install from the committed lockfile with `npm ci`; publish from the artifact, refusing git metadata, stray dot-files and links without pipes, with git hooks and the file-system monitor off, and the token on the push line only (DEPLOYOPS-007, design D9). Verify: the `[DEPLOYOPS-007]` workflow, lockfile and package-check tests.
-- [x] 4.8 Resolve the App's credentials where GitHub is called: inside the steps that need the client, through main's permanent-error handling, and in engine steps on the client's first call (`deferredGithub`); a failure there is that step's error, handled as on main (DEPLOYOPS-010, design D8). Verify: the two `[DEPLOYOPS-010]` review-run tests.
+- [x] 4.8 Resolve the App's credentials inside each review step (DEPLOYOPS-010, design D8; superseded in detail by 6.1). Verify: the `[DEPLOYOPS-010]` review-run tests.
 
 ## 5. Review of the minimal branch
 
 - [x] 5.1 No `YOMORAI_CREDENTIALS_KEY_VERSION`: the key version is fixed (`v1`); rotation is a new record. Storing retries database failures only (DEPLOYOPS-010). Verify: the `[DEPLOYOPS-009]` storage tests.
-- [x] 5.2 Steps that need the GitHub client resolve it with main's handling of permanent errors (`permanentlyFailing`); engine steps get a client that resolves on its first call (`deferredGithub`), so a step that never calls GitHub cannot fail on credentials (DEPLOYOPS-010). Verify: the `[DEPLOYOPS-010]` deferred-client test.
+- [x] 5.2 Superseded by 6.1: the lazy client of this round surfaced database blips mid-stage and left stored values out of the ports' redaction list.
 - [x] 5.3 A callback without a session or with another state tells the owner GitHub probably created the App and how to delete it; the setup cookie lives 60 minutes (DEPLOYOPS-009). Verify: the `[DEPLOYOPS-009]` callback tests.
 - [x] 5.4 The five App values from one source; `/setup` refuses to open while some App secrets are set (DEPLOYOPS-008, DEPLOYOPS-010, design D4). Verify: the conflict-page and no-mixing tests.
 - [x] 5.5 The D1 binding and migrations follow the deploy-button documentation, quoted in `scripts/build-deploy.ts` and design D1 (DEPLOYOPS-007).
 - [x] 5.6 `SETUP_TOKEN` described the same way everywhere (DEPLOYOPS-008). Verify: the `[DEPLOYOPS-008]` documentation test.
 - [x] 5.7 The resolver backs off re-reads during an outage while it serves the stale entry; the redaction note says exactly what is covered (DEPLOYOPS-010, design D5). Verify: the resolver test.
 - [x] 5.8 One self-test token check; one row parser.
+
+## 6. Second review of the minimal branch
+
+- [x] 6.1 One resolver of the GitHub client (`githubClient`) maps every failure through `configurationFailure`: an unreadable database is a retryable `provider_unavailable`, a record that does not decrypt a permanent `invalid_config`. Each step resolves it eagerly, once; `withEnginePorts` and the `BatchRunner` before building the ports (DEPLOYOPS-010, design D8). Verify: the `[DEPLOYOPS-010]` resolver, stage-runner and `secretValues` tests.
+- [x] 6.2 `prepare` answers a permanent credential problem with `invalid_config` as for missing credentials, so `fail` and `finish` run; `precapture` and the probe give main's answers; transient problems are retried; `finish` resolves the client for the final check best effort (DEPLOYOPS-010). Verify: the `[DEPLOYOPS-010]` step tests.
+- [x] 6.3 `/setup` checks for a configured App before the stray-secrets page, and a database that cannot be read for that check answers 503 with `retry-after` (DEPLOYOPS-008, design D4). Verify: the `[DEPLOYOPS-008]` ordering and 503 tests.
+- [x] 6.4 The setup cookie is issued again for a fresh hour at `POST /setup/app`; the recovery page states the attempts actually made (DEPLOYOPS-008, DEPLOYOPS-009, design D2). Verify: the renewal and recovery tests.
+- [x] 6.5 No stale `SETUP_TOKEN` wording anywhere: the documentation test scans every tracked file (DEPLOYOPS-008). Verify: the `[DEPLOYOPS-008]` documentation test.

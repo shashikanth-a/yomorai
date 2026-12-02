@@ -50,7 +50,8 @@ Workflows, but nothing has to exist beforehand. `BROWSER` (Browser Run) and
 2. Choose the App's name and, optionally, an organization. The page posts the
    default manifest (the permissions and events below; webhook
    `/webhooks/github`, sign-in callback `/auth/github/callback`) to GitHub,
-   with a `state` bound to your setup cookie.
+   with a `state` bound to your setup cookie. The cookie is issued again at
+   this point, so you have an hour from creating the App on GitHub.
 3. Create the App on GitHub. GitHub sends you back to
    `/setup/github/callback`; the Worker checks the `state`, exchanges the
    one-hour code for the App's id, private key, webhook secret and OAuth

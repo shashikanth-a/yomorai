@@ -36,6 +36,14 @@ ID DEPLOYOPS-008 (critical). The setup page SHALL be served only while no GitHub
 - **WHEN** `SETUP_TOKEN` is anything but 64 lower-case hex characters
 - **THEN** the page stays closed and says that the token must be the output of `openssl rand -hex 32`
 
+#### Scenario: Database unreadable
+- **WHEN** the check for a configured App cannot read the database
+- **THEN** the page answers 503 with `retry-after` and asks to reload, and sets no cookie
+
+#### Scenario: Session renewed on the way to GitHub
+- **WHEN** the owner continues to GitHub from the App form
+- **THEN** the setup cookie is issued again for 60 minutes with the same `state`
+
 #### Scenario: Secrets configure the App
 - **WHEN** `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` are Worker secrets
 - **THEN** every setup route answers 404 without reading the database
@@ -91,8 +99,8 @@ ID DEPLOYOPS-010 (critical). Stored App credentials SHALL be encrypted with AES-
 - **THEN** an App read in the last 15 minutes is still used; otherwise the API answers 503 `provider_unavailable`, retryable, and a schema that is behind still answers `schema_out_of_date`
 
 #### Scenario: A review needs the credentials
-- **WHEN** a step of a review's Workflow or batch needs the App's credentials and reading or using them fails
-- **THEN** the credentials are resolved inside that step, and the failure is that step's error, retried and handled as any other error of the step is today; missing credentials answer `prepare` with `invalid_config` as before; a self-test review never reads them
+- **WHEN** a step of a review's Workflow or batch needs the App's credentials and reading them fails
+- **THEN** the step resolves them at its start; a database that cannot be read is a retryable `provider_unavailable` and the step is retried; a record that does not decrypt is a permanent `invalid_config`, answered by `prepare` as missing credentials are (`invalid_config`, then `fail` and `finish` run); the final check of `finish` is best effort; a self-test review never reads them
 
 #### Scenario: Malformed record
 - **WHEN** the stored row's IV, ciphertext or key version is not of the expected form

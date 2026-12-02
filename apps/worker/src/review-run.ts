@@ -15,12 +15,13 @@ import {
 } from '@yomorai/core';
 import { runReview, type EngineCoordinator, type EngineDeps, type LedgerPort, type ReviewInput, type ReviewOutcome } from '@yomorai/engine';
 import { publisher } from '@yomorai/reporting';
-import { RepoConfig, YomoraiError, type ModelRole, type PullRequestInfo, type Review, type Scenario, type StageName } from '@yomorai/schemas';
+import { RepoConfig, YomoraiError, type ErrorCode, type ModelRole, type PullRequestInfo, type Review, type Scenario, type StageName } from '@yomorai/schemas';
 import { discoverDeployment } from '@yomorai/deployments';
 import { createRedactor } from '@yomorai/security';
 import { putVerified, readVerified } from '@yomorai/storage';
 import { createTracer, exporterFromEnv, Metrics, scoreExporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { createTestGenerator } from '@yomorai/testgen';
+import { configurationFailure } from './app-credentials.ts';
 import { effectiveConfig } from './repo-config.ts';
 
 /**
@@ -165,37 +166,65 @@ export const SECRET_NAMES = [
 ] as const;
 
 /**
- * DEPLOYOPS-010: a GitHub client whose credentials are resolved on its first call, not when it is built. The
- * credentials may now come from D1 (the setup page's stored record), and a read there can fail; with this, only
- * work that actually calls GitHub can fail on it, as an error of that call, and an engine step that never calls
- * GitHub is unaffected. Missing credentials are `invalid_config`, as main reports them. A failed resolution is not
- * remembered, so the next call (a retried step) tries again.
+ * DEPLOYOPS-010: the one resolver of the App's GitHub client in a review run. The credentials may now come from
+ * D1 (the setup page's stored record), so resolving can fail; every failure becomes a `YomoraiError` here, through
+ * the same mapping the API uses (`configurationFailure`): a database that cannot be read is `provider_unavailable`
+ * (retryable), a record that does not decrypt is `invalid_config` (permanent). Missing credentials are `null`, as
+ * on main. Steps resolve the client eagerly, once, as main did.
  */
-export function deferredGithub(resolve: () => Promise<GitHubPort | null>): GitHubPort {
-  let pending: Promise<GitHubPort> | null = null;
-  const client = (): Promise<GitHubPort> =>
-    (pending ??= resolve()
-      .then((github) => {
-        if (!github) throw new YomoraiError('invalid_config', 'The GitHub App credentials are not set.');
-        return github;
-      })
-      .catch((error: unknown) => {
-        pending = null;
-        throw error;
-      }));
-  return {
-    getPullRequest: async (...a) => (await client()).getPullRequest(...a),
-    listChangedFiles: async (...a) => (await client()).listChangedFiles(...a),
-    getPermission: async (...a) => (await client()).getPermission(...a),
-    getRepository: async (...a) => (await client()).getRepository(...a),
-    getFile: async (...a) => (await client()).getFile(...a),
-    listFiles: async (...a) => (await client()).listFiles(...a),
-    listDeployments: async (...a) => (await client()).listDeployments(...a),
-    listComments: async (...a) => (await client()).listComments(...a),
-    upsertCheckRun: async (...a) => (await client()).upsertCheckRun(...a),
-    upsertComment: async (...a) => (await client()).upsertComment(...a),
-    openPullRequestWithFiles: async (...a) => (await client()).openPullRequestWithFiles(...a),
-  };
+export async function githubClient(resolve: () => Promise<GitHubPort | null>): Promise<GitHubPort | null> {
+  try {
+    return await resolve();
+  } catch (error) {
+    const failure = configurationFailure(error);
+    throw new YomoraiError(failure.code, failure.message, { retryable: failure.retryable, cause: error });
+  }
+}
+
+/**
+ * The client for a step that decides itself what a credential problem means (`prepare`, `precapture`, the
+ * deployment probe, `finish`): a permanent failure is returned for the step to answer as main answers missing
+ * credentials; anything else is thrown, so the step retries it.
+ */
+export async function stepGithub(resolve: () => Promise<GitHubPort | null>): Promise<{ github: GitHubPort | null } | { failure: { code: ErrorCode; message: string } }> {
+  try {
+    return { github: await githubClient(resolve) };
+  } catch (error) {
+    if (isPermanent(error)) return { failure: { code: (error as YomoraiError).code, message: (error as YomoraiError).message } };
+    throw error;
+  }
+}
+
+/**
+ * A step's ports with the GitHub client resolved first (eagerly, once): ports built after the resolution carry
+ * stored credentials read by it in their `secretValues`, even in an isolate that had read nothing before. Permanent
+ * failures, of the resolution or of `run`, become `wrap(error)`; anything else is thrown for the step to retry.
+ */
+export async function withResolvedGithub<P, T>(
+  resolve: () => Promise<GitHubPort | null>,
+  build: (github: GitHubPort | null) => { ports: P; done: () => Promise<void> },
+  run: (ports: P) => Promise<T>,
+  wrap: (error: YomoraiError) => Error,
+): Promise<T> {
+  const github = await permanentlyFailing(resolve, wrap);
+  const { ports, done } = build(github);
+  try {
+    return await permanentlyFailing(() => run(ports), wrap);
+  } finally {
+    await done();
+  }
+}
+
+/** The client for the final check of `finish`: best effort, after the cleanup; any failure is logged and is no client. */
+export async function finishGithub(resolve: () => Promise<GitHubPort | null>, logger: Logger): Promise<GitHubPort | null> {
+  try {
+    const resolved = await stepGithub(resolve);
+    if ('failure' in resolved) logger.warn('check_without_client', { code: resolved.failure.code });
+    return 'failure' in resolved ? null : resolved.github;
+  } catch (error) {
+    logger.warn('check_without_client', { code: error instanceof YomoraiError ? error.code : 'error' });
+    return null;
+  }
 }
 
 export interface EnginePorts {
