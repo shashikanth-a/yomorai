@@ -18,8 +18,8 @@
  */
 import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeLeaks, openScope } from '../verification/browser-scope.ts';
 import { NON_E2E, SUITES, TIMEOUT, filesOf, suiteOf } from './suites.ts';
@@ -164,7 +164,11 @@ async function main(argv: string[]): Promise<number> {
     const durations = recordedDurations();
     for (const [key, g] of groups) {
       // One report per bun process: <name>.xml, or <name>-rest.xml and <name>-e2e.xml when both run.
-      const out = junit && groups.size > 1 ? junit.replace(/\.xml$/, `-${key}.xml`) : junit;
+      // Resolved against the caller's directory (bun runs from the repository root), and its folder created: bun
+      // does not create it, and a fresh checkout has no verification/reports.
+      const named = junit && groups.size > 1 ? junit.replace(/\.xml$/, `-${key}.xml`) : junit;
+      const out = named ? resolve(named) : undefined;
+      if (out) mkdirSync(dirname(out), { recursive: true });
       const files = shardCount === 1 ? g.files : shardFiles(g.files, shardIndex!, shardCount!, durations);
       if (!files.length) continue;
       const rc = await runBun(files, {
@@ -174,7 +178,11 @@ async function main(argv: string[]): Promise<number> {
         updateTimings: argv.includes('--update-timings'),
         ...(out ? { junit: out } : {}),
       });
-      if (out) {
+      if (out && !existsSync(out)) {
+        // A missing report would leave the release gate without these results; never pass silently.
+        process.stderr.write(`no JUnit report was written to ${out}\n`);
+        code ||= 1;
+      } else if (out) {
         const unloaded = recordUnloaded(out, files);
         if (unloaded.length) {
           process.stderr.write(`did not load (recorded as failed in ${out}): ${unloaded.join(', ')}\n`);

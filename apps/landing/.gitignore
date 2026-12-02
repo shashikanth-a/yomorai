@@ -2,3 +2,5 @@ dist/
 .astro/
 test-results/
 playwright-report/
+# Copied from docs/ at build time (src/lib/docs.ts)
+src/content/docs/

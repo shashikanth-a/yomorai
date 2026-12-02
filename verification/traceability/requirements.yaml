@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 201
+count: 204
 critical: 74
 requirements:
   - id: AUDIT-001
@@ -517,6 +517,28 @@ requirements:
         ref: "[CLI-005]"
     tasks:
       - "18.3"
+  - id: CLI-006
+    title: Local dashboard
+    capability: cli
+    critical: false
+    statement: "`yomorai serve` SHALL serve the local API and, when a built dashboard is available, the dashboard for the local data directory. It SHALL print a link that opens the dashboard signed in: the server exchanges the link's token for an HttpOnly cookie and drops it from the address. The npm package SHALL include the built dashboard."
+    spec: openspec/changes/serve-dashboard/specs/cli/spec.md
+    acceptance:
+      - Installed from npm
+      - No built dashboard
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLI-006]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[CLI-006]"
+    tasks:
+      - "1.1"
+      - "1.2"
   - id: DEPLOY-001
     title: Supported discovery sources
     capability: deployment-discovery
@@ -1638,6 +1660,51 @@ requirements:
       - "1.1"
       - "1.2"
       - "1.3"
+  - id: LAND-008
+    title: Tutorial
+    capability: landing-site
+    critical: false
+    statement: The site SHALL publish a tutorial at `/tutorial/`, rendered from `docs/tutorial.md`. It SHALL cover installing, a first review, reading findings, the dashboard, intent, configuration, the GitHub Action, the MCP server and self-hosting, with a contents list that tracks the reader's position. Its outputs SHALL come from real runs; addresses in its commands are placeholders and say so. Like the landing page, it SHALL load nothing from another origin and meet WCAG 2.2 AA.
+    spec: openspec/changes/tutorial/specs/landing-site/spec.md
+    acceptance:
+      - A newcomer reads it
+      - The landing page links it
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LAND-008]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[LAND-008]"
+    tasks:
+      - "1.1"
+      - "1.2"
+  - id: LAND-009
+    title: Every way to install, on the site
+    capability: landing-site
+    critical: false
+    statement: "The site SHALL offer every install path, each snippet with a copy button: a one-line setup prompt for coding agents pointing at `/agent-setup.md` (served from `docs/agent-setup.md`), one-click MCP installs for VS Code and Cursor, the MCP configuration, the terminal commands, the GitHub Action workflow, the Docker image, and self-hosting."
+    spec: openspec/changes/agent-setup/specs/landing-site/spec.md
+    acceptance:
+      - An agent is handed the prompt
+      - Keyboard
+      - No JavaScript
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LAND-009]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[LAND-009]"
+    tasks:
+      - "1.1"
+      - "1.2"
   - id: MCP-001
     title: Tool set
     capability: mcp-server

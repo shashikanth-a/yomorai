@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@astrojs/preact": "^6.1.6",
+    "@astrojs/starlight": "0.43.2",
     "astro": "^7.4.13",
     "gsap": "^3.15.1",
     "preact": "^11.2.0",

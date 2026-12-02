@@ -1,0 +1,74 @@
+# The published GitHub Action (action.yml at the repository root), run for real on a GitHub-hosted runner
+# (DEPLOYOPS-004): local mode against the sample shop served on the runner. A change that breaks the filters
+# dialog must fail with conclusion "failure"; a build compared with itself must end "success". Nothing here
+# needs a secret, so it runs on pull requests from forks too.
+name: Action self-test
+
+on:
+  pull_request:
+    paths: ['action.yml', 'apps/github-action/**', 'apps/cli/**', 'packages/**', 'apps/sample-app/**', 'pnpm-lock.yaml', '.github/workflows/action-selftest.yml']
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: action-selftest-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  selftest:
+    name: The Action reviews a change on a hosted runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build and serve the sample shop and a change that breaks its filters dialog
+        run: |
+          node apps/sample-app/scripts/build-variant.mjs baseline --out "$RUNNER_TEMP/baseline"
+          node apps/sample-app/scripts/build-variant.mjs functional-regression --out "$RUNNER_TEMP/broken"
+          nohup node apps/sample-app/server/serve.mjs --dir "$RUNNER_TEMP/baseline" --port 4173 > "$RUNNER_TEMP/baseline.log" 2>&1 &
+          nohup node apps/sample-app/server/serve.mjs --dir "$RUNNER_TEMP/broken" --port 4174 > "$RUNNER_TEMP/broken.log" 2>&1 &
+          for port in 4173 4174; do
+            for i in $(seq 1 30); do curl -sf "http://127.0.0.1:$port/products" > /dev/null && break; sleep 1; done
+            curl -sf "http://127.0.0.1:$port/products" > /dev/null || { echo "the sample shop did not start on $port" >&2; cat "$RUNNER_TEMP"/*.log; exit 1; }
+          done
+
+      # The Action exactly as a user's workflow runs it (uses: ./ is this repository's action.yml).
+      - name: Review the breaking change
+        id: broken
+        uses: ./
+        with:
+          mode: local
+          production-url: http://127.0.0.1:4173
+          preview-url: http://127.0.0.1:4174
+          routes: /products
+          fail-on: never
+      - name: Review the shop against itself
+        id: same
+        uses: ./
+        with:
+          mode: local
+          production-url: http://127.0.0.1:4173
+          preview-url: http://127.0.0.1:4173
+          routes: /products
+          fail-on: never
+
+      - name: Check the conclusions
+        env:
+          BROKEN: ${{ steps.broken.outputs.conclusion }}
+          SAME: ${{ steps.same.outputs.conclusion }}
+        run: |
+          echo "breaking change: $BROKEN; unchanged: $SAME"
+          [ "$BROKEN" = failure ] || { echo "::error::the Action did not report the broken filters dialog (conclusion: $BROKEN)"; exit 1; }
+          [ "$SAME" = success ] || { echo "::error::the Action reported a problem where nothing changed (conclusion: $SAME)"; exit 1; }

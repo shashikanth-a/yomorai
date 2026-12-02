@@ -64,16 +64,17 @@ test('[LAND-001] the page covers the required content', async ({ page }) => {
     ['open source', /MIT/],
     ['quick start', /npx yomorai install-browser.*npx yomorai review --production.*npx yomorai init/],
     ['agents', /"command": "npx",\s*"args": \[\s*"-y",\s*"yomorai",\s*"mcp"\s*\]/],
-    ['install CTA', /Self-host on Cloudflare.*Run it locally with the CLI/],
+    ['install CTA', /Set up Yomorai in this project\. Read .*agent-setup\.md.*Self-host on Cloudflare.*Start with the Action/],
   ];
   for (const [what, re] of must) expect(text, what).toMatch(re);
-  // Every documentation link opens a file that exists in the repository.
-  // The repository the built page links to (its header GitHub link), whatever configured it.
+  // Every documentation link opens a page of the site's docs, and every link into the repository a file that exists.
   const repo = (await page.locator('header a.wide', { hasText: 'GitHub' }).first().getAttribute('href'))!;
   expect(repo).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+$/);
-  const docLinks = await page.locator(`a[href^="${repo}/blob/main/"], a[href^="${repo}/tree/main/"]`).evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
+  const docLinks = [...new Set(await page.locator('a[href^="/docs/"], a[href^="/tutorial/"]').evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).getAttribute('href')!.split('#')[0]!)))];
   expect(docLinks.length).toBeGreaterThan(5);
-  for (const href of docLinks) expect(existsSync(join(repoRoot, href.replace(/^.*\/(blob|tree)\/main\//, ''))), href).toBe(true);
+  for (const href of docLinks) expect((await page.request.get(href)).status(), href).toBe(200);
+  const repoLinks = await page.locator(`a[href^="${repo}/blob/main/"], a[href^="${repo}/tree/main/"]`).evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
+  for (const href of repoLinks) expect(existsSync(join(repoRoot, href.replace(/^.*\/(blob|tree)\/main\//, ''))), href).toBe(true);
   expect(await page.locator('#start details').count()).toBeGreaterThanOrEqual(6);
   await expect(page.locator('#report .md h3').first()).toBeAttached();
 });
@@ -94,11 +95,180 @@ test('[LAND-007] the page carries its canonical address, a link preview, structu
   expect(og.status()).toBe(200);
   const png = await og.body();
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
-  for (const path of ['/robots.txt', '/sitemap.xml', '/llms.txt', '/.well-known/security.txt']) expect((await request.get(path)).status(), path).toBe(200);
+  for (const path of ['/robots.txt', '/sitemap-index.xml', '/sitemap-0.xml', '/llms.txt', '/.well-known/security.txt']) expect((await request.get(path)).status(), path).toBe(200);
   // Every absolute address in them is this build's site, never another domain.
-  expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: ' + canonical + 'sitemap.xml');
-  expect(await (await request.get('/sitemap.xml')).text()).toContain('<loc>' + canonical + '</loc>');
+  expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: ' + canonical + 'sitemap-index.xml');
+  expect(await (await request.get('/sitemap-index.xml')).text()).toContain(canonical + 'sitemap-0.xml');
+  expect(await (await request.get('/sitemap-0.xml')).text()).toContain('<loc>' + canonical + '</loc>');
   expect(await (await request.get('/.well-known/security.txt')).text()).toContain('Canonical: ' + canonical + '.well-known/security.txt');
+});
+
+test('[LAND-004] the header navigation never overlaps the chapter ticker', async ({ page }) => {
+  for (const width of [900, 1000, 1100, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto('/');
+    const gap = await page.evaluate(() => {
+      const ticker = Math.max(...[...document.querySelectorAll('.site-head nav a, .site-head nav span, .ticks')].map((e) => e.getBoundingClientRect().right));
+      return document.querySelector('.head-nav')!.getBoundingClientRect().left - ticker;
+    });
+    expect(gap, `space at ${width}px`).toBeGreaterThanOrEqual(8);
+  }
+});
+
+test('[LAND-006] the hero buttons lay out the same before and after the web fonts load (no layout shift)', async ({ browser }) => {
+  // Lighthouse's phone is 412 px wide; side by side, whether the buttons fit depended on the font in use.
+  const boxes = async (block: boolean) => {
+    const page = await browser.newPage({ viewport: { width: 412, height: 823 }, isMobile: true });
+    if (block) await page.route('**/*.woff2', (r) => r.abort());
+    await page.goto('/');
+    const out = await page.locator('.cta-row .btn').evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect();
+        return [Math.round(r.x), Math.round(r.y), Math.round(r.width)];
+      }),
+    );
+    await page.close();
+    return out;
+  };
+  expect(await boxes(true)).toEqual(await boxes(false));
+});
+
+test('[LAND-008] the tutorial lists every chapter, loads its images, links home, and loads nothing from another origin', async ({ page, baseURL }) => {
+  const outside: string[] = [];
+  page.on('request', (r) => {
+    if (!r.url().startsWith(baseURL!) && !r.url().startsWith('data:')) outside.push(r.url());
+  });
+  await page.goto('/tutorial/');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Tutorial');
+  const chapters = await page.locator('.sl-markdown-content h2').allTextContents();
+  expect(chapters.length).toBeGreaterThanOrEqual(10);
+  // The contents list names every chapter.
+  const toc = await page.locator('starlight-toc a').allTextContents();
+  for (const c of chapters) expect(toc.map((t) => t.trim())).toContain(c.trim());
+  for (const img of await page.locator('.sl-markdown-content img').all()) {
+    // Lazily loaded: in view first.
+    await img.scrollIntoViewIfNeeded();
+    await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), { message: (await img.getAttribute('src')) ?? '' }).toBe(true);
+    expect(await img.getAttribute('alt')).toBeTruthy();
+  }
+  expect(outside).toEqual([]);
+  // The contents list follows the reader.
+  // A chapter is current once its heading reaches the top of the window, at any window height.
+  for (const height of [600, 900, 1300]) {
+    await page.setViewportSize({ width: 1280, height });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('[id="5-open-the-dashboard"]').evaluate((h) => window.scrollTo(0, h.getBoundingClientRect().top + window.scrollY - 8));
+    await expect(page.locator('starlight-toc a[aria-current="true"]'), `at ${height}px`).toHaveText(/Open the dashboard/);
+  }
+  // The landing page, the sitemap and llms.txt link to it.
+  const tutorial = new URL('/tutorial/', (await page.locator('link[rel="canonical"]').getAttribute('href')) ?? baseURL).href;
+  expect(await (await page.request.get('/sitemap-0.xml')).text()).toContain('<loc>' + tutorial + '</loc>');
+  expect(await (await page.request.get('/llms.txt')).text()).toContain(tutorial);
+  await page.goto('/');
+  await expect(page.locator('a[href="/tutorial/"]').first()).toBeAttached();
+});
+
+test('[LAND-008] the tutorial has no serious or critical accessibility violation', async ({ page }) => {
+  await page.goto('/tutorial/');
+  await page.addScriptTag({ content: axe.source });
+  const result = await page.evaluate(() => (window as unknown as { axe: typeof axe }).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }));
+  const serious = result.violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    .map(
+      (v) =>
+        `${v.id}: ${v.nodes
+          .map((n) => n.target.join(' '))
+          .slice(0, 3)
+          .join(', ')}`,
+    );
+  expect(serious).toEqual([]);
+});
+
+test.describe('install paths', () => {
+  test('[LAND-009] the setup prompt points at the agent instructions this site serves, as Markdown with its own addresses', async ({ page, request }) => {
+    await page.goto('/');
+    const canonical = (await page.locator('link[rel="canonical"]').getAttribute('href'))!;
+    const prompt = `Set up Yomorai in this project. Read ${canonical}agent-setup.md and follow it.`;
+    // In the hero and in the install section, with a copy button carrying the whole prompt.
+    expect(await page.locator(`.agent-chip [data-copy]`).getAttribute('data-copy')).toBe(prompt);
+    expect(await page.locator(`#panel-agent [data-copy="${prompt}"]`).count()).toBe(1);
+    const md = await request.get('/agent-setup.md');
+    expect(md.status()).toBe(200);
+    expect(md.headers()['content-type']).toContain('text/markdown');
+    const text = await md.text();
+    expect(text.startsWith('# Set up Yomorai')).toBe(true);
+    expect(text).toContain('npx -y yomorai init');
+    // What the first agent trial found missing: the default branch, reachable addresses, and the evidence folder.
+    expect(text).toContain('default branch');
+    expect(text).toContain('.yomorai/data/');
+    expect(text).toMatch(/secret or API key without their yes/);
+    expect(text).toMatch(/GitHub's runners\s+can\s+reach/);
+    expect(text).toMatch(/\*\*Ask\*\*/);
+    expect(text).toContain(canonical + 'docs/configuration/');
+  });
+
+  test('[LAND-009] every install path is offered, each snippet copyable, the one-click links match the README', async ({ page }) => {
+    await page.goto('/');
+    const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
+    const agent = page.locator('#panel-agent');
+    for (const name of ['Add to VS Code', 'Add to Cursor']) {
+      const href = (await agent.getByRole('link', { name }).getAttribute('href'))!;
+      expect(readme, name).toContain(href);
+    }
+    expect(await agent.getByRole('link', { name: 'Open in Cursor' }).getAttribute('href')).toMatch(/^cursor:\/\/anysphere\.cursor-deeplink\/prompt\?text=Set%20up%20Yomorai/);
+    for (const [panel, needle] of [
+      ['#panel-agent', '"mcpServers"'],
+      ['#panel-terminal', 'npx yomorai install-browser'],
+      ['#panel-pr', 'uses: shashikanth-a/yomorai@'],
+      ['#panel-pr', 'docker run --rm ghcr.io/shashikanth-a/yomorai'],
+    ] as const) {
+      const copies = await page.locator(`${panel} [data-copy]`).evaluateAll((bs) => bs.map((b) => (b as HTMLElement).dataset.copy ?? ''));
+      expect(
+        copies.some((c) => c.includes(needle)),
+        `${panel}: ${needle}`,
+      ).toBe(true);
+    }
+    await expect(page.locator('#panel-team a[href="/docs/self-hosting/"]')).toHaveCount(1);
+  });
+
+  test('[LAND-009] "Self-host it" opens the team panel and brings it on screen, every time', async ({ page }) => {
+    await page.goto('/');
+    const hero = page.locator('.cta-row a', { hasText: 'Self-host it' });
+    for (let round = 0; round < 2; round++) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await hero.click();
+      await expect(page.locator('#tab-team')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('#panel-team')).toBeInViewport();
+      // Switch away; the second click has the same hash in the address and must still work.
+      await page.locator('#tab-agent').click();
+    }
+  });
+
+  test('[LAND-009] the install tabs work from the keyboard, and every panel shows without JavaScript', async ({ page, browser }) => {
+    await page.goto('/');
+    const tabs = page.getByRole('tab');
+    await expect(tabs).toHaveCount(4);
+    await tabs.first().focus();
+    for (const [key, id] of [
+      ['ArrowRight', 'terminal'],
+      ['ArrowRight', 'pr'],
+      ['End', 'team'],
+      ['ArrowRight', 'agent'],
+      ['ArrowLeft', 'team'],
+      ['Home', 'agent'],
+    ] as const) {
+      await page.keyboard.press(key);
+      await expect(page.locator(`#tab-${id}`)).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator(`#tab-${id}`)).toBeFocused();
+      for (const other of ['agent', 'terminal', 'pr', 'team']) await expect(page.locator(`#panel-${other}`)).toBeVisible({ visible: other === id });
+    }
+    const noScript = await browser.newContext({ javaScriptEnabled: false });
+    const plain = await noScript.newPage();
+    await plain.goto(page.url());
+    for (const id of ['agent', 'terminal', 'pr', 'team']) await expect(plain.locator(`#panel-${id}`)).toBeVisible();
+    await expect(plain.getByRole('tablist')).toBeHidden();
+    await noScript.close();
+  });
 });
 
 test('[LAND-003] every review id, SHA and PR title on the page resolves to the provenance manifest', async ({ page }) => {

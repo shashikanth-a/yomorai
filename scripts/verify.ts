@@ -80,6 +80,15 @@ export function stages(slots: number): Stage[] {
     },
     { name: 'lint', what: 'oxlint', slots: 1, run: [[bin('oxlint'), '.']], typical: 1 },
     { name: 'boundaries', what: 'package import boundaries', slots: 1, run: [[process.execPath, 'scripts/check-boundaries.mjs']], typical: 2 },
+    // The same strict validation CI runs (ci.yml); without it a spec change could pass here and fail there.
+    {
+      name: 'openspec',
+      what: 'OpenSpec changes, strictly',
+      slots: 1,
+      run: [['npx', '--yes', '@fission-ai/openspec@2', 'validate', '--all', '--strict']],
+      env: () => ({ OPENSPEC_TELEMETRY: '0' }),
+      typical: 6,
+    },
     {
       name: 'traceability',
       what: 'requirement registry, test tags and the mutation catalogue',

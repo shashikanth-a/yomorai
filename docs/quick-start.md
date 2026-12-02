@@ -1,23 +1,23 @@
 # Quick start: a local review in five minutes
 
-Everything on this page runs on your machine. Nothing is deployed and no
-account is needed. Every command and output below was run and copied from a
-real session (paths shortened).
+This guide uses a clone of the repository and its sample shop, whose pull requests have known outcomes. To use
+Yomorai on your own site, start with the [tutorial](tutorial.md) instead. Everything here runs on your machine;
+nothing is deployed and no account is needed. Every output below was copied from a real session (paths
+shortened).
 
 ## 1. Install
 
 You need Node 26 (the repository's `.nvmrc`) and pnpm 10.
 
 ```sh
-git clone <this repository> yomorai && cd yomorai
+git clone https://github.com/shashikanth-a/yomorai.git && cd yomorai
 pnpm install
 pnpm exec playwright install chromium
 ```
 
-There is no published package yet: the CLI runs from the clone as
-`node apps/cli/src/bin.ts`, which loads the TypeScript sources through `tsx`
-and works from any directory. Below, `yomorai` means that command; an alias
-saves typing:
+From the clone the CLI runs as `node apps/cli/src/bin.ts`, which loads the TypeScript sources and works from any
+directory. Below, `yomorai` means that command; an alias saves typing (the published package, `npx yomorai`,
+works the same for every command except the sample-shop scripts):
 
 ```sh
 alias yomorai="node $PWD/apps/cli/src/bin.ts"
