@@ -10,6 +10,15 @@ All notable changes to this project. The format follows
   for each row. Schema version 4 stores a summary with each report (`0004_report_summaries.sql`; the deploy command
   applies it), and a review keeps its pull request's title. API responses carry a `Server-Timing` header with the
   number and duration of the store, coordinator and GitHub calls they made.
+- Schema version 5 (`0005_query_indexes.sql`): apply the D1 migrations before deploying; until then the Worker
+  answers 503 `schema_out_of_date`.
+- Evidence listings ask R2 for each object's metadata instead of downloading and hashing it; uploads now carry their
+  SHA-256, which R2 verifies and keeps. Content and exports are still read and verified. Objects stored before this
+  release are still read for their status until they expire.
+- The nightly retention run deletes in batches and stays well under the Worker's subrequest limit; a large backlog
+  is cleared over several nights instead of failing every night. Stale baseline-cache rows are removed.
+- Spend totals are summed by the database over every entry; repositories and installations with more than 10,000
+  entries were undercounted.
 
 ## [0.0.3]
 

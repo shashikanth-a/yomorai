@@ -141,9 +141,10 @@ export async function handleWebhook(ctx: WebhookContext, rawBody: Uint8Array, he
       case 'ignored':
         return ok('ignored', { reason: event.reason });
       case 'installation':
-        for (const repository of event.repositories) await ctx.store.putState(installationKey(repository), String(event.installationId));
+        // One transaction for every repository of the event, however many the installation has.
+        await ctx.store.putStates(event.repositories.map((repository) => [installationKey(repository), String(event.installationId)] as const));
         // STORE-006: a repository that is gone takes its production-baseline cache entries with it.
-        for (const repository of event.removed ?? []) await ctx.store.deleteBaselineCache(repository);
+        if (event.removed?.length) await ctx.store.deleteBaselineCache(event.removed);
         log.info('installation_event', { action: event.action, installationId: event.installationId, repositories: event.repositories.length });
         return ok('installation_recorded');
       case 'deployment_status': {

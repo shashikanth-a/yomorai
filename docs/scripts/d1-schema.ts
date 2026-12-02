@@ -29,6 +29,7 @@ const FILE_NAMES: Readonly<Record<number, string>> = {
   2: '0002_spend_ledger.sql',
   3: '0003_app_credentials.sql',
   4: '0004_report_summaries.sql',
+  5: '0005_query_indexes.sql',
 };
 
 /** Fixed timestamp so the generated files are reproducible. */

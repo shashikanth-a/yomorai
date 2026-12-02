@@ -14,6 +14,7 @@ import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/index
  *   Tamper     the bytes of an entry's evidence are changed behind the store's back
  *   Tick       time passes
  *   Reuse      `reuseBaseline` for a key
+ *   Prune      the retention run removes invalidated and expired entries (`pruneBaselineCache`)
  *
  * Invariants checked after every reuse, as in the model:
  *   NoStaleReuse               the reused entry was captured at the commit production reports now
@@ -24,7 +25,7 @@ const COMMITS = ['a'.repeat(40), 'c'.repeat(40)];
 const KEYS = ['1'.repeat(64), '2'.repeat(64)];
 const TTL_MS = 2 * 60_000;
 
-type Action = { type: 'deploy' } | { type: 'capture'; key: number; complete: boolean } | { type: 'tamper'; key: number } | { type: 'tick' } | { type: 'reuse'; key: number };
+type Action = { type: 'deploy' } | { type: 'capture'; key: number; complete: boolean } | { type: 'tamper'; key: number } | { type: 'tick' } | { type: 'reuse'; key: number } | { type: 'prune' };
 
 const action: fc.Arbitrary<Action> = fc.oneof(
   fc.constant({ type: 'deploy' as const }),
@@ -32,6 +33,7 @@ const action: fc.Arbitrary<Action> = fc.oneof(
   fc.record({ type: fc.constant('tamper' as const), key: fc.integer({ min: 0, max: 1 }) }),
   fc.constant({ type: 'tick' as const }),
   fc.record({ type: fc.constant('reuse' as const), key: fc.integer({ min: 0, max: 1 }) }),
+  fc.constant({ type: 'prune' as const }),
 );
 
 async function run(actions: Action[], opts: { skipCommitCheck?: boolean } = {}): Promise<string[]> {
@@ -51,6 +53,7 @@ async function run(actions: Action[], opts: { skipCommitCheck?: boolean } = {}):
   for (const a of actions) {
     if (a.type === 'deploy') serving = 1 - serving;
     else if (a.type === 'tick') now += 60_000;
+    else if (a.type === 'prune') await store.pruneBaselineCache(new Date(now).toISOString());
     else if (a.type === 'capture') {
       const key = KEYS[a.key]!;
       const bytes = new TextEncoder().encode('capture ' + ++n);

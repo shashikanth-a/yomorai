@@ -38,6 +38,7 @@ import {
   type RepositoryDetail,
   type RepositorySummary,
   type Review,
+  type ReviewState,
   type ReviewDetail,
   type ReviewEvent,
   type ReviewReport,
@@ -48,7 +49,7 @@ import {
   summarizeReport,
 } from '@yomorai/schemas';
 import { encryptBlob, profileAad, sha256Hex, toHex } from '@yomorai/security';
-import { evidenceExpiredAt, exportReview, readVerified, type ReviewDocumentReader } from '@yomorai/storage';
+import { blobStatus, evidenceExpiredAt, exportReview, readVerified, type ReviewDocumentReader } from '@yomorai/storage';
 import { decide } from '@yomorai/testgen';
 import type { ApiHost, Identity, StoredConfig } from './host.ts';
 import { measuredIo, ServerTiming } from './timing.ts';
@@ -289,10 +290,17 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     return c.json({ ok: true as const, schema });
   });
 
-  /** DEPLOYOPS-005: nothing is served or processed while the schema is behind. */
+  /**
+   * DEPLOYOPS-005: nothing is served or processed while the schema is behind. Migrations only move forward and a
+   * release that needs a newer schema runs in a new isolate, so once the schema was found current it is not read
+   * again by this instance (DASH-012); a schema found behind is read again on the next request.
+   */
+  let schemaCurrent = false;
   const schemaGuard = async (c: Ctx, next: () => Promise<void>) => {
+    if (schemaCurrent) return next();
     const status = await c.var.io.store.schemaStatus();
-    if (!status.upToDate) {
+    if (status.upToDate) schemaCurrent = true;
+    else {
       throw new HttpError(503, 'schema_out_of_date', 'The database schema is at version ' + status.current + ' but this release needs ' + status.expected + '. Apply the migrations and try again.', {
         current: status.current,
         expected: status.expected,
@@ -305,18 +313,40 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
 
   /* ----------------------------------------------------- authentication */
 
-  async function tokenIdentity({ store }: Io, request: Request): Promise<Identity | null> {
-    const header = request.headers.get('authorization') ?? '';
+  /** DASH-012: "last used" is kept to the hour, so a token in steady use does not write on every request. */
+  const TOKEN_TOUCH_MS = 60 * 60_000;
+
+  /** Work that need not hold up the response: handed to the platform's `waitUntil` where there is one. */
+  const background = (c: Ctx, work: Promise<unknown>): Promise<unknown> => {
+    let ctx: { waitUntil(p: Promise<unknown>): void } | undefined;
+    try {
+      ctx = c.executionCtx;
+    } catch {
+      // No execution context outside a Worker.
+    }
+    if (!ctx) return work;
+    ctx.waitUntil(work);
+    return Promise.resolve();
+  };
+
+  async function tokenIdentity(c: Ctx): Promise<Identity | null> {
+    const { store } = c.var.io;
+    const header = c.req.raw.headers.get('authorization') ?? '';
     const m = /^Bearer\s+(yom_[A-Za-z0-9]{20,200})$/.exec(header.trim());
     if (!m) return null;
     const record = await store.findApiToken(await sha256Hex(m[1]!));
     if (!record || record.revokedAt) return null;
-    await store.touchApiToken(record.id, now()).catch(() => {});
+    const lastUsed = record.lastUsedAt === null ? Number.NaN : Date.parse(record.lastUsedAt);
+    if (!(clock.now() - lastUsed < TOKEN_TOUCH_MS))
+      await background(
+        c,
+        store.touchApiToken(record.id, now()).catch(() => {}),
+      );
     return { login: 'token:' + record.name, avatarUrl: null, via: 'token', tokenScopes: record.scopes, tokenRepository: record.repository };
   }
 
   app.use('/api/*', async (c, next) => {
-    const identity = (await c.var.io.host.authenticate(c.req.raw)) ?? (await tokenIdentity(c.var.io, c.req.raw));
+    const identity = (await c.var.io.host.authenticate(c.req.raw)) ?? (await tokenIdentity(c));
     if (!identity) {
       return errorResponse(c, 401, { code: 'not_authorized', message: 'Sign in, or send an API token in the Authorization header.', retryable: false });
     }
@@ -502,15 +532,9 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
   async function evidenceStatus(item: EvidenceItem): Promise<EvidenceStatus> {
     if (evidenceExpiredAt(item) !== null) return 'expired';
     if (item.expiresAt !== null && Date.parse(item.expiresAt) <= clock.now()) return 'expired';
-    try {
-      // STORE-002: the bytes are read back and hashed; only a match counts as evidence.
-      await readVerified(blobs, item.sha256);
-      return 'verified';
-    } catch (error) {
-      if (error instanceof YomoraiError && error.code === 'evidence_integrity_failed') return 'integrity_failed';
-      if (error instanceof YomoraiError && error.code === 'not_found') return 'missing';
-      throw error;
-    }
+    // STORE-002, STORE-008: only content whose hash matches counts as evidence. A listing asks the store for presence
+    // and the hash it attests (no bytes are read); `/content` and the export read the bytes and hash them.
+    return blobStatus(blobs, item.sha256);
   }
 
   const evidenceView = async (item: EvidenceItem): Promise<EvidenceView> => ({
@@ -671,10 +695,16 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
       if (!Number.isInteger(prNumber) || prNumber < 1) throw invalid('pr must be a pull request number.');
     }
     if (q.state !== undefined && !['pending_approval', 'queued', 'running', 'awaiting_human_auth', ...TERMINAL_STATES].includes(q.state)) throw invalid('Unknown review state "' + q.state + '".');
-    const page = await store.listReviews({ repository: a.repository, ...(prNumber === undefined ? {} : { prNumber }), limit, cursor: q.cursor ?? null });
+    // DASH-012: the state is filtered by the database before the limit, so a page is never short while more remain.
+    const page = await store.listReviews({
+      repository: a.repository,
+      ...(prNumber === undefined ? {} : { prNumber }),
+      ...(q.state === undefined ? {} : { state: q.state as ReviewState }),
+      limit,
+      cursor: q.cursor ?? null,
+    });
     const config = await host.loadConfig(a.repository);
-    const items = q.state === undefined ? page.items : page.items.filter((r) => r.state === q.state);
-    const response: Page<ReviewSummary> = { items: await summarize(c.var.io, items, a, config), nextCursor: page.nextCursor };
+    const response: Page<ReviewSummary> = { items: await summarize(c.var.io, page.items, a, config), nextCursor: page.nextCursor };
     return c.json(response);
   });
 
@@ -1001,7 +1031,9 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     for (const r of summary.byReview.slice(0, 20)) add('review:' + r.reviewId, 'Review ' + r.reviewId, budgets?.perReviewUsd ?? null, r.costUsd);
     add(repoScope, 'Repository, ' + month, budgets?.perRepositoryMonthlyUsd ?? null, summary.totalUsd);
     add(installationScope, 'Installation, ' + month, budgets?.perInstallationMonthlyUsd ?? null, null);
-    const reviews = await mapLimit(summary.byReview, 6, async (r) => ({ ...r, prNumber: (await store.getReview(r.reviewId))?.target.prNumber ?? null }));
+    // DASH-012: the pull-request numbers of every review of the month in one query per hundred reviews.
+    const prNumbers = await store.reviewPrNumbers(summary.byReview.map((r) => r.reviewId));
+    const reviews = summary.byReview.map((r) => ({ ...r, prNumber: prNumbers.get(r.reviewId) ?? null }));
     const response: UsageResponse = {
       repository: a.repository,
       month,

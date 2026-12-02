@@ -4,12 +4,12 @@ import { parseSelfTestRequest, selfTestReviewStatus, SelfTestError, startSelfTes
 import { getAgentByName, routeAgentRequest } from 'agents';
 import { createApi } from '@yomorai/api';
 import { YomoraiError } from '@yomorai/schemas';
-import { expireEvidence } from '@yomorai/storage';
 import { settingsOf, type Env } from './env.ts';
-import { hostsByOrigin, withRequest, type WorkerHostParts } from './host.ts';
+import { hostsByOrigin, requestScoped, type WorkerHostParts } from './host.ts';
 import { BatchRunner } from './engine-ports.ts';
 import { LedgerObject } from './ledger.ts';
 import { PerfRunner } from './perf-container.ts';
+import { runRetention } from './retention-run.ts';
 import { d1Driver } from '@yomorai/adapters-cloudflare';
 import { agentName, appEnvOf, appEnvOrBase, clock, forgetStoredApp, evidenceOf, githubOf, inputsOf, loggerOf, storeOf } from './platform.ts';
 import { handleSetup, isSetupPath, type SetupDeps } from './setup.ts';
@@ -159,6 +159,21 @@ const hostOf = hostsByOrigin(partsOf, (env: Env) => env.DASHBOARD_URL);
 
 const API_PATH = /^\/(api|webhooks|auth)(\/|$)/;
 
+/** L1: one API per host entry (environment and origin), built on first use and kept as long as the entry. */
+const apis = new WeakMap<object, ReturnType<typeof createApi>>();
+function apiOf(entry: ReturnType<typeof hostOf>, env: Env): ReturnType<typeof createApi> {
+  let api = apis.get(entry);
+  if (!api) {
+    const cors = (env.CORS_ORIGINS ?? '')
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean);
+    api = createApi(requestScoped(entry.host, entry.parts), cors.length ? { cors: { origins: cors } } : {});
+    apis.set(entry, api);
+  }
+  return api;
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -192,12 +207,7 @@ export default {
         }
         return Response.json(failure, { status: 503, headers: failure.retryable ? { 'retry-after': '5' } : {} });
       }
-      const cors = (env.CORS_ORIGINS ?? '')
-        .split(',')
-        .map((o) => o.trim())
-        .filter(Boolean);
-      const api = createApi(withRequest(entry.host, entry.parts, request), cors.length ? { cors: { origins: cors } } : {});
-      return api.fetch(request, env, ctx);
+      return apiOf(entry, env).fetch(request, env, ctx);
     }
     // Everything else is the dashboard: static files with a single-page-app fallback (see `assets` in wrangler.jsonc).
     if (env.ASSETS) return env.ASSETS.fetch(request);
@@ -215,15 +225,7 @@ export default {
         logger.warn('retention_skipped', { reason: 'schema_out_of_date' });
         return;
       }
-      let expired = 0;
-      let blobsDeleted = 0;
-      for (let pass = 0; pass < 20; pass++) {
-        const result = await expireEvidence({ store, blobs: evidenceOf(env), now: clock.now(), limit: 200 });
-        expired += result.expired;
-        blobsDeleted += result.blobsDeleted;
-        if (!result.more) break;
-      }
-      logger.info('retention_run', { expired, blobsDeleted });
+      logger.info('retention_run', await runRetention({ store, blobs: evidenceOf(env), now: clock.now() }));
     };
     ctx.waitUntil(run());
   },

@@ -1,5 +1,5 @@
 import { SPEND_NOTICE, type SpendEntry, type SpendEntryInput, type SpendView } from '@yomorai/schemas';
-import type { MetadataStore } from './io.ts';
+import type { MetadataStore, SpendSummary } from './io.ts';
 import { PRICE_TABLE, type PriceBook } from './pricing.ts';
 
 /**
@@ -10,49 +10,63 @@ import { PRICE_TABLE, type PriceBook } from './pricing.ts';
 
 const add = (m: Record<string, number>, k: string, v: number) => void (m[k] = (m[k] ?? 0) + v);
 
-export function summarizeSpend(entries: readonly SpendEntry[]): SpendView['totals'] {
-  const totals: SpendView['totals'] = { totalMicros: 0, byCategory: {}, byModel: {}, byStage: {}, entries: entries.length };
+/** The totals of a list of entries, as `MetadataStore.spendSummary` computes them in the database. */
+export function summarizeEntries(entries: readonly SpendEntry[]): SpendSummary {
+  const s: SpendSummary = { totalMicros: 0, entries: entries.length, byCategory: {}, byModel: {}, byStage: {}, byDay: {}, byMonth: {}, priceTableVersions: [] };
   for (const e of entries) {
-    totals.totalMicros += e.costMicros;
-    add(totals.byCategory, e.category, e.costMicros);
-    if (e.model) add(totals.byModel, e.model, e.costMicros);
-    add(totals.byStage, e.stage ?? 'none', e.costMicros);
+    s.totalMicros += e.costMicros;
+    add(s.byCategory, e.category, e.costMicros);
+    if (e.model) add(s.byModel, e.model, e.costMicros);
+    add(s.byStage, e.stage ?? 'none', e.costMicros);
+    add(s.byDay, e.at.slice(0, 10), e.costMicros);
+    add(s.byMonth, e.at.slice(0, 7), e.costMicros);
   }
-  return totals;
+  s.priceTableVersions = [...new Set(entries.map((e) => e.priceTableVersion))];
+  return s;
 }
 
+export function summarizeSpend(entries: readonly SpendEntry[]): SpendView['totals'] {
+  return totalsOf(summarizeEntries(entries));
+}
+
+const totalsOf = (s: SpendSummary): SpendView['totals'] => ({ totalMicros: s.totalMicros, byCategory: s.byCategory, byModel: s.byModel, byStage: s.byStage, entries: s.entries });
+
+const modelCall = (e: SpendEntry): SpendView['modelCalls'][number] => ({
+  id: e.id,
+  stage: e.stage,
+  purpose: e.purpose,
+  provider: e.provider,
+  model: e.model,
+  effort: e.effort,
+  tokens: e.tokens,
+  latencyMs: e.latencyMs,
+  status: e.status,
+  cached: e.cached,
+  costMicros: e.costMicros,
+});
+
+/** A view over entries already in hand. */
 export function spendView(input: { scope: SpendView['scope']; entries: readonly SpendEntry[]; verified: boolean; book?: Pick<PriceBook, 'version' | 'date'> }): SpendView {
+  return spendViewOf({ scope: input.scope, summary: summarizeEntries(input.entries), modelEntries: input.entries, verified: input.verified, ...(input.book ? { book: input.book } : {}) });
+}
+
+/** A view from database totals (BUDGET-010) and, for a review, its model-call entries. */
+export function spendViewOf(input: {
+  scope: SpendView['scope'];
+  summary: SpendSummary;
+  modelEntries: readonly SpendEntry[];
+  verified: boolean;
+  book?: Pick<PriceBook, 'version' | 'date'>;
+}): SpendView {
   const book = input.book ?? PRICE_TABLE;
-  const byDay: Record<string, number> = {};
-  const byMonth: Record<string, number> = {};
-  for (const e of input.entries) {
-    add(byDay, e.at.slice(0, 10), e.costMicros);
-    add(byMonth, e.at.slice(0, 7), e.costMicros);
-  }
-  const versions = [...new Set(input.entries.map((e) => e.priceTableVersion))];
+  const versions = input.summary.priceTableVersions;
+  const review = input.scope.kind === 'review';
   return {
     scope: input.scope,
-    totals: summarizeSpend(input.entries),
-    byDay: input.scope.kind === 'review' ? {} : byDay,
-    byMonth: input.scope.kind === 'review' ? {} : byMonth,
-    modelCalls:
-      input.scope.kind === 'review'
-        ? input.entries
-            .filter((e) => e.category === 'model')
-            .map((e) => ({
-              id: e.id,
-              stage: e.stage,
-              purpose: e.purpose,
-              provider: e.provider,
-              model: e.model,
-              effort: e.effort,
-              tokens: e.tokens,
-              latencyMs: e.latencyMs,
-              status: e.status,
-              cached: e.cached,
-              costMicros: e.costMicros,
-            }))
-        : [],
+    totals: totalsOf(input.summary),
+    byDay: review ? {} : input.summary.byDay,
+    byMonth: review ? {} : input.summary.byMonth,
+    modelCalls: review ? input.modelEntries.filter((e) => e.category === 'model').map(modelCall) : [],
     // The entries say which table priced them; a view over several tables names them all.
     priceTable: { version: versions.length ? versions.join(', ') : book.version, date: book.date },
     verified: input.verified,
@@ -60,12 +74,33 @@ export function spendView(input: { scope: SpendView['scope']; entries: readonly 
   };
 }
 
-/** A spend view straight from the store, verified against the ledger's hash chain. */
-export async function readSpendView(store: Pick<MetadataStore, 'listSpend' | 'verifySpend'>, scope: SpendView['scope'], book?: Pick<PriceBook, 'version' | 'date'>): Promise<SpendView> {
+/** Entries are read in pages of this many for a review's model calls. */
+const SPEND_PAGE = 1000;
+
+/**
+ * A spend view straight from the store, verified against the ledger's hash chain. Totals, days and months are
+ * summed by the database over every entry (BUDGET-010); only a review's model calls are read as entries, page
+ * by page.
+ */
+export async function readSpendView(
+  store: Pick<MetadataStore, 'listSpend' | 'spendSummary' | 'verifySpend'>,
+  scope: SpendView['scope'],
+  book?: Pick<PriceBook, 'version' | 'date'>,
+): Promise<SpendView> {
   const filter = scope.kind === 'review' ? { reviewId: scope.id } : scope.kind === 'repository' ? { repository: scope.id } : { installationId: scope.id };
-  const entries = await store.listSpend({ ...filter, ...(scope.period ? { period: scope.period } : {}) });
+  const where = { ...filter, ...(scope.period ? { period: scope.period } : {}) };
+  const summary = await store.spendSummary(where);
+  const modelEntries: SpendEntry[] = [];
+  if (scope.kind === 'review') {
+    for (let afterSeq = 0; ;) {
+      const page = await store.listSpend({ ...where, afterSeq, limit: SPEND_PAGE });
+      modelEntries.push(...page);
+      if (page.length < SPEND_PAGE) break;
+      afterSeq = page.at(-1)!.seq;
+    }
+  }
   const verified = (await store.verifySpend()).ok;
-  return spendView({ scope, entries, verified, ...(book ? { book } : {}) });
+  return spendViewOf({ scope, summary, modelEntries, verified, ...(book ? { book } : {}) });
 }
 
 /**

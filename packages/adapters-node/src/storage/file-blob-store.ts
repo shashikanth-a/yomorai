@@ -65,7 +65,22 @@ export class FileBlobStore implements BlobStore {
     }
   }
 
+  /** A file system keeps no hash of a file's bytes, so presence is all `head` can tell; status reads verify (STORE-008). */
+  async head(sha256: string): Promise<{ bytes: number; sha256: null } | null> {
+    try {
+      const info = await stat(this.pathFor(sha256));
+      return info.isFile() ? { bytes: info.size, sha256: null } : null;
+    } catch (error) {
+      if (isCode(error, 'ENOENT')) return null;
+      throw error;
+    }
+  }
+
   async delete(sha256: string): Promise<void> {
     await rm(this.pathFor(sha256), { force: true });
+  }
+
+  async deleteMany(sha256s: readonly string[]): Promise<void> {
+    for (const sha256 of sha256s) await this.delete(sha256);
   }
 }

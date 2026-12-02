@@ -43,7 +43,7 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 | classification, `IntentLink` (`IntentLink_MC_bug_failure.cfg`) | — | — | `NoLinkForFailure` violated |
 | classification, `IntentLink` (`IntentLink_MC_bug_budget.cfg`) | — | — | `CallNeedsBudget` violated |
 | classification, `IntentLink` (`IntentLink_MC_bug_drift.cfg`) | — | — | `DriftNotBlamed` violated |
-| cache | pass | 213,730 | `NoStaleReuse` violated |
+| cache | pass | 7,251,120 | `NoStaleReuse` violated |
 
 ## approval/Approval.tla
 
@@ -147,14 +147,17 @@ and whether the capture was complete; evidence can be tampered with behind
 the cache's back; time passes. A reuse checks that the entry is valid,
 complete, of the same key, within its time to live, untampered (hashes
 verified) and, unless `Bug`, that production reports the entry's commit now.
-A failed check invalidates the entry.
+A failed check invalidates the entry. `Prune` (the retention run) removes an
+entry that is invalidated or past its time to live; `captures` allows one
+capture more than the cache holds, so a capture after a prune is explored
+while the state space stays finite in practice.
 
 - `NoStaleReuse`: no reused entry was captured at a commit other than the one
   production reports at the moment of reuse.
 - `OnlyCompleteVerifiedReuse`: only complete, untampered, unexpired entries of
   the same key are reused.
 
-Bounds: 2 commits, 2 keys, at most 2 entries, a time to live of 2 ticks.
+Bounds: 2 commits, 2 keys, at most 2 entries and 3 captures, a time to live of 2 ticks.
 `MC_bug.cfg` drops the re-read of production's commit: capture at `c1`,
 deploy `c2`, reuse violates `NoStaleReuse`. The conformance test
 (`verification/model-based/cache.conformance.test.ts`) drives the real store,

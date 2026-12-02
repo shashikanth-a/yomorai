@@ -59,11 +59,11 @@ describe('retention', () => {
     let failing = true;
     const flaky = {
       listExpiredEvidence: store.listExpiredEvidence.bind(store),
-      blobReferenced: store.blobReferenced.bind(store),
+      referencedBlobs: store.referencedBlobs.bind(store),
       appendAudit: store.appendAudit.bind(store),
-      markEvidenceExpired: async (id: string, at: string): Promise<void> => {
+      markEvidenceExpiredMany: async (ids: readonly string[], at: string): Promise<void> => {
         if (failing) throw new Error('interrupted');
-        await store.markEvidenceExpired(id, at);
+        await store.markEvidenceExpiredMany(ids, at);
       },
     };
     await expect(expireEvidence({ store: flaky, blobs, now: clock.now(), limit: 10 })).rejects.toThrow('interrupted');

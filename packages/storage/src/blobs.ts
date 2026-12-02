@@ -49,9 +49,20 @@ export class MemoryBlobStore implements BlobStore {
     return this.objects.has(sha256);
   }
 
+  /** The bytes are in memory, so their hash is computed here: the attestation is as good as a verified read. */
+  async head(sha256: string): Promise<{ bytes: number; sha256: string } | null> {
+    assertBlobKey(sha256);
+    const object = this.objects.get(sha256);
+    return object ? { bytes: object.bytes.byteLength, sha256: await sha256Hex(object.bytes) } : null;
+  }
+
   async delete(sha256: string): Promise<void> {
     assertBlobKey(sha256);
     this.objects.delete(sha256);
+  }
+
+  async deleteMany(sha256s: readonly string[]): Promise<void> {
+    for (const sha256 of sha256s) await this.delete(sha256);
   }
 }
 
@@ -66,7 +77,7 @@ export async function putVerified(blobs: BlobStore, bytes: Uint8Array, contentTy
  * STORE-002: read an object and recompute its hash. Throws `not_found` when it
  * is absent and `evidence_integrity_failed` when the bytes no longer match.
  */
-export async function readVerified(blobs: BlobStore, sha256: string): Promise<Uint8Array> {
+export async function readVerified(blobs: Pick<BlobStore, 'get'>, sha256: string): Promise<Uint8Array> {
   assertBlobKey(sha256);
   const bytes = await blobs.get(sha256);
   if (bytes === null) throw new YomoraiError('not_found', `evidence object ${sha256} does not exist`);
@@ -77,4 +88,35 @@ export async function readVerified(blobs: BlobStore, sha256: string): Promise<Ui
     });
   }
   return bytes;
+}
+
+export type BlobStatus = 'verified' | 'integrity_failed' | 'missing';
+
+/**
+ * STORE-008: the status of a stored object for listings and details. When the store attests the hash of the
+ * bytes it holds (`head`), presence and that hash decide and nothing is read. Otherwise the object is read and
+ * hashed as `readVerified` does. Serving or exporting the bytes always goes through `readVerified`.
+ */
+export async function blobStatus(blobs: Pick<BlobStore, 'get' | 'head'>, sha256: string): Promise<BlobStatus> {
+  assertBlobKey(sha256);
+  if (blobs.head) {
+    const head = await blobs.head(sha256);
+    if (head === null) return 'missing';
+    if (head.sha256 !== null) return head.sha256 === sha256 ? 'verified' : 'integrity_failed';
+  }
+  try {
+    await readVerified(blobs, sha256);
+    return 'verified';
+  } catch (error) {
+    if (error instanceof YomoraiError && error.code === 'evidence_integrity_failed') return 'integrity_failed';
+    if (error instanceof YomoraiError && error.code === 'not_found') return 'missing';
+    throw error;
+  }
+}
+
+/** Delete objects in as few calls as the store allows. */
+export async function deleteBlobs(blobs: Pick<BlobStore, 'delete' | 'deleteMany'>, sha256s: readonly string[]): Promise<void> {
+  if (sha256s.length === 0) return;
+  if (blobs.deleteMany) await blobs.deleteMany(sha256s);
+  else for (const sha256 of sha256s) await blobs.delete(sha256);
 }
