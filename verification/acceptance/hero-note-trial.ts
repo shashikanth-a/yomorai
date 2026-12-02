@@ -10,7 +10,7 @@
  */
 import { encodePng } from '@yomorai/analysis-visual';
 import { ManualClock, SequentialIds, type BrowserProvider, type ExecutionRequest, type ExecutionResult, type ModelProvider, type ModelRequest } from '@yomorai/core';
-import { RepoConfig, type DomNode, type DomSnapshot, type PullRequestInfo } from '@yomorai/schemas';
+import { RepoConfig, YomoraiError, type DomNode, type DomSnapshot, type PullRequestInfo } from '@yomorai/schemas';
 import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
 
 export const NOTE = 'Free while in beta · No credit card';
@@ -227,15 +227,15 @@ export function trialReasoner(body: string): ModelProvider & { requests: ModelRe
 }
 
 /** A linker whose replies are computed from the request it gets, recording every request. */
-export function scriptedLinker(reply: (request: ModelRequest, text: string) => object): ModelProvider & { requests: ModelRequest[] } {
+export function scriptedLinker(reply: (request: ModelRequest, text: string) => object, name = 'scripted-linker'): ModelProvider & { requests: ModelRequest[] } {
   const requests: ModelRequest[] = [];
   return {
     provider: 'scripted',
-    model: 'scripted-linker',
+    model: name,
     requests,
     async complete(request: ModelRequest) {
       requests.push(request);
-      return { text: JSON.stringify(reply(request, textOf(request))), model: 'scripted-linker', usage: { inputTokens: 300, outputTokens: 60 } };
+      return { text: JSON.stringify(reply(request, textOf(request))), model: name, usage: { inputTokens: 300, outputTokens: 60 } };
     },
     async probe() {
       return { reachable: true, modelFound: true, imageInput: false, jsonOutput: true, detail: '' };
@@ -256,13 +256,13 @@ export const trialConfig = (): RepoConfig =>
   });
 
 /** Runs the trial's review: production's commit unknown, the changed file placed on no route. */
-export async function trialReview(opts: { body: string; linker?: ModelProvider | null; denyLinkerBudget?: boolean }) {
+export async function trialReview(opts: { body: string; linker?: ModelProvider | null; linkerFallback?: ModelProvider | null; denyLinkerBudget?: boolean; noModels?: boolean }) {
   const engine = await createLocalEngine({
     repository: 'acme/atlas',
     config: trialConfig(),
     configVersion: 'test',
     browser: heroBrowser(),
-    models: { reasoning: trialReasoner(opts.body), linker: opts.linker ?? null },
+    models: opts.noModels ? {} : { reasoning: trialReasoner(opts.body), linker: opts.linker ?? null, linkerFallback: opts.linkerFallback ?? null },
     clock: new ManualClock(),
     ids: new SequentialIds(),
     actor: 'local:test',
@@ -307,4 +307,21 @@ export async function trialReview(opts: { body: string; linker?: ModelProvider |
     only: { categories: ['visual'] },
   });
   return { engine, outcome };
+}
+
+/** A linker whose provider is down: every call fails as unavailable. */
+export function downLinker(): ModelProvider & { requests: ModelRequest[] } {
+  const requests: ModelRequest[] = [];
+  return {
+    provider: 'scripted',
+    model: 'down-linker',
+    requests,
+    async complete(request: ModelRequest): Promise<never> {
+      requests.push(request);
+      throw new YomoraiError('model_unavailable', 'The linker provider did not answer.');
+    },
+    async probe() {
+      return { reachable: false, modelFound: false, imageInput: false, jsonOutput: false, detail: 'down' };
+    },
+  };
 }

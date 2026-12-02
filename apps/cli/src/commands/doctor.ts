@@ -110,6 +110,7 @@ export async function runChecks(ctx: Ctx, flags: { config?: string; url?: string
       ['reasoning', config.models.reasoning],
       ['judge', config.models.judge],
       ['linker', config.models.linker],
+      ['linker fallback', config.models.linker?.fallback],
       ['reasoning fallback', config.models.reasoning?.fallback],
       ['visual fallback', config.models.visual?.fallback],
     ] as const) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding, ReviewReport } from '@yomorai/schemas';
-import { BODY_QUOTING_NOTE, BODY_WITHOUT_NOTE, NOTE, scriptedLinker, SHIFT, trialReview } from './hero-note-trial.ts';
+import { BODY_QUOTING_NOTE, BODY_WITHOUT_NOTE, downLinker, NOTE, scriptedLinker, SHIFT, trialReview } from './hero-note-trial.ts';
 
 /**
  * The hosted trial's review, end to end through the engine (CLASS-017, CLASS-018, CLASS-019, CLASS-020):
@@ -121,5 +121,51 @@ describe('the hero note trial', () => {
     expect(gaps.length).toBeGreaterThan(0);
     expect(gaps.every((g) => g.reason.includes('budget_exhausted'))).toBe(true);
     expect(report.intentLinkProposals ?? []).toEqual([]);
+  });
+
+  it('[CLASS-020] a linker call that is not needed or not configured is no evidence gap: without models, or without a linker, the review is not partial and its verdict is unchanged', async () => {
+    const modelIoGaps = (r: ReviewReport) => r.evidenceGaps.filter((g) => g.kind === 'model_io');
+    // No models at all.
+    const none = (await trialReview({ body: BODY_WITHOUT_NOTE, noModels: true })).outcome.report!;
+    expect(modelIoGaps(none)).toEqual([]);
+    expect(none.partial).toBe(false);
+    // A reasoning model, no linker configured.
+    const without = (await trialReview({ body: BODY_WITHOUT_NOTE })).outcome.report!;
+    expect(modelIoGaps(without)).toEqual([]);
+    expect(without.partial).toBe(false);
+    // A linker that proposes nothing changes nothing.
+    const silent = scriptedLinker(() => ({ links: [] }));
+    const withLinker = (await trialReview({ body: BODY_WITHOUT_NOTE, linker: silent })).outcome.report!;
+    expect(silent.requests.length).toBeGreaterThan(0);
+    expect(modelIoGaps(withLinker)).toEqual([]);
+    expect({ partial: withLinker.partial, conclusion: withLinker.conclusion }).toEqual({ partial: without.partial, conclusion: without.conclusion });
+    expect(withLinker.findings.map((f) => f.classification)).toEqual(without.findings.map((f) => f.classification));
+    // Everything linked deterministically: the linker is not called, and there is no gap.
+    const unused = scriptedLinker(() => ({ links: [] }));
+    const quoted = (await trialReview({ body: BODY_QUOTING_NOTE, linker: unused })).outcome.report!;
+    expect(modelIoGaps(quoted)).toEqual([]);
+  });
+
+  it('[CLASS-020] a linker provider that fails leaves the differences unlinked and records an evidence gap; a configured fallback answers instead', async () => {
+    const down = downLinker();
+    const failed = (await trialReview({ body: BODY_WITHOUT_NOTE, linker: down })).outcome;
+    expect(failed.status, failed.reason).toBe('succeeded');
+    const report = failed.report!;
+    expect(down.requests.length).toBeGreaterThan(0);
+    for (const f of noteFindings(report)) expect(f.classification).not.toBe('intended_change');
+    const gaps = report.evidenceGaps.filter((g) => g.kind === 'model_io');
+    expect(gaps.length).toBeGreaterThan(0);
+    expect(gaps.every((g) => g.reason.includes('model_unavailable'))).toBe(true);
+    expect(report.partial).toBe(true);
+
+    // MODEL-011 for the linker: the fallback model answers, and the link names it as the proposer.
+    const backup = scriptedLinker((_req, text) => {
+      const note = [...text.matchAll(/"findingId": "(F-\d+)",\n\s*"category": "[a-z]+",\n\s*"kind": "added_element"/g)].map((m) => m[1]!);
+      return { links: note.map((id) => ({ findingId: id, intentItemId: 'I-3', quote: "Adds a short note under the hero's Start mapping", elementRef: NOTE })) };
+    }, 'backup-linker');
+    const rescued = (await trialReview({ body: BODY_WITHOUT_NOTE, linker: downLinker(), linkerFallback: backup })).outcome.report!;
+    expect(backup.requests.length).toBeGreaterThan(0);
+    expect(rescued.evidenceGaps.filter((g) => g.kind === 'model_io')).toEqual([]);
+    for (const f of noteFindings(rescued)) expect(f.intentLink).toMatchObject({ method: 'model', proposer: 'backup-linker' });
   });
 });

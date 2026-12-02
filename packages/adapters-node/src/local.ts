@@ -39,7 +39,7 @@ export interface LocalEngineOptions {
   configVersion: string;
   /** Directory for the database and evidence; omit to keep everything in memory. */
   dataDir?: string;
-  models?: { visual?: ModelProvider | null; reasoning?: ModelProvider | null; linker?: ModelProvider | null };
+  models?: { visual?: ModelProvider | null; reasoning?: ModelProvider | null; linker?: ModelProvider | null; linkerFallback?: ModelProvider | null };
   performance?: PerformanceProvider | null;
   browser?: BrowserProvider;
   auth?: AuthResolver | null;
@@ -149,7 +149,7 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
     github: null,
     browser,
     performance: o.performance ?? null,
-    models: { visual: o.models?.visual ?? null, reasoning: o.models?.reasoning ?? null, linker: o.models?.linker ?? null },
+    models: { visual: o.models?.visual ?? null, reasoning: o.models?.reasoning ?? null, linker: o.models?.linker ?? null, linkerFallback: o.models?.linkerFallback ?? null },
     coordinator: coordinatorPort,
     ledger: ledgerPort,
     auth: o.auth ?? null,

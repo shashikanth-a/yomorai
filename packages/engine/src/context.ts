@@ -86,6 +86,8 @@ export interface EngineDeps {
     reasoningFallback?: ModelProvider | null;
     /** CLASS-020: proposes intent links for differences still unlinked after the deterministic steps. */
     linker?: ModelProvider | null;
+    /** MODEL-011 for the linker: answers only after the linker is unavailable through all its attempts. */
+    linkerFallback?: ModelProvider | null;
   };
   coordinator: EngineCoordinator;
   ledger: LedgerPort;

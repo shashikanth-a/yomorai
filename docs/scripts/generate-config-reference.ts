@@ -190,7 +190,7 @@ export const DESCRIPTIONS: Record<string, string> = {
     'Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`.',
   'models.<role>.maxOutputTokens': "Upper limit of generated tokens per call of this role; a call profile's limit (`models.profiles`) takes precedence.",
   'models.<role>.fallback':
-    "A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it. Not used for `linker`: a link it cannot propose is an evidence gap.",
+    "A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it. For `linker`, a call neither model can answer is an evidence gap.",
   'models.<role>.fallback.provider': 'Which adapter talks to the fallback model.',
   'models.<role>.fallback.model': "The fallback model's identifier. It needs a price (`budgets.prices`) like any other.",
   'models.<role>.fallback.endpoint': "Base URL of the fallback model's API.",

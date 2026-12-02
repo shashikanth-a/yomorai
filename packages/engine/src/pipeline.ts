@@ -327,8 +327,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   /** MODEL-014: the profile of a call site; MODEL-011: the role's fallback model, if any. */
   const taskContext = (provider: NonNullable<EngineDeps['models']['reasoning']>, site: 'intent' | 'visual' | 'classify' | 'intent_link', name: string, stage: StageName, span?: Span): TaskContext => {
     const role = site === 'visual' ? config.models.visual : site === 'intent_link' ? config.models.linker : config.models.reasoning;
-    // The linker has no fallback: a link it cannot propose is an evidence gap, never another model's guess.
-    const fallback = site === 'visual' ? deps.models.visualFallback : site === 'intent_link' ? null : deps.models.reasoningFallback;
+    const fallback = site === 'visual' ? deps.models.visualFallback : site === 'intent_link' ? deps.models.linkerFallback : deps.models.reasoningFallback;
     return {
       provider,
       redactor,
@@ -1472,7 +1471,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
 
   try {
     // BUDGET-007: a configured model without a price never runs; the review says so before anything starts.
-    for (const m of [deps.models.visual, deps.models.reasoning, deps.models.visualFallback, deps.models.reasoningFallback, deps.models.linker]) {
+    for (const m of [deps.models.visual, deps.models.reasoning, deps.models.visualFallback, deps.models.reasoningFallback, deps.models.linker, deps.models.linkerFallback]) {
       if (!m) continue;
       try {
         assertPriced(book, m.provider, m.model);

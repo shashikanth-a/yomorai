@@ -442,6 +442,7 @@ export function modelProfileIssues(models: ModelsInput): { path: (string | numbe
     ['linker', models.linker],
     ['visual.fallback', models.visual?.fallback],
     ['reasoning.fallback', models.reasoning?.fallback],
+    ['linker.fallback', models.linker?.fallback],
   ];
   for (const [name, role] of roles) {
     if (!role) continue;

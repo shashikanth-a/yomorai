@@ -390,6 +390,7 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
       reasoningFallback: await modelFor(config.models.reasoning?.fallback, 'reasoning fallback', p, config.models.gateway),
       // CLASS-020: the intent linker, when configured or defaulted by the plan.
       linker: await modelFor(config.models.linker, 'linker', p, config.models.gateway),
+      linkerFallback: await modelFor(config.models.linker?.fallback, 'linker fallback', p, config.models.gateway),
     },
     coordinator: p.coordinator,
     ledger: p.ledger,
