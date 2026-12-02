@@ -87,7 +87,7 @@ jobs:
   yomorai:
     runs-on: ubuntu-latest
     steps:
-      - uses: shashikanth-a/yomorai@v0.0.2
+      - uses: shashikanth-a/yomorai@v0.0.3
         with:
           mode: local
           production-url: https://www.example.com
@@ -105,7 +105,7 @@ In GitLab CI, for example:
 
 ```yaml
 yomorai:
-  image: ghcr.io/shashikanth-a/yomorai:0.0.2
+  image: ghcr.io/shashikanth-a/yomorai:0.0.3
   script:
     - yomorai review --production https://www.example.com --preview "https://mr-$CI_MERGE_REQUEST_IID.example.com"
 ```

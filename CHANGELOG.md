@@ -6,6 +6,19 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+## [0.0.3]
+
+- A production page that sends Cloudflare Web Analytics (`POST /cdn-cgi/rum`) is compared again. The production guard
+  still blocks the request (nothing is sent) but no longer stops the visit for it; before, every route of such a site
+  was "not compared". Your own telemetry can be listed in the new `ignoredRequests` (same fields as `safeRequests`).
+  Navigations and form submissions are never treated as telemetry; beacons are not by default.
+- A page that was not compared says why, naming the blocked request by method and path; the terminal report prints
+  the reasons in full.
+- `review` exits with the code its report states: 3 only when nothing was compared (or the review did not finish). A
+  partial review that compared some pages, such as one adding a page production does not have yet, exits by its
+  findings. The Action's `fail-on: incomplete` follows this.
+- The production-baseline cache key includes production's origins, `safeRequests` and `ignoredRequests`; entries
+  cached by 0.0.2 are not reused.
 - "Deploy to Cloudflare": a button in the README deploys the Worker and the dashboard from the `deploy` branch, a
   self-contained package that `scripts/build-deploy.ts` builds from `main` (without the Lighthouse container). A setup
   page at `/setup`, behind `SETUP_TOKEN` (64 hex characters), creates the GitHub App with GitHub's manifest flow and

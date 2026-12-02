@@ -12,7 +12,7 @@ Tutorial, from a first review to every pull request: https://yomorai.com/tutoria
 
 - CLI: `npx yomorai install-browser` once (the Chromium build its Playwright expects), then `npx yomorai review --production <url> --preview <url>`. Exit code 0 clean, 1 regressions, 2 input error, 3 incomplete. `--json` for machine-readable output.
 - MCP server for coding agents (listed in the MCP Registry as `io.github.shashikanth-a/yomorai`): `{"mcpServers": {"yomorai": {"command": "npx", "args": ["-y", "yomorai", "mcp"]}}}`. Tools include `verify_change` (compare a baseline and a changed build) and `get_finding_evidence`.
-- On every pull request: the GitHub Action (`uses: shashikanth-a/yomorai@v0.0.2`), the Docker image `ghcr.io/shashikanth-a/yomorai` for other CI, or self-hosting on Cloudflare from a clone of the repository (`node apps/cli/src/bin.ts init --cloudflare` walks through it).
+- On every pull request: the GitHub Action (`uses: shashikanth-a/yomorai@v0.0.3`), the Docker image `ghcr.io/shashikanth-a/yomorai` for other CI, or self-hosting on Cloudflare from a clone of the repository (`node apps/cli/src/bin.ts init --cloudflare` walks through it).
 
 ## Docs
 

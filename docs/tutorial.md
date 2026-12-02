@@ -205,7 +205,7 @@ jobs:
   yomorai:
     runs-on: ubuntu-latest
     steps:
-      - uses: shashikanth-a/yomorai@v0.0.2
+      - uses: shashikanth-a/yomorai@v0.0.3
         with:
           mode: local
           production-url: https://www.example.com
