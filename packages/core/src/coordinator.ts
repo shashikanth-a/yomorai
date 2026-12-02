@@ -142,6 +142,8 @@ export type RequestReviewResult =
       created: boolean;
       /** LIFE-019: the head's newest review had finished, and this request created another one for the same commit. */
       rerun: boolean;
+      /** LIFE-019: the finished review this request re-ran, kept as history. */
+      rerunOf?: string;
       /** AUTHZ-010: this request approved the review; it is `queued` and the caller starts it. */
       approved: boolean;
       state: ReviewState;
@@ -412,6 +414,9 @@ export class Coordinator {
       return { ok: false, reason: denial.reason, message: denial.message };
     }
     if (!permissionAtLeast(input.permission, 'write')) return { ok: false, reason: 'insufficient_permission', message: 'Requesting a review needs write permission on this repository.' };
+    // AUTHZ-005, AUTHZ-010: a fork's pull request in a repository that excludes forks could never be approved; no
+    // waiting review is created for it.
+    if (input.pr.isFork && !this.policy.trust.forks.allow) return { ok: false, reason: 'forks_not_allowed', message: 'This repository does not run reviews for pull requests from forks.' };
     if (!known || known.headSha !== input.pr.headSha) {
       for (const r of this.liveReviews(input.pr.number)) if (r.target.headSha !== input.pr.headSha) this.supersede(r);
     }
@@ -438,7 +443,7 @@ export class Coordinator {
       });
     }
     if (grant) this.grantApproval(review, input.actor, input.permission, grant, rerun ? 'rerun' : 'request');
-    return { ok: true, reviewId: review.id, created: true, rerun, approved: grant !== null, state: review.state, ...(grant ? {} : waiting) };
+    return { ok: true, reviewId: review.id, created: true, rerun, ...(rerun ? { rerunOf: existing.id } : {}), approved: grant !== null, state: review.state, ...(grant ? {} : waiting) };
   }
 
   /**

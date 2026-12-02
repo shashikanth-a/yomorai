@@ -19,9 +19,20 @@ check (or of all checks), the check's **Run again** button, or
 commit is the one its check, comment and dashboard show. While a review of the
 head is waiting, queued or running, asking again returns that review. A
 maintainer's re-run is their approval of the commit and starts at once;
-anyone else's waits for approval (dashboard) or is refused (GitHub). A commit
-that no trigger reviewed gets a neutral "Not reviewed yet" check with a
-**Run review** button. Its life is a state machine
+anyone else's waits for approval (dashboard) or is refused (GitHub). An API
+token approves by asking only if it has the `approve` scope. The earlier
+review's check keeps its result and is retitled "Superseded by a re-run of
+this commit".
+
+A pull request delivery of `opened`, `reopened`, `ready_for_review` or
+`synchronize` that matches no trigger (a draft, a label, path or base-branch
+filter, or an event the repository does not enable) gives the head commit a
+neutral "Not reviewed yet" check with a **Run review** button, one per pull
+request and commit. Other deliveries (`edited`, `labeled`, ...) never write it.
+Once the commit gets a review by any path, the check is retired: it says the
+commit is reviewed in the Yomorai check and loses its button. With a
+configuration this deployment cannot run, no request starts a review; GitHub's
+**Re-run** of the configuration check reads the configuration again. Its life is a state machine
 (`packages/core/src/lifecycle.ts`):
 
 ```

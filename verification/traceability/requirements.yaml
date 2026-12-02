@@ -1683,6 +1683,12 @@ requirements:
       - A commit no trigger reviewed
       - Pressed without permission
       - GitHub's Re-run
+      - The not-reviewed check is retired
+      - A fork's not-reviewed check
+      - The earlier check after a re-run
+      - A configuration the deployment cannot run
+      - Re-run of the configuration check
+      - Repeated refusals
       - An older commit
     methods:
       - acceptance
@@ -1701,6 +1707,10 @@ requirements:
       - "2.4"
       - "4.1"
       - "4.2"
+      - "5.2"
+      - "5.3"
+      - "5.4"
+      - "5.5"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -2848,6 +2858,8 @@ requirements:
       - "`/yomorai review` by a maintainer"
       - "`/yomorai review` by a collaborator"
       - The author re-runs their own pull request
+      - An API token
+      - A fork when forks are not reviewed
       - A fork's pull request
     methods:
       - acceptance
@@ -2873,6 +2885,8 @@ requirements:
       - "2.4"
       - "4.1"
       - "4.2"
+      - "5.1"
+      - "5.5"
   - id: DASH-001
     title: Access control
     capability: review-dashboard
@@ -3174,6 +3188,7 @@ requirements:
         ref: "[LIFE-004]"
     tasks:
       - "1.2"
+      - "5.5"
       - "6.2"
       - "17.1"
   - id: LIFE-005
@@ -3469,6 +3484,7 @@ requirements:
       - "2.4"
       - "4.1"
       - "4.2"
+      - "5.5"
       - "17.1"
   - id: RUNTIME-001
     title: Runtime evidence collection

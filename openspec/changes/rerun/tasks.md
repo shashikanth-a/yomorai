@@ -25,3 +25,11 @@
 
 - [x] 4.1 `docs/concepts.md`, `docs/self-hosting.md` (events table, existing Apps must enable Check suite), `docs/security.md` (a request is an approval channel), `README.md` (GH-010, AUTHZ-010, LIFE-019).
 - [x] 4.2 Map the new requirements in `plan.ts` and regenerate `requirements.yaml` (LIFE-019, AUTHZ-010, GH-010, DASH-010).
+
+## 5. Review follow-ups
+
+- [x] 5.1 API tokens approve by request only with the `approve` scope, at the permission it stands for; a `review` token's request waits, also with `minApproverPermission: write` (AUTHZ-010).
+- [x] 5.2 Retire the not-reviewed check when the commit gets a review by any path; one not-reviewed check per pull request and commit (GH-010).
+- [x] 5.3 Requests from GitHub under a configuration the deployment cannot run are refused with the reason; Re-run of the configuration or unconfigured check re-reads the configuration and never starts a review (GH-010).
+- [x] 5.4 Run buttons name the pull request (`run:<pr>:<sha>`), so Run review works on a fork's check (GH-010).
+- [x] 5.5 Delivery dedupe only in the coordinator's bounded memory; one refusal reply per person and commit; fork requests refused when forks are excluded; the re-run review's predecessor check titled "Superseded by a re-run of this commit" (LIFE-019, LIFE-004, AUTHZ-010, GH-010).

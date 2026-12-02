@@ -1,10 +1,21 @@
 import { reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type CoordinatorFacade, type Identity, type ScopeUsage } from '@yomorai/api';
 import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type MetadataStore, type PullRequestSnapshot } from '@yomorai/core';
-import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo, type RepositoryDetail, type Review, type TestExportRequest, type TestExportResponse } from '@yomorai/schemas';
+import {
+  hostedConfigIssues,
+  YomoraiError,
+  permissionAtLeast,
+  type ConfigIssue,
+  type Permission,
+  type PullRequestInfo,
+  type RepositoryDetail,
+  type Review,
+  type TestExportRequest,
+  type TestExportResponse,
+} from '@yomorai/schemas';
 import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { exportCandidates } from '@yomorai/testgen';
 import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
-import { createSuggestionCache, dashboardUrlOf, publishReviewCheck, publishStatusComment } from './checks.ts';
+import { createSuggestionCache, dashboardUrlOf, markRerun, publishReviewCheck, publishStatusComment } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { Sessions } from './session.ts';
 import { handleWebhook, type RepoAgentPort } from './webhook.ts';
@@ -88,25 +99,27 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
   }
 
   /** Give the agent the configuration in force before it decides anything. */
-  async function ensure(repository: string): Promise<{ agent: RepoAgentPort; github: GitHubPort | null }> {
+  async function ensure(repository: string): Promise<{ agent: RepoAgentPort; github: GitHubPort | null; configIssues: ConfigIssue[] }> {
     const agent = p.agent(repository);
     const installation = await installationOf(repository);
     const github = installation ? await p.githubFor(installation) : null;
+    let configIssues: ConfigIssue[] = [];
     if (github) {
-      await cached('setup:' + repository, 30_000, async () => {
+      configIssues = await cached('setup:' + repository, 30_000, async () => {
         const effective = await effectiveConfig(github, store, repository);
         if (effective) await agent.configure(setupFrom(repository, effective, installation));
-        return true;
+        // DEPLOY-008: a configuration this deployment cannot run starts no review, whoever asks.
+        return effective ? hostedConfigIssues(effective.config) : [];
       });
     }
-    return { agent, github };
+    return { agent, github, configIssues };
   }
 
   async function showCheck(github: GitHubPort | null, agent: RepoAgentPort, reviewId: string, opts: { comment?: boolean } = {}): Promise<void> {
     if (!github) return;
     try {
       const review = await agent.getReview(reviewId);
-      if (review) await publishReviewCheck(github, review, { dashboardUrl: p.dashboardUrl });
+      if (review) await publishReviewCheck(github, review, { dashboardUrl: p.dashboardUrl, store });
       // GH-006: the consolidated comment follows an approval from the dashboard too.
       if (review && opts.comment) await publishStatusComment(github, review, { dashboardUrl: p.dashboardUrl });
     } catch (error) {
@@ -272,7 +285,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       if (request.productionUrl || request.previewUrl || request.categories || request.routes || request.viewports) {
         throw new YomoraiError('invalid_input', 'This deployment discovers deployments and scope from the repository configuration; only prNumber is accepted.');
       }
-      const { agent, github } = await ensure(repository);
+      const { agent, github, configIssues } = await ensure(repository);
       if (!github) throw new YomoraiError('provider_unavailable', 'The GitHub App installation of ' + repository + ' is not known yet.', { retryable: true });
       const pr = await github.getPullRequest(repository, request.prNumber);
       if (!pr.open) throw new YomoraiError('stale_review', 'Pull request #' + request.prNumber + ' is closed.');
@@ -287,19 +300,30 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
         labels: pr.labels,
         seq: pr.updatedAtMs,
       };
-      // The API has already checked the caller for write access; a token's reach comes from its scope.
-      const permission = identity.via === 'token' ? 'write' : await github.getPermission(repository, identity.login);
+      if (configIssues.length > 0) {
+        throw new YomoraiError('invalid_config', 'The configuration on the default branch cannot be run by this deployment: ' + configIssues.map((i) => i.path + ': ' + i.message).join('; '));
+      }
+      // The API has already checked the caller for write access. AUTHZ-010: a token's reach comes from its scopes, as
+      // the API maps them. Only a token with the `approve` scope approves by asking, with the permission that scope
+      // stands for (the approver minimum); a token with `review` alone requests, and the review waits.
+      const token = identity.via === 'token';
+      const approveScope = token && (identity.tokenScopes ?? []).includes('approve');
+      const permission: Permission = !token ? await github.getPermission(repository, identity.login) : approveScope ? await agent.minApproverPermission() : 'write';
       if (!permissionAtLeast(permission, 'write')) throw new YomoraiError('not_authorized', 'Requesting a review needs write permission.');
-      // AUTHZ-010: a requester who may approve (live permission, self-approval, forks) approves this exact head by
-      // asking; anyone else's request waits for a maintainer. LIFE-019: a finished review of the head is re-run.
+      // LIFE-019: a finished review of the head is re-run.
       const requested = await agent.requestReview({
         pr: snapshot,
         actor: identity.login,
         permission,
         trigger: 'api',
-        approve: { channel: identity.via === 'token' ? 'api' : 'dashboard', required: false },
+        ...(token && !approveScope ? {} : { approve: { channel: token ? 'api' : 'dashboard', required: false } }),
       });
-      if (!requested.ok) throw new YomoraiError('stale_review', 'The review could not be requested (' + requested.reason + ').');
+      if (!requested.ok) {
+        const refused = requested.reason === 'insufficient_permission' || requested.reason === 'forks_not_allowed';
+        throw new YomoraiError(refused ? 'not_authorized' : 'stale_review', requested.message ?? 'The review could not be requested (' + requested.reason + ').', {
+          details: { reason: requested.reason },
+        });
+      }
       if (requested.approved) {
         // The same path as every approval: the start validates it again (AUTHZ-007).
         const started = await agent.startExecution(requested.reviewId, { dashboardUrl: p.dashboardUrl });
@@ -307,6 +331,8 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
       }
       // GH-001, GH-006: the check and the consolidated comment show the new or approved review at once.
       if (requested.created || requested.approved) await showCheck(github, agent, requested.reviewId, { comment: true });
+      // LIFE-019: the finished review's check says it was re-run, so two checks on one commit are not confusing.
+      if (requested.rerunOf) await markRerun(github, store, agent, requested.rerunOf, requested.reviewId, p.dashboardUrl, p.logger);
       const review = await agent.getReview(requested.reviewId);
       return startReviewResponse(requested, snapshot.headSha, review?.state ?? 'pending_approval');
     },

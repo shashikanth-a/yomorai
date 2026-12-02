@@ -46,8 +46,11 @@ your money. Everything below exists to keep that contained.
   answered once, and creates nothing, so a collaborator cannot make a
   re-run start, or leave reviews waiting, by pressing a button. In the
   dashboard their request creates a review that waits for a maintainer. A
-  button is bound to the commit of its check; on an older commit it starts
-  nothing. A redelivered event is handled once (LIFE-004).
+  button is bound to the commit and the pull request of its check; on an older
+  commit it starts nothing. A redelivered event is handled once (LIFE-004),
+  and the same refusal of the same person for the same commit is written once.
+  An API token approves by asking only with the `approve` scope; a token with
+  `review` alone requests a review that waits, whatever the approver minimum.
 - The comment's checkbox (GH-006) is the same command, given by the person
   who ticks it. Anyone who can edit the comment can tick it, but it approves
   only if that person's permission, read live from GitHub when the edit

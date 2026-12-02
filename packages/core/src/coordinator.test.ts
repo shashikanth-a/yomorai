@@ -246,6 +246,20 @@ describe('re-run and approval by request (LIFE-019, AUTHZ-010)', () => {
     expect(ask('wri-wes', 'write', 'rerequest-2')).toMatchObject({ ok: false, reason: 'duplicate', duplicate: true });
     expect(h.c.listReviews(7).map((r) => r.id)).toEqual([first, one.ok ? one.reviewId : '']);
     expect(h.audit.filter((x) => x.action === 'approval_granted' && x.target.reviewId !== first)).toHaveLength(1);
+    // The re-run names the review it re-ran.
+    expect(one).toMatchObject({ rerunOf: first });
+  });
+
+  it('[LIFE-004] request delivery ids live in the bounded delivery memory: the oldest are forgotten, nothing grows without bound', () => {
+    const h = harness();
+    const c = new Coordinator(h.c.snapshot(), basePolicy(), { clock: h.clock, ids: new SequentialIds(), deliveryMemory: 3 });
+    for (let i = 1; i <= 5; i++) {
+      h.clock.advance(1000);
+      c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'api', deliveryId: 'req-' + i });
+    }
+    expect(Object.keys(c.snapshot().deliveries).sort()).toEqual(['req-3', 'req-4', 'req-5']);
+    expect(c.requestReview({ pr: h.pr(7, 1), actor: 'wri-wes', permission: 'write', trigger: 'api', deliveryId: 'req-5' })).toMatchObject({ duplicate: true });
+    expect(c.listReviews(7)).toHaveLength(1);
   });
 
   it('[AUTHZ-010] from GitHub a requester who may not approve is refused, audited, and nothing is created', () => {
@@ -288,13 +302,18 @@ describe('re-run and approval by request (LIFE-019, AUTHZ-010)', () => {
     expect(fork.c.getReview(r.ok ? r.reviewId : '')!.approval).toMatchObject({ approver: 'maint-mia', channel: 'check_run' });
 
     const closed = harness({ policy: basePolicy({ trust: { forks: { allow: false, allowAuthenticatedProfiles: false } } }) });
-    closed.deliver('d1', 'opened', closed.pr(7, 1, { isFork: true }));
+    // From GitHub and from the dashboard, by anyone: a review that could never be approved is not created to wait.
     expect(
       closed.c.requestReview({ pr: closed.pr(7, 1, { isFork: true }), actor: 'maint-mia', permission: 'maintain', trigger: 'command', approve: { channel: 'comment', required: true } }),
-    ).toMatchObject({
-      ok: false,
-      reason: 'forks_not_allowed',
-    });
+    ).toMatchObject({ ok: false, reason: 'forks_not_allowed' });
+    for (const actor of ['maint-mia', 'wri-wes']) {
+      expect(closed.c.requestReview({ pr: closed.pr(7, 1, { isFork: true }), actor, permission: actor === 'maint-mia' ? 'maintain' : 'write', trigger: 'api', approve: dashboard })).toMatchObject({
+        ok: false,
+        reason: 'forks_not_allowed',
+        message: 'This repository does not run reviews for pull requests from forks.',
+      });
+    }
+    expect(closed.c.listReviews(7)).toEqual([]);
   });
 
   it('[LIFE-019] a review superseded by a newer commit is re-run when that commit is the head again', () => {

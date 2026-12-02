@@ -24,23 +24,35 @@ export function approveActionIdentifier(headSha: string): string {
 }
 
 /**
- * GH-010: the identifier of the **Run again** and **Run review** buttons. Like the approve button it carries a
- * prefix of the SHA (GitHub allows 20 characters); the receiver matches it against the check run's own head SHA,
- * and a press is a request for a review of that commit by the person who pressed it (AUTHZ-010).
+ * GH-010: the identifier of the **Run again** and **Run review** buttons. GitHub allows 20 characters. It names the
+ * pull request (a fork's check run lists none) and a prefix of the SHA, at least 7 characters:
+ * `run:<pr>:<sha prefix>`. The receiver matches the prefix against the check run's own head SHA, and acts only if
+ * that pull request is open with that head; a press is a request for a review of that commit by whoever pressed it
+ * (AUTHZ-010). Without a pull request number (or one too long to leave 7 characters of the SHA) it is
+ * `run:<sha prefix>`.
  */
-export function runActionIdentifier(headSha: string): string {
+export function runActionIdentifier(headSha: string, prNumber?: number | null): string {
+  const pr = prNumber !== undefined && prNumber !== null && prNumber > 0 ? String(prNumber) : '';
+  const withPr = 'run:' + pr + ':';
+  if (pr && ACTION_IDENTIFIER_MAX - withPr.length >= 7) return (withPr + headSha).slice(0, ACTION_IDENTIFIER_MAX);
   return ('run:' + headSha).slice(0, ACTION_IDENTIFIER_MAX);
 }
 
+/** What a Run identifier names: the pull request (when it carries one) and the SHA prefix; null if it is not one. */
+export function parseRunActionIdentifier(identifier: string): { prNumber: number | null; shaPrefix: string } | null {
+  const m = /^run:(?:([1-9][0-9]{0,8}):)?([0-9a-f]{7,40})$/.exec(identifier.toLowerCase());
+  return m ? { prNumber: m[1] ? Number(m[1]) : null, shaPrefix: m[2]! } : null;
+}
+
 /** GH-010: the button on the check of a finished review: review the same commit again (LIFE-019). */
-export const runAgainAction = (headSha: string): NonNullable<CheckOutput['actions']>[number] => ({
+export const runAgainAction = (headSha: string, prNumber?: number | null): NonNullable<CheckOutput['actions']>[number] => ({
   label: 'Run again',
   description: 'Review this commit again',
-  identifier: runActionIdentifier(headSha),
+  identifier: runActionIdentifier(headSha, prNumber),
 });
 
 /** The Run again button, on a check of a known commit only. */
-const again = (headSha: string): Pick<CheckOutput, 'actions'> => (/^[0-9a-f]{40}$/.test(headSha) ? { actions: [runAgainAction(headSha)] } : {});
+const again = (headSha: string, prNumber?: number | null): Pick<CheckOutput, 'actions'> => (/^[0-9a-f]{40}$/.test(headSha) ? { actions: [runAgainAction(headSha, prNumber)] } : {});
 
 const rerunHint = "\n\nA maintainer can press **Run again** on this check (or GitHub's **Re-run**) to review this commit again.";
 
@@ -54,6 +66,8 @@ export interface PendingCheckInput extends LinkOptions {
   /** The failing stage and stable error code (state `failed`). */
   failure?: { code: string; stage: string | null; message?: string | null } | null;
   reviewId?: string | null;
+  /** The pull request, which the Run again button names (GH-010). */
+  prNumber?: number | null;
 }
 
 const reasonLine = (reason: string | null | undefined): string => (reason?.trim() ? `\n\nReason: ${md(reason, 400)}` : '');
@@ -110,7 +124,7 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
         conclusion: 'cancelled',
         title: 'Review cancelled',
         summary: `The review of commit ${commit} was cancelled. No result was produced for it.` + reasonLine(input.reason) + rerunHint + more,
-        ...again(input.headSha),
+        ...again(input.headSha, input.prNumber),
       };
     case 'superseded':
       return {
@@ -138,7 +152,7 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
           reasonLine(input.reason) +
           rerunHint +
           more,
-        ...again(input.headSha),
+        ...again(input.headSha, input.prNumber),
       };
     }
     case 'budget_exhausted':
@@ -151,7 +165,7 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
           reasonLine(input.reason) +
           rerunHint +
           more,
-        ...again(input.headSha),
+        ...again(input.headSha, input.prNumber),
       };
     case 'succeeded':
     default:
@@ -160,7 +174,7 @@ export function renderPendingCheck(input: PendingCheckInput): CheckOutput {
         conclusion: 'neutral',
         title: 'Review finished',
         summary: `The review of commit ${commit} finished, but no report is available to show here.` + reasonLine(input.reason) + rerunHint + more,
-        ...again(input.headSha),
+        ...again(input.headSha, input.prNumber),
       };
   }
 }
@@ -237,7 +251,7 @@ export function renderCheck(report: ReviewReport | null, review: CheckReview, op
     summary: renderSummary(shown, opts),
     text: renderDetails(shown, opts),
     // GH-010: a finished review can be run again for the same commit from the check itself.
-    ...again(report.target.headSha),
+    ...again(report.target.headSha, report.target.prNumber),
   };
 }
 
@@ -249,6 +263,7 @@ const NOT_TRIGGERED: Record<string, string> = {
   paths_unknown: 'the changed files could not be read',
   base_branch: 'its base branch is not one that starts a review',
   event_not_enabled: 'this event does not start a review in this repository',
+  config_fixed: 'the configuration could not run it when it arrived; it can now',
 };
 
 export interface NotReviewedCheckInput extends LinkOptions {
@@ -257,6 +272,10 @@ export interface NotReviewedCheckInput extends LinkOptions {
   reason?: string | null;
   /** A press of **Run review** that was refused, explained to whoever looks at the check. */
   refusal?: { actor: string; message: string } | null;
+  /** The pull request the Run review button names (GH-010). */
+  prNumber?: number | null;
+  /** GH-010: a review of this commit was created since; the check is retired and points to it, without a button. */
+  reviewedIn?: string | null;
 }
 
 /**
@@ -265,6 +284,17 @@ export interface NotReviewedCheckInput extends LinkOptions {
  */
 export function renderNotReviewedCheck(input: NotReviewedCheckInput): CheckOutput {
   const sha7 = shortSha(input.headSha);
+  if (input.reviewedIn) {
+    const url = reviewLink(input.reviewedIn, input);
+    return {
+      status: 'completed',
+      conclusion: 'neutral',
+      title: 'Reviewed in the Yomorai check',
+      summary: `A review of commit ${code(sha7)} was started after this check was written; its own Yomorai check shows it.` + (url ? '\n\n' + link('Open the review in the dashboard', url) : ''),
+      // An empty list removes the Run review button.
+      actions: [],
+    };
+  }
   const why = input.reason ? (NOT_TRIGGERED[input.reason] ?? 'no trigger of this repository matched it') : 'no trigger of this repository matched it';
   const refused = input.refusal ? `\n\n**Not started:** ${md(input.refusal.actor, 60)} pressed **Run review**, but ${md(input.refusal.message, 400)}` : '';
   return {
@@ -282,6 +312,6 @@ export function renderNotReviewedCheck(input: NotReviewedCheckInput): CheckOutpu
         '',
         `Either one approves exactly this commit (${code(input.headSha, 64)}) and starts the review.`,
       ].join('\n') + refused,
-    actions: [{ label: 'Run review', description: 'Review this commit now', identifier: runActionIdentifier(input.headSha) }],
+    actions: [{ label: 'Run review', description: 'Review this commit now', identifier: runActionIdentifier(input.headSha, input.prNumber) }],
   };
 }

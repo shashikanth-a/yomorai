@@ -25,6 +25,14 @@ ID AUTHZ-010 (critical). A request for a review of a pull request's head by a pe
 - **WHEN** the author, holding the approver threshold, requests a review of their own pull request and `trust.allowSelfApproval` is false
 - **THEN** the request is treated as one by someone who may not approve
 
+#### Scenario: An API token
+- **WHEN** an API token requests a review (for example `yomorai review --remote`, or MCP `start_review`)
+- **THEN** a token with the `approve` scope approves with the permission that scope stands for (the approver minimum), and a token without it gets a review that waits, even when the approver minimum is `write`
+
+#### Scenario: A fork when forks are not reviewed
+- **WHEN** anyone requests a review of a fork's pull request and `trust.forks.allow` is false
+- **THEN** the request is refused with that reason and no review is created to wait
+
 #### Scenario: A fork's pull request
 - **WHEN** a maintainer requests a review of a fork's pull request and forks are allowed
 - **THEN** it is a maintainer's approval of that exact SHA and the review starts

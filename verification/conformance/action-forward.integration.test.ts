@@ -33,6 +33,8 @@ const CONFIG = [
   '  preview:',
   '    origins: ["https://preview.example.com"]',
   '    discovery: [{ type: static, url: "https://preview.example.com" }]',
+  // DEPLOY-008: a hosted deployment runs a static preview only when it can verify its commit.
+  '    readiness: { buildIdPath: /build-id }',
   'routes: { discover: [], include: [{ path: /, critical: true }] }',
   'defaultViewports: [desktop-1440]',
   '',
