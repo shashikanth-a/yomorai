@@ -374,7 +374,7 @@ afterEach(() => {
 /* --------------------------------------------------------------- tests */
 
 describe('worker: webhook intake', () => {
-  it('[LIFE-009] a forged delivery is answered 401, audited, and changes nothing', async () => {
+  it('[LIFE-009, AUDIT-004] a forged delivery is answered 401, changes nothing and leaves no audit record', async () => {
     const before = new Map(w.agentDisk);
     for (const signature of ['sha256=' + '0'.repeat(64), 'sha256=nonsense', '']) {
       const res = await w.deliver('pull_request', prPayload('opened', 1), { delivery: 'forged-1', signature });
@@ -385,12 +385,7 @@ describe('worker: webhook intake', () => {
     expect(await w.agent.listReviews()).toEqual([]);
     expect(w.github.calls).toEqual([]);
     expect(w.workflows).toEqual([]);
-    const records = await w.audit();
-    expect(records.map((r) => [r.action, r.outcome, r.reason, r.target.subject])).toEqual([
-      ['webhook_rejected', 'denied', 'missing_signature', 'delivery:forged-1'],
-      ['webhook_rejected', 'denied', 'malformed_signature', 'delivery:forged-1'],
-      ['webhook_rejected', 'denied', 'signature_mismatch', 'delivery:forged-1'],
-    ]);
+    expect(await w.audit()).toEqual([]);
     // A body signed with the right secret but altered afterwards is forged too.
     const body = JSON.stringify(prPayload('opened', 1));
     const altered = await handleWebhook(

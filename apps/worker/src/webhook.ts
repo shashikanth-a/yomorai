@@ -2,7 +2,7 @@ import type { CoordinatorFacade } from '@yomorai/api';
 import { iso, policyMayApprove, type Clock, type DeliveryResult, type GitHubPort, type MetadataStore, type OpResult, type PullRequestEvent, type PullRequestSnapshot } from '@yomorai/core';
 import { receiveWebhook, type WebhookEvent } from '@yomorai/github';
 import { CHECK_NAME, COMMENT_MARKER, parseRunActionIdentifier, tickedApproval } from '@yomorai/reporting';
-import { hostedConfigIssues, YomoraiError, permissionAtLeast, type AuditInput, type ConfigIssue, type Permission, type Review } from '@yomorai/schemas';
+import { hostedConfigIssues, YomoraiError, permissionAtLeast, type ConfigIssue, type Permission, type Review } from '@yomorai/schemas';
 import { escapeMarkdown } from '@yomorai/security';
 import type { Logger } from '@yomorai/telemetry';
 import {
@@ -26,7 +26,8 @@ import type { RepoSetup } from './repo-core.ts';
  *
  * Order of work for every delivery:
  *   1. verify the signature over the raw body (LIFE-009); a delivery that
- *      fails is audited, answered 401 and changes nothing;
+ *      fails is answered 401 and changes nothing: it is logged and counted,
+ *      never written to the audit log or anywhere else (AUDIT-004);
  *   2. parse it into one of the few events the engine acts on;
  *   3. hand it to the repository's agent, the single writer of review state.
  *
@@ -65,6 +66,58 @@ export interface WebhookContext {
   startPrecapture?(input: PrecaptureRequest): Promise<void>;
   /** DEPLOYOPS-011: suggestions of unconfigured repositories, reused for ten minutes; absent, none are reused. */
   suggestions?: SuggestionCache | null;
+  /** AUDIT-004: the count of rejected deliveries; absent, the one this isolate keeps. */
+  rejections?: RejectionCounter;
+}
+
+/**
+ * AUDIT-004: deliveries that fail verification, counted per minute in this isolate. Anyone can send them, so
+ * they are never written to the audit log (whose single head every legitimate append contends for) or to
+ * any other storage. The first few of each minute are logged one by one; after that, one line per hundred
+ * and a summary when the minute ends, so a flood cannot flood the logs either.
+ */
+export class RejectionCounter {
+  static readonly LOGGED_PER_MINUTE = 20;
+  private minute = -1;
+  private count = 0;
+
+  /** Count a rejection at `nowMs`. `log` says whether to log it individually; `previous` closes the minute before, if it had any. */
+  note(nowMs: number): { count: number; log: boolean; previous: { minute: string; count: number } | null } {
+    const minute = Math.floor(nowMs / 60_000);
+    let previous: { minute: string; count: number } | null = null;
+    if (minute !== this.minute) {
+      if (this.count > RejectionCounter.LOGGED_PER_MINUTE) previous = { minute: new Date(this.minute * 60_000).toISOString(), count: this.count };
+      this.minute = minute;
+      this.count = 0;
+    }
+    this.count++;
+    return { count: this.count, log: this.count <= RejectionCounter.LOGGED_PER_MINUTE || this.count % 100 === 0, previous };
+  }
+}
+
+const isolateRejections = new RejectionCounter();
+
+/** LIFE-020: how long the record of a handled comment edit is kept: longer than GitHub offers a redelivery. */
+const DELIVERY_RECORD_TTL_MS = 7 * 24 * 60 * 60_000;
+/** LIFE-020: a claim this old whose handling never finished (the isolate died) may be taken over by a redelivery. */
+const CLAIM_STALE_MS = 10 * 60_000;
+const CLAIM_PENDING = 'pending';
+/** LIFE-020: the key prefix of delivery records. */
+const DELIVERY_KEY_PREFIX = 'delivery:';
+
+/**
+ * LIFE-020: the scheduled run removes records of handled deliveries older than seven days, in bounded
+ * batches. Returns how many it removed.
+ */
+export async function pruneDeliveryRecords(store: Pick<MetadataStore, 'pruneState'>, nowMs: number, opts: { batch?: number; passes?: number } = {}): Promise<number> {
+  const batch = opts.batch ?? 500;
+  let removed = 0;
+  for (let pass = 0; pass < (opts.passes ?? 20); pass++) {
+    const n = await store.pruneState(DELIVERY_KEY_PREFIX, iso(nowMs - DELIVERY_RECORD_TTL_MS), batch);
+    removed += n;
+    if (n < batch) break;
+  }
+  return removed;
 }
 
 export interface PrecaptureRequest {
@@ -117,18 +170,14 @@ export async function handleWebhook(ctx: WebhookContext, rawBody: Uint8Array, he
   const received = await receiveWebhook({ secret: ctx.secret, rawBody, headers });
   if (!received.ok) {
     if (received.status === 401) {
-      // The body was not parsed, so the only things known are what the headers claim.
-      const delivery = (headers.get('x-github-delivery') ?? 'unknown').replace(/[^A-Za-z0-9-]/g, '').slice(0, 64) || 'unknown';
-      const record: AuditInput = {
-        timestamp: iso(ctx.clock.now()),
-        actor: { type: 'system', id: 'webhook' },
-        action: 'webhook_rejected',
-        target: { subject: 'delivery:' + delivery },
-        outcome: 'denied',
-        reason: received.reason,
-      };
-      await ctx.store.appendAudit(record);
-      ctx.logger.warn('webhook_rejected', { delivery, reason: received.reason });
+      // AUDIT-004: logged and counted, never stored. The body was not parsed, so the only things known are
+      // what the headers claim; the delivery id is reduced to a short, safe token before it is logged.
+      const seen = (ctx.rejections ?? isolateRejections).note(ctx.clock.now());
+      if (seen.previous) ctx.logger.warn('webhook_rejected_summary', { minute: seen.previous.minute, rejected: seen.previous.count });
+      if (seen.log) {
+        const delivery = (headers.get('x-github-delivery') ?? 'unknown').replace(/[^A-Za-z0-9-]/g, '').slice(0, 64) || 'unknown';
+        ctx.logger.warn('webhook_rejected', { delivery, reason: received.reason, rejectedThisMinute: seen.count });
+      }
       return { status: 401, body: { ok: false, code: 'not_authorized', message: "The delivery is not signed with this deployment's webhook secret.", retryable: false, reason: received.reason } };
     }
     return { status: received.status, body: { ok: false, code: 'invalid_input', message: 'The delivery could not be read.', retryable: false, reason: received.reason } };
@@ -656,12 +705,21 @@ async function refuse(p: Prepared, to: { repository: string; prNumber: number; a
 async function onCommentEdited(ctx: WebhookContext, event: Extract<WebhookEvent, { kind: 'comment_edited' }>, log: Logger): Promise<WebhookResponse> {
   const sha = tickedApproval(event.previousBody, event.body);
   if (!sha) return ok('ignored', { reason: 'no_approval_ticked' });
-  // LIFE-004: a redelivered edit is answered as processed once. Pull request events are deduplicated by the
-  // coordinator; a tick is deduplicated here, so a refusal is not explained twice. Recorded only once handled,
-  // so a delivery that failed retryably can still be redelivered.
-  const seenKey = 'delivery:comment_edited:' + event.deliveryId;
-  if ((await ctx.store.getState(seenKey)) !== null) return ok('duplicate', { reason: 'delivery_already_processed' });
-  const result = await handleTick(ctx, event, sha, log);
+  // LIFE-004, LIFE-020: a redelivered edit is answered as processed once. Pull request events are deduplicated
+  // by the coordinator; a tick is deduplicated here, so a refusal is not explained twice. The delivery is
+  // claimed atomically before it is handled, so of two concurrent copies exactly one is handled; a failure
+  // releases the claim, so a delivery that failed retryably can still be redelivered, and a claim left by a
+  // run that died is taken over after ten minutes. The scheduled run removes records after seven days.
+  const seenKey = DELIVERY_KEY_PREFIX + 'comment_edited:' + event.deliveryId;
+  const claimed = await ctx.store.claimState(seenKey, CLAIM_PENDING, { value: CLAIM_PENDING, before: iso(ctx.clock.now() - CLAIM_STALE_MS) });
+  if (!claimed) return ok('duplicate', { reason: 'delivery_already_processed' });
+  let result: WebhookResponse;
+  try {
+    result = await handleTick(ctx, event, sha, log);
+  } catch (error) {
+    await ctx.store.deleteState(seenKey).catch(() => {});
+    throw error;
+  }
   await ctx.store.putState(seenKey, result.body.outcome ?? 'handled');
   return result;
 }

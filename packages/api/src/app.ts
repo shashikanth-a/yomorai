@@ -19,6 +19,8 @@ import {
   type ApiError,
   type ApiTokenView,
   type ApproveResponse,
+  type AuditInput,
+  type AuditVerifyResponse,
   type AuthProfileView,
   type ConfigResponse,
   type CreateTokenResponse,
@@ -146,6 +148,9 @@ const API_CSP = "default-src 'none'; frame-ancestors 'none'";
 const MAX_DIFF_FILES = 20;
 /** DASH-011: repositories whose permission and summary are read at the same time for `/api/me` and `/api/repos`. */
 const REPOSITORY_CONCURRENCY = 6;
+/** AUDIT-005: where the last walk of the audit chain is kept, and for how long it is reused. */
+const AUDIT_VERIFY_KEY = 'audit:verify';
+const AUDIT_VERIFY_TTL_MS = 10 * 60_000;
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
@@ -412,11 +417,11 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
   async function reviewAccess(c: Ctx, need: Need): Promise<{ review: Review; access: Access }> {
     const { store, host } = c.var.io;
     const id = c.req.param('id') ?? '';
+    // The row is read before the caller's permission is: a missing review answers sooner than a hidden one,
+    // so response timing can tell an unknown id from one the caller may not read. Ids are random; nothing
+    // in the answer itself differs (both are 404).
     const stored = await store.getReview(id);
-    if (!stored) {
-      // Still make the caller's identity count before answering, so the timing does not depend on existence alone.
-      throw notFound();
-    }
+    if (!stored) throw notFound();
     const a = await access(c, stored.target.repository, need);
     // The coordinator holds the newest copy; the store is its mirror.
     const live = await host.coordinator(a.repository).getReview(id);
@@ -663,13 +668,13 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
   });
 
   app.put('/api/repos/:owner/:repo/config', async (c) => {
-    const { store, host } = c.var.io;
+    const { host } = c.var.io;
     const a = await access(c, repoOf(c), SETTINGS);
     const { config } = await body(c, PutConfigRequest);
     const result = await checkConfig(config);
     if (!result.ok) throw new HttpError(422, 'invalid_config', 'The configuration is invalid.', { issues: result.issues });
-    await host.saveConfig(a.repository, result.loaded, a.identity.login);
-    await store.appendAudit({
+    // AUDIT-006: the host writes the record in the same transaction as the configuration.
+    await host.saveConfig(a.repository, result.loaded, a.identity.login, {
       actor: { type: 'user', id: a.identity.login },
       action: 'config_changed',
       target: { repository: a.repository, subject: 'config:' + result.loaded.version },
@@ -973,12 +978,25 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     const { decision } = await body(c, TestDecisionRequest);
     // One rule set for every surface: the test-generation package decides, the API stores and audits (TESTGEN-004).
     const result = decide(candidate, { decision, actor: a.identity.login, permission: a.permission, minPermission: a.min, now: now(), repository: a.repository });
-    await store.appendAudit({ ...result.audit, target: { ...result.audit.target, prNumber: review.target.prNumber, sha: review.target.headSha } });
+    const record: AuditInput = { ...result.audit, target: { ...result.audit.target, prNumber: review.target.prNumber, sha: review.target.headSha } };
     if (!result.ok) {
+      await store.appendAudit(record);
       if (result.code === 'not_authorized') throw forbidden(result.reason);
       throw conflict('stale_review', 'This test candidate cannot be decided: ' + result.reason + '.', { state: candidate.state });
     }
-    await store.updateTestCandidate(candidate.id, { state: result.candidate.state, decidedBy: result.candidate.decidedBy, decidedAt: result.candidate.decidedAt });
+    // AUDIT-006: applied only if the candidate is still in the state decided from, together with its record.
+    const applied = await store.decideTestCandidate(
+      candidate.id,
+      candidate.state,
+      { state: result.candidate.state, decidedBy: result.candidate.decidedBy, decidedAt: result.candidate.decidedAt },
+      record,
+    );
+    if (!applied) {
+      const reason = 'another decision was recorded first';
+      await store.appendAudit({ ...record, outcome: 'denied', reason });
+      const latest = await store.getTestCandidate(candidate.id);
+      throw conflict('stale_review', 'This test candidate cannot be decided: ' + reason + '.', { state: latest?.state ?? candidate.state });
+    }
     return c.json((await store.getTestCandidate(candidate.id)) ?? candidate);
   });
 
@@ -1060,7 +1078,43 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     return c.json(await store.listAudit({ repository: a.repository, limit, ...(beforeSeq === undefined ? {} : { beforeSeq }) }));
   });
 
-  app.get('/api/audit/verify', async (c) => c.json(await c.var.io.store.verifyAudit()));
+  /**
+   * AUDIT-005: verifying walks the whole log of the deployment, every repository's records, so it is
+   * answered only at the maintainer level on at least one repository the deployment serves: a person whose
+   * live permission reaches the repository's approver threshold, or an API token with the `approve` scope
+   * (which only such a person can create). The deployment has no operator role of its own. One walk is
+   * reused for ten minutes by every caller, so repeated requests do not rescan the log.
+   */
+  app.get('/api/audit/verify', async (c) => {
+    const { store, host } = c.var.io;
+    const identity = c.get('identity');
+    const names = identity.via === 'token' ? [identity.tokenRepository!] : await host.repositories(identity);
+    let maintainer = false;
+    for (const repository of names) {
+      if (
+        await access(c, repository, MAINTAIN).then(
+          () => true,
+          () => false,
+        )
+      ) {
+        maintainer = true;
+        break;
+      }
+    }
+    if (!maintainer) throw forbidden('Verifying the audit log needs maintainer permission (or an API token with the "approve" scope) on a repository this deployment serves.');
+    const cached = await store.getState(AUDIT_VERIFY_KEY);
+    if (cached !== null) {
+      try {
+        const hit = JSON.parse(cached) as AuditVerifyResponse & { checkedAt: string };
+        if (clock.now() - Date.parse(hit.checkedAt) < AUDIT_VERIFY_TTL_MS && clock.now() >= Date.parse(hit.checkedAt)) return c.json(hit);
+      } catch {
+        // An unreadable entry is replaced below.
+      }
+    }
+    const result: AuditVerifyResponse = { ...(await store.verifyAudit()), checkedAt: now() };
+    await store.putState(AUDIT_VERIFY_KEY, JSON.stringify(result));
+    return c.json(result);
+  });
 
   /* -------------------------------------------------------------- spend */
 
@@ -1230,14 +1284,17 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     if (!key) throw new HttpError(422, 'invalid_config', 'This deployment has no profile encryption key, so it cannot store authentication profiles.');
     // AUTH-004: encrypted before it is stored, bound to this repository, environment and profile.
     const blob = await encryptBlob(key.keyHex, key.keyVersion, profileAad(a.repository, environment, profileId), JSON.stringify(secret));
-    await store.putAuthProfile({ repository: a.repository, environment: environment as Environment, profileId, encrypted: JSON.stringify(blob), keyVersion: key.keyVersion, updatedAt: now() });
-    await store.appendAudit({
-      actor: { type: 'user', id: a.identity.login },
-      action: 'credential_accessed',
-      target: { repository: a.repository, subject: 'auth-profile:' + environment + '/' + profileId },
-      outcome: 'success',
-      reason: 'profile_secret_stored',
-    });
+    // AUDIT-006: stored together with its audit record.
+    await store.putAuthProfile(
+      { repository: a.repository, environment: environment as Environment, profileId, encrypted: JSON.stringify(blob), keyVersion: key.keyVersion, updatedAt: now() },
+      {
+        actor: { type: 'user', id: a.identity.login },
+        action: 'credential_accessed',
+        target: { repository: a.repository, subject: 'auth-profile:' + environment + '/' + profileId },
+        outcome: 'success',
+        reason: 'profile_secret_stored',
+      },
+    );
     const view = (await profileViews(store, a.repository, config)).find((p) => p.profileId === profileId);
     if (!view) throw new Error('authentication profile was stored but is not listed');
     return c.json(view);
@@ -1267,8 +1324,8 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
       lastUsedAt: null,
       revokedAt: null,
     };
-    await store.putApiToken(record);
-    await store.appendAudit({
+    // AUDIT-006: a token exists only together with the record of its creation.
+    await store.putApiToken(record, {
       actor: { type: 'user', id: a.identity.login },
       action: 'api_token_created',
       target: { repository: a.repository, subject: 'token:' + record.id },
@@ -1286,8 +1343,8 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     const token = (await store.listApiTokens(a.repository)).find((t) => t.id === tokenId);
     if (!token) throw notFound('No such API token.');
     if (!token.revokedAt) {
-      await store.revokeApiToken(token.id, now());
-      await store.appendAudit({
+      // AUDIT-006: revoked and audited in one transaction, and audited once even when two requests race.
+      await store.revokeApiToken(token.id, now(), {
         actor: { type: 'user', id: a.identity.login },
         action: 'api_token_revoked',
         target: { repository: a.repository, subject: 'token:' + token.id },

@@ -171,6 +171,11 @@ export interface MetadataStore extends StageResultStore {
   getTestCandidate(id: string): Promise<TestCandidate | null>;
   listTestCandidates(filter: { reviewId?: string; repository?: string }): Promise<TestCandidate[]>;
   updateTestCandidate(id: string, patch: Pick<TestCandidate, 'state' | 'decidedBy' | 'decidedAt'>): Promise<void>;
+  /**
+   * TESTGEN-004, AUDIT-006: record a decision only if the candidate is still in state `from`, atomically with
+   * its audit record. False, with nothing written and nothing audited, when another decision got there first.
+   */
+  decideTestCandidate(id: string, from: TestCandidate['state'], patch: Pick<TestCandidate, 'state' | 'decidedBy' | 'decidedAt'>, audit: AuditInput): Promise<boolean>;
 
   appendUsage(events: UsageEvent[], repository: string): Promise<void>;
   usageSummary(repository: string, month: string): Promise<UsageSummary>;
@@ -181,17 +186,22 @@ export interface MetadataStore extends StageResultStore {
   /** Verify the whole chain; reports the first break. */
   verifyAudit(): Promise<{ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }>;
 
-  saveConfig(repository: string, version: string, config: RepoConfig, author: string): Promise<void>;
+  /**
+   * AUDIT-006: where a write below takes an `audit` record, the record is appended in the same transaction as
+   * the write; both take effect or neither does.
+   */
+  saveConfig(repository: string, version: string, config: RepoConfig, author: string, audit?: AuditInput): Promise<void>;
   getConfig(repository: string, version?: string): Promise<{ version: string; config: RepoConfig; author: string; savedAt: string } | null>;
 
-  putAuthProfile(profile: StoredAuthProfile): Promise<void>;
+  putAuthProfile(profile: StoredAuthProfile, audit?: AuditInput): Promise<void>;
   getAuthProfile(repository: string, environment: Environment, profileId: string): Promise<StoredAuthProfile | null>;
   listAuthProfiles(repository: string): Promise<Omit<StoredAuthProfile, 'encrypted'>[]>;
 
-  putApiToken(token: ApiTokenRecord): Promise<void>;
+  putApiToken(token: ApiTokenRecord, audit?: AuditInput): Promise<void>;
   findApiToken(tokenHash: string): Promise<ApiTokenRecord | null>;
   listApiTokens(repository: string): Promise<ApiTokenRecord[]>;
-  revokeApiToken(id: string, atIso: string): Promise<void>;
+  /** `audit` is appended only by the call that revokes the token. */
+  revokeApiToken(id: string, atIso: string, audit?: AuditInput): Promise<void>;
   touchApiToken(id: string, atIso: string): Promise<void>;
 
   /** BUDGET-006: append priced entries to the hash-chained spend ledger, in order, atomically. */
@@ -219,7 +229,7 @@ export interface MetadataStore extends StageResultStore {
 
   /** Settings the deployment holds per repository (AUTHZ-008). */
   getRepoSettings(repository: string): Promise<RepoSettings>;
-  putRepoSettings(repository: string, settings: RepoSettings): Promise<void>;
+  putRepoSettings(repository: string, settings: RepoSettings, audit?: AuditInput): Promise<void>;
 
   /** Opaque host state (coordinator and ledger snapshots for hosts without their own durable storage). */
   getState(key: string): Promise<string | null>;
@@ -228,6 +238,14 @@ export interface MetadataStore extends StageResultStore {
   getStates(keys: readonly string[]): Promise<Map<string, string>>;
   /** Several values in one transaction. */
   putStates(entries: readonly (readonly [string, string])[]): Promise<void>;
+  /**
+   * LIFE-020: write only if the key is free, or holds `reclaim.value` written before `reclaim.before`. True
+   * when this call wrote it; of concurrent claims exactly one wins.
+   */
+  claimState(key: string, value: string, reclaim?: { value: string; before: string }): Promise<boolean>;
+  deleteState(key: string): Promise<void>;
+  /** LIFE-020: remove up to `limit` entries under `prefix` last written before `before`; returns how many. */
+  pruneState(prefix: string, before: string, limit: number): Promise<number>;
 }
 
 /** Secrets the deployment holds. Values are never logged, stored in evidence, or sent to a model. */

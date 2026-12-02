@@ -506,8 +506,8 @@ describe('privileged operations', () => {
   }, 60_000);
 
   it('[BROWSER-008] a reviewed page that calls the control plane sends no Yomorai credentials and changes no state', async () => {
-    // A rejected delivery is audited (LIFE-009); that record is the only write allowed.
-    const changes = async () => (await engine.store.listAudit({ limit: 500 })).filter((a) => a.action !== 'webhook_rejected').map((a) => a.seq + ':' + a.action);
+    // A rejected delivery writes nothing, not even an audit record (AUDIT-004).
+    const changes = async () => (await engine.store.listAudit({ limit: 500 })).map((a) => a.seq + ':' + a.action);
     const before = {
       audit: await changes(),
       config: (await engine.store.getConfig('acme/shop'))?.version,

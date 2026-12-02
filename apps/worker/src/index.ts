@@ -17,7 +17,7 @@ import { COMMENT_IMAGE_PATH, commentImageKey, serveCommentImage } from './commen
 import { appInSecrets, configurationFailure } from './app-credentials.ts';
 import { RepoAgent } from './repo-agent.ts';
 import { createSessions } from './session.ts';
-import type { RepoAgentPort } from './webhook.ts';
+import { pruneDeliveryRecords, type RepoAgentPort } from './webhook.ts';
 import { ReviewWorkflow } from './workflow.ts';
 
 /**
@@ -214,7 +214,10 @@ export default {
     return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   },
 
-  /** STORE-004: the retention run. Evidence past its retention period is removed and the removal is audited. */
+  /**
+   * STORE-004: the retention run. Evidence past its retention period is removed and the removal is audited.
+   * LIFE-020: records of handled webhook deliveries older than seven days are removed too.
+   */
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const run = async () => {
       // DEPLOYOPS-010: read the stored App credentials first, so this logger and store redact them.
@@ -225,7 +228,10 @@ export default {
         logger.warn('retention_skipped', { reason: 'schema_out_of_date' });
         return;
       }
-      logger.info('retention_run', await runRetention({ store, blobs: evidenceOf(env), now: clock.now() }));
+      const retention = await runRetention({ store, blobs: evidenceOf(env), now: clock.now() });
+      // LIFE-020: delivery records older than a week are no longer needed to recognise a redelivery.
+      const deliveryRecords = await pruneDeliveryRecords(store, clock.now());
+      logger.info('retention_run', { ...retention, deliveryRecords });
     };
     ctx.waitUntil(run());
   },

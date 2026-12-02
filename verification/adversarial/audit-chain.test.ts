@@ -1,5 +1,5 @@
 /**
- * Adversarial: the audit log (AUDIT-001, AUDIT-003).
+ * Adversarial: the audit log (AUDIT-001, AUDIT-003, AUDIT-006).
  *
  * The attacker has write access to the database file (a stolen backup that is
  * restored, a compromised operator) and tries to remove, alter, reorder or
@@ -20,6 +20,7 @@ import { canonicalJson, generateKeyHex, sha256Hex } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
 import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/sqlite.ts';
 import { runCli } from '../../apps/cli/src/program.ts';
+import { sampleCandidate } from '../../packages/storage/src/testing.ts';
 
 const RECORDS = 8;
 let dir: string;
@@ -369,6 +370,71 @@ describe('credential access under attack', () => {
       ).rejects.toMatchObject({ code: 'invalid_input' });
     }
     expect(await w.store.verifyAudit()).toEqual(before);
+    w.driver.close?.();
+  });
+});
+
+describe('changes and their audit records (AUDIT-006)', () => {
+  /** The real store over the seeded file, as two API isolates would each hold one. */
+  const open = () => {
+    const driver = nodeSqliteDriver(file);
+    const clock = new ManualClock();
+    return { driver, store: new SqlMetadataStore(driver, { clock, sleep: async () => undefined }) };
+  };
+
+  it('[AUDIT-006] a maintainer racing decisions from many sessions records one decision and one success, never a decision without its record', async () => {
+    const a = open();
+    const b = open();
+    await a.store.saveTestCandidates([sampleCandidate({ reviewId: 'rev_1' })]);
+    const before = (await a.store.verifyAudit()) as { records: number };
+    const record = (state: 'approved' | 'rejected'): AuditInput => ({
+      actor: { type: 'user', id: 'maint-mia' },
+      action: state === 'approved' ? 'test_candidate_approved' : 'test_candidate_rejected',
+      target: { repository: 'acme/shop', subject: 'tc-1' },
+      outcome: 'success',
+      reason: 'candidate ' + state,
+    });
+    const tries = Array.from({ length: 12 }, (_x, i) => {
+      const state = i % 2 ? 'approved' : 'rejected';
+      return (i % 3 ? a : b).store.decideTestCandidate('tc-1', 'proposed', { state, decidedBy: 'maint-mia', decidedAt: '2026-11-30T10:00:00.000Z' }, record(state));
+    });
+    expect((await Promise.all(tries)).filter(Boolean)).toHaveLength(1);
+    const decided = (await a.store.getTestCandidate('tc-1'))!;
+    const added = (await a.store.listAudit({ limit: 100 })).filter((r) => r.target.subject === 'tc-1');
+    expect(added).toHaveLength(1);
+    expect(added[0]!.reason).toBe('candidate ' + decided.state);
+    expect(await a.store.verifyAudit()).toEqual({ ok: true, records: before.records + 1 });
+    a.driver.close?.();
+    b.driver.close?.();
+  });
+
+  it('[AUDIT-006] a token minted or a profile stored while the audit log refuses appends does not exist afterwards', async () => {
+    const w = open();
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TRIGGER audit_down BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    const token = {
+      id: 'tok-x',
+      repository: 'acme/shop',
+      name: 'backdoor',
+      tokenHash: 'f'.repeat(64),
+      scopes: ['read', 'approve'],
+      createdAt: '2026-11-30T10:00:00.000Z',
+      lastUsedAt: null,
+      revokedAt: null,
+    };
+    const audit = (action: AuditInput['action']): AuditInput => ({ actor: { type: 'user', id: 'maint-mia' }, action, target: { repository: 'acme/shop' }, outcome: 'success', reason: 'x' });
+    await expect(w.store.putApiToken(token, audit('api_token_created'))).rejects.toThrow();
+    await expect(
+      w.store.putAuthProfile(
+        { repository: 'acme/shop', environment: 'preview', profileId: 'p', encrypted: '{"v":1}', keyVersion: 'v1', updatedAt: '2026-11-30T10:00:00.000Z' },
+        audit('credential_accessed'),
+      ),
+    ).rejects.toThrow();
+    db.exec('DROP TRIGGER audit_down');
+    db.close();
+    expect(await w.store.findApiToken('f'.repeat(64))).toBeNull();
+    expect(await w.store.listAuthProfiles('acme/shop')).toEqual([]);
+    expect((await verify()).result).toEqual({ ok: true, records: RECORDS });
     w.driver.close?.();
   });
 });

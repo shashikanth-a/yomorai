@@ -350,9 +350,9 @@ export async function startLocalServer(o: LocalServerOptions): Promise<LocalServ
     },
     repositoryInfo: async () => ({ isOrgRepo: engine.coordinator.snapshot().isOrgRepo, defaultBranch: null }),
     loadConfig: (name) => (name === repository || archived.includes(name) ? engine.store.getConfig(name) : Promise.resolve(null)),
-    async saveConfig(name, loaded, author) {
+    async saveConfig(name, loaded, author, audit) {
       only(name);
-      await engine.store.saveConfig(repository, loaded.version, loaded.config, author);
+      await engine.store.saveConfig(repository, loaded.version, loaded.config, author, audit);
       engine.coordinator.setPolicy({ triggers: loaded.config.triggers, trust: loaded.config.trust }, loaded.version);
     },
     exportTests,

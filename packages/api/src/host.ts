@@ -1,6 +1,7 @@
 import type { ApproveResult, BlobStore, Clock, IdGenerator, LoadedConfig, MetadataStore, OpResult, PrState, RequestReviewInput, RequestReviewResult as CoreRequestReviewResult } from '@yomorai/core';
 import type {
   Approval,
+  AuditInput,
   LocalSource,
   Permission,
   PullRequestInfo,
@@ -112,8 +113,11 @@ export interface ApiHost {
 
   /** The configuration in force for the repository, or null when it has none. */
   loadConfig(repository: string): Promise<StoredConfig | null>;
-  /** Persist a validated configuration as a new version and apply its policy. */
-  saveConfig(repository: string, loaded: LoadedConfig, author: string): Promise<void>;
+  /**
+   * Persist a validated configuration as a new version and apply its policy. `audit` is the record of the
+   * change; the host passes it to `store.saveConfig`, which writes both in one transaction (AUDIT-006).
+   */
+  saveConfig(repository: string, loaded: LoadedConfig, author: string, audit: AuditInput): Promise<void>;
 
   exportTests(repository: string, request: TestExportRequest, identity: Identity): Promise<TestExportResponse>;
 

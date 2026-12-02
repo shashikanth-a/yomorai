@@ -616,6 +616,114 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     expect(await one.verifyAudit()).toEqual({ ok: true, records: 24 });
   });
 
+  it('[AUDIT-006] an audited change and its record take effect together: when the record cannot be written, the change is not made', async () => {
+    await migrated();
+    // No backoff waits: the refused appends below are retried at once.
+    const store = new SqlMetadataStore(raw, { clock, sleep: async () => undefined });
+    await store.saveTestCandidates([sampleCandidate()]);
+    const token = { id: 'tok-1', repository: 'acme/shop', name: 'ci', tokenHash: 'a'.repeat(64), scopes: ['read'], createdAt: T0, lastUsedAt: null, revokedAt: null };
+    const profile = { repository: 'acme/shop', environment: 'preview' as const, profileId: 'shopper', encrypted: '{"v":1,"iv":"aa","ct":"bb"}', keyVersion: 'v1', updatedAt: T0 };
+    const settings = { precapture: { enabled: true, changedBy: 'maint-mia', changedAt: T0 } };
+    const config = RepoConfig.parse(sampleConfig());
+    const changes: [string, () => Promise<unknown>][] = [
+      ['token created', () => store.putApiToken(token, auditInput({ action: 'api_token_created' }))],
+      ['profile stored', () => store.putAuthProfile(profile, auditInput({ action: 'credential_accessed' }))],
+      ['settings changed', () => store.putRepoSettings('acme/shop', settings, auditInput({ action: 'precapture_setting_changed' }))],
+      ['configuration saved', () => store.saveConfig('acme/shop', 'cfg-9', config, 'maint-mia', auditInput({ action: 'config_changed' }))],
+      ['candidate decided', () => store.decideTestCandidate('tc-1', 'proposed', { state: 'approved', decidedBy: 'maint-mia', decidedAt: T0 }, auditInput({ action: 'test_candidate_approved' }))],
+    ];
+    const tables = async () =>
+      JSON.stringify(
+        await Promise.all(['api_tokens', 'auth_profiles', 'repo_settings', 'repo_config_versions', 'test_candidates', 'audit_log', 'audit_head'].map((t) => raw.all(`SELECT * FROM ${t}`))),
+      );
+    const before = await tables();
+    await raw.run("CREATE TRIGGER audit_down BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'audit log unavailable'); END");
+    for (const [what, change] of changes) await expect(change(), what).rejects.toThrow();
+    expect(await tables()).toBe(before);
+    await raw.run('DROP TRIGGER audit_down');
+    for (const [, change] of changes) await change();
+    // Revoking is audited by the call that revokes, and only by it.
+    await store.revokeApiToken('tok-1', T0, auditInput({ action: 'api_token_revoked' }));
+    await store.revokeApiToken('tok-1', T0, auditInput({ action: 'api_token_revoked' }));
+    await expect(store.revokeApiToken('tok-9', T0, auditInput({ action: 'api_token_revoked' }))).rejects.toMatchObject({ code: 'not_found' });
+    expect((await store.listAudit({})).map((r) => r.action).reverse()).toEqual([
+      'api_token_created',
+      'credential_accessed',
+      'precapture_setting_changed',
+      'config_changed',
+      'test_candidate_approved',
+      'api_token_revoked',
+    ]);
+    expect(await store.findApiToken('a'.repeat(64))).toMatchObject({ revokedAt: T0 });
+    expect(await store.getAuthProfile('acme/shop', 'preview', 'shopper')).toMatchObject({ keyVersion: 'v1' });
+    expect(await store.getRepoSettings('acme/shop')).toEqual(settings);
+    expect(await store.getConfig('acme/shop')).toMatchObject({ version: 'cfg-9' });
+    expect((await store.getTestCandidate('tc-1'))!.state).toBe('approved');
+    expect(await store.verifyAudit()).toEqual({ ok: true, records: 6 });
+    // A configuration version that exists with other content is refused before anything is written.
+    const other = RepoConfig.parse(sampleConfig({ trust: { minApproverPermission: 'write' } }));
+    await expect(store.saveConfig('acme/shop', 'cfg-9', other, 'maint-mia', auditInput({ action: 'config_changed' }))).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await store.verifyAudit()).toEqual({ ok: true, records: 6 });
+  });
+
+  it('[AUDIT-006, TESTGEN-004] a decision applies only from the state it was made in; of concurrent decisions exactly one lands, with one record', async () => {
+    const one = await migrated();
+    const two = new SqlMetadataStore(raw, { clock });
+    await one.saveTestCandidates([sampleCandidate()]);
+    const decide = (store: SqlMetadataStore, state: 'approved' | 'rejected') =>
+      store.decideTestCandidate(
+        'tc-1',
+        'proposed',
+        { state, decidedBy: 'maint-mia', decidedAt: T0 },
+        auditInput({ action: state === 'approved' ? 'test_candidate_approved' : 'test_candidate_rejected' }),
+      );
+    const results = await Promise.all([decide(one, 'approved'), decide(two, 'rejected'), decide(one, 'rejected'), decide(two, 'approved')]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const winner = ['approved', 'rejected', 'rejected', 'approved'][results.indexOf(true)];
+    expect((await one.getTestCandidate('tc-1'))!.state).toBe(winner);
+    const records = await one.listAudit({});
+    expect(records).toHaveLength(1);
+    expect(records[0]!.action).toBe(winner === 'approved' ? 'test_candidate_approved' : 'test_candidate_rejected');
+    expect(await decide(one, 'approved')).toBe(false);
+    expect(await one.listAudit({})).toHaveLength(1);
+    await expect(one.decideTestCandidate('tc-9', 'proposed', { state: 'approved', decidedBy: 'x', decidedAt: T0 }, auditInput())).rejects.toMatchObject({ code: 'not_found' });
+    expect(await one.verifyAudit()).toEqual({ ok: true, records: 1 });
+  });
+
+  it('[LIFE-020] a state claim is won exactly once, an abandoned claim is taken over, and old entries are pruned by prefix', async () => {
+    const one = await migrated();
+    const two = new SqlMetadataStore(raw, { clock });
+    const claims = await Promise.all(Array.from({ length: 8 }, (_x, i) => (i % 2 ? one : two).claimState('delivery:a', 'pending')));
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    // A claim is not taken over while it is fresh, nor once it holds a result.
+    const reclaim = { value: 'pending', before: new Date(T0_MS - 1000).toISOString() };
+    expect(await one.claimState('delivery:a', 'pending', reclaim)).toBe(false);
+    clock.t = T0_MS + 60_000;
+    expect(await one.claimState('delivery:a', 'pending', { value: 'pending', before: new Date(clock.t - 1000).toISOString() })).toBe(true);
+    await one.putState('delivery:a', 'denied');
+    clock.t = T0_MS + 120_000;
+    expect(await one.claimState('delivery:a', 'pending', { value: 'pending', before: new Date(clock.t).toISOString() })).toBe(false);
+    expect(await one.getState('delivery:a')).toBe('denied');
+    await one.deleteState('delivery:a');
+    expect(await one.claimState('delivery:a', 'pending')).toBe(true);
+
+    clock.t = T0_MS;
+    for (let i = 0; i < 5; i++) await one.putState('delivery:old-' + i, 'handled');
+    await one.putState('deliveryx', 'kept: another prefix');
+    await one.putState('installation:acme/shop', '42');
+    clock.t = T0_MS + 10 * DAY_MS;
+    await one.putState('delivery:new', 'handled');
+    const cutoff = new Date(T0_MS + 7 * DAY_MS).toISOString();
+    // Five old deliveries and the claim of delivery:a (written at T0 + 120 s), at most three per call.
+    expect(await one.pruneState('delivery:', cutoff, 3)).toBe(3);
+    expect(await one.pruneState('delivery:', cutoff, 3)).toBe(3);
+    expect(await one.pruneState('delivery:', cutoff, 3)).toBe(0);
+    expect(await one.getState('delivery:new')).toBe('handled');
+    expect(await one.getState('deliveryx')).toBe('kept: another prefix');
+    expect(await one.getState('installation:acme/shop')).toBe('42');
+    expect(await one.getState('delivery:a')).toBeNull();
+  });
+
   it('[AUDIT-003] the audit log is append-only: the database refuses updates and deletes', async () => {
     const store = await seedAudit(2);
     await expect(raw.run("UPDATE audit_log SET reason = 'rewritten' WHERE seq = 1")).rejects.toThrow(/append-only/);

@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 236
-critical: 83
+count: 240
+critical: 85
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -62,6 +62,73 @@ requirements:
         ref: "[AUDIT-003]"
     tasks:
       - "10.4"
+  - id: AUDIT-004
+    title: Unauthenticated deliveries leave no audit record
+    capability: audit-logging
+    critical: true
+    statement: A webhook delivery that fails signature verification SHALL NOT append to the audit log or write any other stored state. It SHALL be logged without its body or signature, with the delivery id reduced to at most 64 letters, digits and hyphens, and counted per minute; individual log lines SHALL be bounded per minute, with a summary of each minute's count.
+    spec: openspec/changes/audit-hardening/specs/audit-logging/spec.md
+    acceptance:
+      - Flood of forged deliveries
+    methods:
+      - acceptance
+      - adversarial
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUDIT-004]"
+      - kind: adversarial
+        where: verification/adversarial/
+        ref: "[AUDIT-004]"
+    tasks:
+      - "1.1"
+      - "3.1"
+      - "3.3"
+  - id: AUDIT-005
+    title: Verifying the whole log
+    capability: audit-logging
+    critical: false
+    statement: "`GET /api/audit/verify` SHALL be answered only at the maintainer level on at least one repository the deployment serves: a signed-in person whose live permission there reaches the repository's approver threshold, or an API token of that repository with the `approve` scope; anyone else SHALL get 403 without the log being read. A verification result SHALL be reused for ten minutes by every caller, and the answer SHALL state when the log was walked."
+    spec: openspec/changes/audit-hardening/specs/audit-logging/spec.md
+    acceptance:
+      - Reader asks to verify
+      - Repeated verification
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUDIT-005]"
+    tasks:
+      - "2.1"
+      - "3.2"
+      - "3.3"
+  - id: AUDIT-006
+    title: A change and its audit record are one transaction
+    capability: audit-logging
+    critical: true
+    statement: A change that is audited when it succeeds (an API token created or revoked, a configuration saved, an authentication profile secret stored, the pre-capture setting changed, a test candidate decided) SHALL be written in the same transaction as its audit record. A test-candidate decision SHALL apply only if the candidate is still in the state it was decided from.
+    spec: openspec/changes/audit-hardening/specs/audit-logging/spec.md
+    acceptance:
+      - Audit log unavailable
+      - Two decisions at once
+    methods:
+      - acceptance
+      - adversarial
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUDIT-006]"
+      - kind: adversarial
+        where: verification/adversarial/
+        ref: "[AUDIT-006]"
+    tasks:
+      - "2.2"
+      - "2.3"
+      - "2.4"
+      - "3.1"
+      - "3.2"
+      - "3.3"
   - id: BROWSER-001
     title: Browser providers
     capability: browser-execution
@@ -3424,7 +3491,7 @@ requirements:
     title: Authenticated webhook intake
     capability: review-lifecycle
     critical: true
-    statement: Every GitHub webhook delivery SHALL be verified against the configured webhook secret using the `X-Hub-Signature-256` HMAC with constant-time comparison before any processing; deliveries with a missing or invalid signature SHALL be rejected with 401, cause no state change, and be audited.
+    statement: "Every GitHub webhook delivery SHALL be verified against the configured webhook secret using the `X-Hub-Signature-256` HMAC with constant-time comparison before any processing; deliveries with a missing or invalid signature SHALL be rejected with 401, cause no state change, and be logged (not audited: AUDIT-004)."
     spec: openspec/changes/yomorai-v0-0-1/specs/review-lifecycle/spec.md
     acceptance:
       - Forged delivery
@@ -3443,6 +3510,7 @@ requirements:
         where: verification/adversarial/
         ref: "[LIFE-009]"
     tasks:
+      - "1.1"
       - "6.2"
       - "17.1"
   - id: LIFE-010
@@ -3680,6 +3748,26 @@ requirements:
       - "4.1"
       - "4.2"
       - "5.5"
+      - "17.1"
+  - id: LIFE-020
+    title: Comment-edit deliveries handled once and forgotten
+    capability: review-lifecycle
+    critical: false
+    statement: A comment-edit delivery SHALL be claimed atomically before it is handled, so that of concurrent copies exactly one is handled and the others are answered as duplicates. A handling failure SHALL release the claim so that a redelivery is handled, and a claim older than ten minutes whose handling never finished SHALL be taken over by a redelivery. Delivery records SHALL be removed by the scheduled run once they are older than seven days, in bounded batches.
+    spec: openspec/changes/audit-hardening/specs/review-lifecycle/spec.md
+    acceptance:
+      - Two copies at once
+      - Old delivery records
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LIFE-020]"
+    tasks:
+      - "1.2"
+      - "1.3"
+      - "3.2"
       - "17.1"
   - id: RUNTIME-001
     title: Runtime evidence collection

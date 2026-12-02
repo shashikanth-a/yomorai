@@ -106,7 +106,8 @@ const snapshot = (n: number, headN: number, seq: number, over: Partial<PullReque
 async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: number } = {}): Promise<World> {
   const clock = new ManualClock();
   const driver = nodeSqliteDriver(':memory:');
-  const store = new SqlMetadataStore(driver, { clock, ...(opts.migrations ? { migrations: opts.migrations } : {}) });
+  // No waits between audit append attempts: the tests that make the log refuse appends do not sit out the backoff.
+  const store = new SqlMetadataStore(driver, { clock, sleep: async () => undefined, ...(opts.migrations ? { migrations: opts.migrations } : {}) });
   await new SqlMetadataStore(driver, { clock }).migrate();
   const objects = new Map<string, MemoryBlobObject>();
   const blobs = new MemoryBlobStore(objects);
@@ -202,8 +203,8 @@ async function world(opts: { migrations?: typeof MIGRATIONS; heartbeatMs?: numbe
     ],
     repositoryInfo: async () => ({ isOrgRepo: true, defaultBranch: 'main' }),
     loadConfig: (repository) => store.getConfig(repository),
-    saveConfig: async (repository, loaded, author) => {
-      await store.saveConfig(repository, loaded.version, loaded.config, author);
+    saveConfig: async (repository, loaded, author, audit) => {
+      await store.saveConfig(repository, loaded.version, loaded.config, author, audit);
       coordinatorOf(repository).setPolicy({ triggers: loaded.config.triggers, trust: loaded.config.trust }, loaded.version);
     },
     exportTests: async (_repository, request) => ({
@@ -365,7 +366,7 @@ describe('API contract: reading', () => {
 
     const auditRows = await json<AuditRecord[]>(await w.call('reader-rae', 'GET', '/api/repos/acme/shop/audit?limit=5'));
     expect(Array.isArray(auditRows)).toBe(true);
-    expect(await json(await w.call('reader-rae', 'GET', '/api/audit/verify'))).toMatchObject({ ok: true });
+    expect(await json(await w.call('maint-mia', 'GET', '/api/audit/verify'))).toMatchObject({ ok: true });
 
     const profiles = await json<AuthProfileView[]>(await w.call('reader-rae', 'GET', '/api/repos/acme/shop/auth-profiles'));
     expect(profiles).toEqual([{ profileId: 'shopper', environment: 'preview', mode: 'human_assisted', origins: ['https://preview.example.com'], readOnly: false, secretSetAt: null }]);
@@ -611,6 +612,33 @@ describe('API contract: who may do what', () => {
     expect(actions.filter((a) => a === 'api_token_created')).toHaveLength(2);
     expect(actions).toContain('api_token_revoked');
   });
+
+  it('[AUDIT-005] only a maintainer of a served repository, or an approve-scoped token, may verify the whole audit log, and one walk serves ten minutes', async () => {
+    // Readers, writers, people with no access, and API tokens without the approve scope are refused.
+    for (const user of ['reader-rae', 'writer-wes', 'triage-tom', 'outsider-oz']) {
+      const res = await w.call(user, 'GET', '/api/audit/verify');
+      expect(res.status, user).toBe(403);
+      expect((await errorOf(res)).code).toBe('not_authorized');
+    }
+    const ci = await json<CreateTokenResponse>(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/tokens', { name: 'ci', scopes: ['read', 'review'] }));
+    expect((await w.call(null, 'GET', '/api/audit/verify', undefined, { authorization: 'Bearer ' + ci.secret })).status).toBe(403);
+    // None of the refusals walked the log or cached anything.
+    expect(await w.store.getState('audit:verify')).toBeNull();
+
+    await w.settled();
+    const first = await json<{ ok: boolean; records: number; checkedAt: string }>(await w.call('maint-mia', 'GET', '/api/audit/verify'));
+    expect(first).toEqual({ ok: true, records: expect.any(Number), checkedAt: iso(w.clock.now()) });
+    // Within ten minutes the same walk is answered, even though the log has grown since.
+    await w.store.appendAudit({ actor: { type: 'system', id: 'test' }, action: 'config_changed', target: { repository: REPO }, outcome: 'success', reason: 'grown' });
+    w.clock.advance(10 * 60_000 - 1);
+    expect(await json(await w.call('dev-ada', 'GET', '/api/audit/verify'))).toEqual(first);
+    // After ten minutes the log is walked again; a token with the approve scope (what `audit verify --remote` sends) may ask.
+    w.clock.advance(1);
+    const release = await json<CreateTokenResponse>(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/tokens', { name: 'release', scopes: ['read', 'approve'] }));
+    await w.settled();
+    const second = await json<{ ok: boolean; records: number; checkedAt: string }>(await w.call(null, 'GET', '/api/audit/verify', undefined, { authorization: 'Bearer ' + release.secret }));
+    expect(second).toEqual({ ok: true, records: first.records + 2, checkedAt: iso(w.clock.now()) });
+  });
 });
 
 describe('API contract: evidence', () => {
@@ -754,6 +782,57 @@ describe('API contract: settings', () => {
     expect((await auditOf(w)).find((r) => r.action === 'credential_accessed')).toMatchObject({ reason: 'profile_secret_stored', target: { subject: 'auth-profile:preview/shopper' } });
     expect((await w.call('maint-mia', 'PUT', '/api/repos/acme/shop/auth-profiles/production/shopper', { credentials: { a: 'b' } })).status).toBe(404);
     expect((await w.call('maint-mia', 'PUT', '/api/repos/acme/shop/auth-profiles/preview/shopper', {})).status).toBe(422);
+  });
+
+  it('[AUDIT-006] a change whose audit record cannot be written is not made: tokens, configuration, profiles, pre-capture, decisions', async () => {
+    await withResults(w);
+    const created = await json<CreateTokenResponse>(await w.call('maint-mia', 'POST', '/api/repos/acme/shop/tokens', { name: 'keep', scopes: ['read'] }));
+    await w.settled();
+    const rows = async () =>
+      JSON.stringify(
+        await Promise.all(['api_tokens', 'repo_config_versions', 'auth_profiles', 'repo_settings', 'test_candidates', 'audit_log'].map((t) => w.driver.all(`SELECT * FROM ${t} ORDER BY rowid`))),
+      );
+    const before = await rows();
+    // The audit log refuses every append, as a failed database write would.
+    await w.driver.run("CREATE TRIGGER audit_down BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'audit log unavailable'); END");
+    const attempts = [
+      ['POST', '/api/repos/acme/shop/tokens', { name: 'ci', scopes: ['read'] }],
+      ['DELETE', '/api/repos/acme/shop/tokens/' + created.token.id, undefined],
+      ['PUT', '/api/repos/acme/shop/auth-profiles/preview/shopper', { credentials: { username: 'u', password: PROFILE_SECRET } }],
+      ['PUT', '/api/repos/acme/shop/settings/precapture', { enabled: true }],
+      ['POST', '/api/tests/tc-1/decision', { decision: 'reject' }],
+      // Last: the new configuration has no authentication profile.
+      ['PUT', '/api/repos/acme/shop/config', { config: sampleConfig({ trust: { minApproverPermission: 'write' } }) }],
+    ] as const;
+    for (const [method, path, payload] of attempts) {
+      const res = await w.call('maint-mia', method, path, payload);
+      expect(res.status, method + ' ' + path).toBe(500);
+    }
+    expect(await rows()).toBe(before);
+    // With the log back, the same requests take effect, each with its record.
+    await w.driver.run('DROP TRIGGER audit_down');
+    for (const [method, path, payload] of attempts) expect((await w.call('maint-mia', method, path, payload)).status, method + ' ' + path).toBeLessThan(300);
+    const actions = (await auditOf(w)).map((r) => r.action);
+    for (const action of ['api_token_created', 'api_token_revoked', 'config_changed', 'credential_accessed', 'precapture_setting_changed', 'test_candidate_rejected'] as const) {
+      expect(actions, action).toContain(action);
+    }
+    expect(await w.store.verifyAudit()).toMatchObject({ ok: true });
+  });
+
+  it('[AUDIT-006, TESTGEN-004] of two concurrent decisions on one candidate exactly one is recorded and audited as a success', async () => {
+    await withResults(w);
+    const [a, b] = await Promise.all([
+      w.call('maint-mia', 'POST', '/api/tests/tc-1/decision', { decision: 'approve' }),
+      w.call('maint-mia', 'POST', '/api/tests/tc-1/decision', { decision: 'reject' }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const winner = (await json<TestCandidate>(a.status === 200 ? a : b)).state;
+    expect((await w.store.getTestCandidate('tc-1'))!.state).toBe(winner);
+    const records = (await auditOf(w)).filter((r) => r.target.subject === 'tc-1');
+    const successes = records.filter((r) => r.outcome === 'success');
+    expect(successes).toHaveLength(1);
+    expect(successes[0]!.action).toBe(winner === 'approved' ? 'test_candidate_approved' : 'test_candidate_rejected');
+    expect(records.filter((r) => r.outcome === 'denied')).toHaveLength(1);
   });
 
   it('[DASH-005] a maintainer decides on a test candidate and the decision is audited', async () => {
