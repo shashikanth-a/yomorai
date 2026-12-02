@@ -4,7 +4,7 @@ import { YomoraiError, permissionAtLeast, type Permission, type PullRequestInfo,
 import { exporterFromEnv, type Logger } from '@yomorai/telemetry';
 import { exportCandidates } from '@yomorai/testgen';
 import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
-import { publishReviewCheck } from './checks.ts';
+import { publishReviewCheck, publishStatusComment } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
 import type { Sessions } from './session.ts';
 import { handleWebhook, type RepoAgentPort } from './webhook.ts';
@@ -29,6 +29,7 @@ export interface WorkerHostParts {
   githubFor(installationId: string): Promise<GitHubPort | null>;
   /** Which bindings exist. */
   has: { browser: boolean; ai: boolean; performance: boolean };
+  /** GH-007: `DASHBOARD_URL`, or the origin this host serves (index.ts builds one host per origin). */
   dashboardUrl: string | null;
   upgradeEvents?: (request: Request, review: Review) => Promise<Response>;
   /** Longest time a permission answer from GitHub may be reused. At most 60 s; default 30 s. */
@@ -75,11 +76,13 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
     return { agent, github };
   }
 
-  async function showCheck(github: GitHubPort | null, agent: RepoAgentPort, reviewId: string): Promise<void> {
+  async function showCheck(github: GitHubPort | null, agent: RepoAgentPort, reviewId: string, opts: { comment?: boolean } = {}): Promise<void> {
     if (!github) return;
     try {
       const review = await agent.getReview(reviewId);
       if (review) await publishReviewCheck(github, review, { dashboardUrl: p.dashboardUrl });
+      // GH-006: the consolidated comment follows an approval from the dashboard too.
+      if (review && opts.comment) await publishStatusComment(github, review, { dashboardUrl: p.dashboardUrl });
     } catch (error) {
       p.logger.warn('check_run_not_published', { reviewId, error: error instanceof Error ? error.message : String(error) });
     }
@@ -100,9 +103,9 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
         const result = await e.agent.approve(input);
         if (result.ok) {
           // The same path as a comment or a check-run button: approval, then the start that validates it again (AUTHZ-007).
-          const started = await e.agent.startExecution(result.reviewId);
+          const started = await e.agent.startExecution(result.reviewId, { dashboardUrl: p.dashboardUrl });
           if (!started.ok) p.logger.warn('execution_not_started', { reviewId: result.reviewId, reason: started.reason });
-          await showCheck(e.github, e.agent, result.reviewId);
+          await showCheck(e.github, e.agent, result.reviewId, { comment: true });
         }
         return result;
       },

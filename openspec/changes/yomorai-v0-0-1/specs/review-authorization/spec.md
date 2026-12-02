@@ -7,15 +7,15 @@ Ensures that protected review execution only happens when a trusted maintainer h
 ## ADDED Requirements
 
 ### Requirement: Protected execution requires approval
-ID AUTHZ-001 (critical). A review SHALL NOT start browser execution, load authentication profiles or spend model budget unless a valid maintainer approval exists for the review's exact head SHA. There SHALL be no configuration that authorizes execution without a maintainer approval.
+ID AUTHZ-001 (critical). A review SHALL NOT start browser execution, load authentication profiles or spend model budget unless a valid approval exists for the review's exact head SHA: a maintainer's approval, or an approval by the trust policy as AUTHZ-009 defines it (`trust.autoApproveAuthors`, same-repository heads only). There SHALL be no other configuration that authorizes execution without a maintainer approval.
 
 #### Scenario: Unapproved PR waits
 - **WHEN** a PR from a contributor without write access is opened and no approval exists
 - **THEN** the review stays in `pending_approval` and a GitHub check explains how a maintainer can approve it
 
 #### Scenario: Maintainer's own PR
-- **WHEN** a repository admin opens a PR and nobody has approved its head SHA
-- **THEN** the review stays in `pending_approval`; no author is exempt from approval
+- **WHEN** a repository admin opens a PR, `trust.autoApproveAuthors` is not set and nobody has approved its head SHA
+- **THEN** the review stays in `pending_approval`; no author is exempt from approval except through the AUTHZ-009 policy
 
 ### Requirement: Approval is bound to an exact head SHA
 ID AUTHZ-002 (critical). An approval SHALL record the approver, timestamp and the full 40-character head SHA it approves. It SHALL authorize only a review whose head SHA equals that SHA.

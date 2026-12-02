@@ -56,7 +56,8 @@ export const Approval = z.strictObject({
   headSha: Sha,
   approver: z.string(),
   permission: Permission,
-  channel: z.enum(['comment', 'check_run', 'dashboard', 'cli', 'api']),
+  /** `policy`: granted by `trust.autoApproveAuthors` (AUTHZ-009); `approver` is then the author whose live permission met it. */
+  channel: z.enum(['comment', 'check_run', 'dashboard', 'cli', 'api', 'policy']),
   approvedAt: IsoTime,
   revokedAt: IsoTime.nullable().default(null),
 });

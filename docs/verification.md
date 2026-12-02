@@ -16,7 +16,7 @@ fail at all.
 
 | Model | Distinct states (2026-11-30) | Planted bug caught by |
 |---|---|---|
-| approval | 65 | `ApprovalsOnlyForHead` |
+| approval | 2,926 | `ApprovalsOnlyForHead`; `PolicyApprovalOnlyTrustedSameRepo` (policy approves a fork) |
 | execution | 160,041 | `AtMostOneLive` |
 | budget | 23,900 | `WithinBudget` |
 | isolation | 868,608 | `ContextDestroyedOnEnd` |

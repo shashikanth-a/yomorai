@@ -300,7 +300,11 @@ function costFooter(spend: SpendView | null): string {
   return `Estimated cost ${usd(spend.totals.totalMicros)}${parts.length ? ' (' + parts.join(', ') + ')' : ''} at price table ${md(spend.priceTable.version, 60)} (${md(spend.priceTable.date, 20)})${spend.verified ? '' : ', unverified'}. ${md(spend.notice, 200)}`;
 }
 
-function compose(report: ReviewReport, opts: CommentOptions, mode: Mode, limit: number): string {
+/** GH-007: links name the reviewed repository, so they open the review's page in the dashboard. */
+const withRepository = <T extends LinkOptions>(report: ReviewReport, opts: T): T => (opts.repository === undefined ? { ...opts, repository: report.target.repository } : opts);
+
+function compose(report: ReviewReport, given: CommentOptions, mode: Mode, limit: number): string {
+  const opts = withRepository(report, given);
   const view = viewOf(report);
   const hasDashboard = reviewLink(report.reviewId, opts) !== null;
   for (const caps of CAP_LEVELS) {
@@ -363,7 +367,8 @@ export function renderDetails(report: ReviewReport, opts: CommentOptions = {}): 
 }
 
 /** Header, verdict and partial banner: the check run's `summary`. */
-export function renderSummary(report: ReviewReport, opts: LinkOptions = {}): string {
+export function renderSummary(report: ReviewReport, given: LinkOptions = {}): string {
+  const opts = withRepository(report, given);
   const view = viewOf(report);
   const url = reviewLink(report.reviewId, opts);
   return [

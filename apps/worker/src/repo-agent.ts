@@ -18,6 +18,8 @@ export interface ReviewWorkflowParams {
   precapture?: { sha: string; url: string; ref: string; defaultBranch: string };
   /** An operator self-test review: its input is already prepared (no GitHub, no publication). */
   selftest?: { inputKey: string };
+  /** GH-007: base URL of the links this review publishes (`DASHBOARD_URL`, or the origin the review was started from). */
+  dashboardUrl?: string | null;
 }
 
 type Core = InstanceType<typeof RepoCore>;
@@ -63,7 +65,13 @@ export class RepoAgent extends Agent<Env> {
       logger: loggerOf(this.env, { component: 'repo-agent' }),
       startWorkflow: async (review, setup, options) => {
         if (!setup.installationId) throw new Error('the installation of ' + setup.repository + ' is not known');
-        const params: ReviewWorkflowParams = { reviewId: review.id, repository: setup.repository, installationId: setup.installationId, ...(options.selftest ? { selftest: options.selftest } : {}) };
+        const params: ReviewWorkflowParams = {
+          reviewId: review.id,
+          repository: setup.repository,
+          installationId: setup.installationId,
+          ...(options.selftest ? { selftest: options.selftest } : {}),
+          ...(options.dashboardUrl ? { dashboardUrl: options.dashboardUrl } : {}),
+        };
         // The review id is the instance id, so a second start for the same review cannot create a second run (LIFE-004).
         await this.runWorkflow('REVIEW_WORKFLOW', params, { id: review.id, metadata: { repository: setup.repository, prNumber: review.target.prNumber } });
       },

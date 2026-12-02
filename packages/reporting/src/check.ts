@@ -174,6 +174,7 @@ export function renderCheck(report: ReviewReport | null, review: CheckReview, op
       reviewId: report?.reviewId ?? null,
       dashboardUrl: opts.dashboardUrl,
       reviewUrl: opts.reviewUrl,
+      repository: opts.repository ?? report?.target.repository ?? null,
     });
   }
   if (opts.interim) {

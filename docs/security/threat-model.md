@@ -45,7 +45,7 @@ One deployment serves one customer, in the customer's own Cloudflare and GitHub 
 | # | Threat | Asset | Mitigation | Requirements |
 |---|---|---|---|---|
 | T1 | Forged or replayed webhook starts or alters reviews | A6, A7 | HMAC verification with constant-time compare; delivery-ID dedupe; rejection audited | LIFE-009, LIFE-004 |
-| T2 | Fork PR causes execution with secrets | A2, A7 | No execution without maintainer approval, for every author; fork policy; action never runs PR code with secrets | AUTHZ-001, AUTHZ-005, DEPLOYOPS-004 |
+| T2 | Fork PR causes execution with secrets | A2, A7 | No execution without an approval of the exact commit: a maintainer's, or (opt-in `trust.autoApproveAuthors`, AUTHZ-009) the policy's for same-repository heads only, never forks; fork policy; action never runs PR code with secrets | AUTHZ-001, AUTHZ-005, AUTHZ-009, DEPLOYOPS-004 |
 | T3 | Approve-then-push (TOCTOU) | A2, A9 | Approval stores the full SHA; any head change invalidates; re-check before execution and before publication | AUTHZ-002, AUTHZ-003, AUTHZ-007 |
 | T4 | Approval by someone without permission, or self-approval | A6 | Live permission check at approval; self-approval off by default; denial audited | AUTHZ-004 |
 | T5 | Malicious preview page steals test credentials | A2 | Fresh context per execution; cookies bound to declared origins; no credential API reachable from page; navigation confined to allowlist; service workers blocked | BROWSER-006, BROWSER-007, BROWSER-008, AUTH-006 |

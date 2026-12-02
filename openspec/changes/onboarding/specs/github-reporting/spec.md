@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A waiting review is visible on the pull request
-ID GH-006. When a review waits for a maintainer's approval, Yomorai SHALL say so in its single consolidated pull request comment, with the SHA, an Approve link to the review's page in the dashboard, and the `/yomorai approve <sha>` command. The check SHALL keep its approve button.
+ID GH-006. When a review waits for a maintainer's approval, Yomorai SHALL say so in its single consolidated pull request comment, with the SHA, an Approve link to the review's page in the dashboard, the `/yomorai approve <sha>` command, and a task-list checkbox bound to the full head SHA. Ticking that checkbox (GitHub's `issue_comment` `edited` event, the box going from unticked to ticked) SHALL be an approval command by the event's sender for the SHA the box is bound to, validated exactly like `/yomorai approve <sha>` (live permission, self-approval, exact head); it SHALL be ignored when that SHA is no longer the head, when the comment is not this App's own, and when the edit was made by a bot (the App included). After a refused tick the comment SHALL be shown unticked again and the refusal explained. The check SHALL keep its approve button.
 
 #### Scenario: A contributor's pull request
 - **WHEN** a review is created in `pending_approval`
@@ -13,8 +13,16 @@ ID GH-006. When a review waits for a maintainer's approval, Yomorai SHALL say so
 - **WHEN** the review is approved and starts
 - **THEN** the same comment is updated to say the review is running; no second comment is posted
 
+#### Scenario: Approved from the checkbox
+- **WHEN** a maintainer ticks the comment's approval checkbox for the current head
+- **THEN** the review is approved for that SHA by that maintainer, as if they had commented `/yomorai approve <sha>`, and starts
+
+#### Scenario: Checkbox ticked without permission or for an old commit
+- **WHEN** someone without approver permission ticks the box, or a box for a SHA that is no longer the head is ticked, or the App edits its own comment
+- **THEN** nothing is approved; a refusal is explained and the box shown unticked, and the other edits are ignored
+
 ### Requirement: The comment links to the review
-ID GH-007. Links in the check and the comment SHALL use the configured dashboard URL, or the deployment's own origin when none is configured, so every published review links to its page and its evidence.
+ID GH-007. Links in the check and the comment SHALL use the configured dashboard URL, or the deployment's own origin when none is configured, so every published review links to its page (`/<repository>/reviews/<id>`) and its evidence. The deployment's own origin is the origin of the request being served (a signed webhook delivery or an authenticated API call); a review's workflow uses the origin of the request that started it.
 
 #### Scenario: No DASHBOARD_URL
 - **WHEN** `DASHBOARD_URL` is empty on a Worker served at `https://yomorai.example.workers.dev`

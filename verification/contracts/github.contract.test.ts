@@ -734,13 +734,31 @@ describe('webhook intake', () => {
       comment(`/yomorai approve ${SHA_B}`, (p) => {
         p.action = 'edited';
       }),
-    ).toEqual({ kind: 'ignored', reason: 'comment_action_not_handled' });
+    ).toEqual({ kind: 'ignored', reason: 'edit_of_a_person_comment' });
     expect(
       comment(`/yomorai approve ${SHA_B}`, (p) => {
         delete (p.issue as { pull_request?: unknown }).pull_request;
       }),
     ).toEqual({ kind: 'ignored', reason: 'comment_not_on_pull_request' });
     expect(parseCommand('/yomorai\tapprove\t' + SHA_B)).toEqual({ command: 'approve', sha: SHA_B });
+  });
+
+  it('[GH-006] parses an edit by a person of a bot comment as data; edits by bots and of unchanged bodies are ignored', () => {
+    type Payload = { action: string; comment: { body: string; user: unknown }; sender: unknown; changes?: unknown; issue: { pull_request?: unknown } };
+    const payload = (over: (p: Payload) => void = () => {}) => {
+      const p = structuredClone(hookComment) as unknown as Payload;
+      p.action = 'edited';
+      p.comment.body = '- [x] Approve';
+      p.comment.user = { login: 'yomorai[bot]', type: 'Bot' };
+      p.sender = { login: 'maint-grace', type: 'User' };
+      p.changes = { body: { from: '- [ ] Approve' } };
+      over(p);
+      return parseWebhook('issue_comment', 'd-9', p);
+    };
+    expect(payload()).toMatchObject({ kind: 'comment_edited', repository: REPO, prNumber: 7, actor: 'maint-grace', body: '- [x] Approve', previousBody: '- [ ] Approve' });
+    expect(payload((p) => (p.sender = { login: 'yomorai[bot]', type: 'Bot' }))).toEqual({ kind: 'ignored', reason: 'edit_by_bot' });
+    expect(payload((p) => delete p.changes)).toEqual({ kind: 'ignored', reason: 'comment_body_unchanged' });
+    expect(payload((p) => delete p.issue.pull_request)).toEqual({ kind: 'ignored', reason: 'comment_not_on_pull_request' });
   });
 
   it('[AUTHZ-006] parses a check run action as an approval channel', () => {

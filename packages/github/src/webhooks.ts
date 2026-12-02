@@ -36,6 +36,22 @@ export type WebhookEvent =
       commentId: number;
     }
   | {
+      /**
+       * GH-006: a person edited a comment written by a bot (normally this App's consolidated comment, for example by
+       * ticking its approval checkbox). Both bodies are untrusted data; the receiver decides what, if anything, changed.
+       */
+      kind: 'comment_edited';
+      repository: string;
+      installationId: number | null;
+      deliveryId: string;
+      prNumber: number;
+      commentId: number;
+      /** Who made the edit (the event's sender), never the comment's author. */
+      actor: string;
+      body: string;
+      previousBody: string;
+    }
+  | {
       kind: 'check_run_action';
       repository: string;
       installationId: number | null;
@@ -146,6 +162,26 @@ function parsePullRequest(deliveryId: string, p: Json, repository: string, insta
   };
 }
 
+/** Upper bound on a comment body carried as data (GitHub's own limit is 65 536 characters). */
+const COMMENT_BODY_LIMIT = 70_000;
+
+/** GH-006: an edit by a person of a comment a bot wrote. Edits by bots (the App itself included) are ignored. */
+function parseCommentEdit(deliveryId: string, p: Json, repository: string, installationId: number | null): WebhookEvent {
+  const issue = obj(p.issue);
+  const comment = obj(p.comment);
+  if (!isObject(issue.pull_request)) return ignored('comment_not_on_pull_request');
+  if (isBot(p.sender)) return ignored('edit_by_bot');
+  if (!isBot(comment.user)) return ignored('edit_of_a_person_comment');
+  const from = obj(obj(p.changes).body).from;
+  if (typeof from !== 'string') return ignored('comment_body_unchanged');
+  const prNumber = int(issue.number);
+  const commentId = int(comment.id);
+  const actor = str(obj(p.sender).login);
+  const body = str(comment.body);
+  if (prNumber === null || commentId === null || !actor || body.length > COMMENT_BODY_LIMIT || from.length > COMMENT_BODY_LIMIT) return ignored('malformed_payload');
+  return { kind: 'comment_edited', repository, installationId, deliveryId, prNumber, commentId, actor, body, previousBody: from };
+}
+
 /** Turn a verified delivery into an event the engine understands, or `ignored` with the reason. */
 export function parseWebhook(eventName: string, deliveryId: string, payload: unknown): WebhookEvent {
   if (!isObject(payload)) return ignored('malformed_payload');
@@ -177,6 +213,7 @@ export function parseWebhook(eventName: string, deliveryId: string, payload: unk
       return parsePullRequest(deliveryId, p, repository, installationId);
 
     case 'issue_comment': {
+      if (p.action === 'edited') return parseCommentEdit(deliveryId, p, repository, installationId);
       if (p.action !== 'created') return ignored('comment_action_not_handled');
       const issue = obj(p.issue);
       const comment = obj(p.comment);

@@ -393,3 +393,85 @@ describe('cancellation, supersession and publication', () => {
     for (const a of h.audit) expect(a.target).toMatchObject({ repository: 'acme/shop', prNumber: 7, sha: sha(1) });
   });
 });
+
+describe('approval by trust policy (AUTHZ-009)', () => {
+  const trusted = (trust: NonNullable<Parameters<typeof basePolicy>[0]>['trust'] = { autoApproveAuthors: 'write' }) => harness({ policy: basePolicy({ trust }) });
+  const open = (
+    h: ReturnType<typeof harness>,
+    id: string,
+    action: 'opened' | 'synchronize',
+    headN: number,
+    permission: Parameters<typeof h.c.approve>[0]['permission'] | null,
+    over: { isFork?: boolean; login?: string } = {},
+  ) =>
+    h.c.handlePullRequestEvent({
+      deliveryId: id,
+      action,
+      pr: h.pr(7, headN, { author: 'dev-ada', isFork: over.isFork ?? false }),
+      author: { login: over.login ?? 'dev-ada', permission },
+    });
+
+  it("[AUTHZ-009] the maintainer's own pull request is approved by policy for its head SHA and audited with author, permission and SHA", () => {
+    const h = trusted();
+    const r = open(h, 'd1', 'opened', 1, 'admin');
+    expect(r).toMatchObject({ outcome: 'created', approvedByPolicy: true });
+    expect(h.c.getReview(r.reviewId!)).toMatchObject({ state: 'queued', approval: { headSha: sha(1), approver: 'dev-ada', permission: 'admin', channel: 'policy', revokedAt: null } });
+    expect(h.audit.at(-1)).toMatchObject({
+      actor: { type: 'system', id: 'trust_policy' },
+      action: 'approval_granted',
+      outcome: 'success',
+      target: { repository: 'acme/shop', prNumber: 7, sha: sha(1), reviewId: r.reviewId },
+      reason: 'policy:autoApproveAuthors=write;author=dev-ada;permission=admin',
+    });
+    expect(h.c.startExecution(r.reviewId!)).toEqual({ ok: true });
+  });
+
+  it('[AUTHZ-009, AUTHZ-003] a new commit is approved again on its own permission read; the old approval never carries over', () => {
+    const h = trusted();
+    const a = open(h, 'd1', 'opened', 1, 'write');
+    const b = open(h, 'd2', 'synchronize', 2, 'write');
+    expect(b).toMatchObject({ outcome: 'created', approvedByPolicy: true, superseded: [a.reviewId] });
+    expect(h.c.getReview(a.reviewId!)!.state).toBe('superseded');
+    expect(h.c.startExecution(a.reviewId!).ok).toBe(false);
+    expect(h.c.getReview(b.reviewId!)!.approval).toMatchObject({ headSha: sha(2), channel: 'policy' });
+    // The same head delivered again is the existing review; nothing is approved twice.
+    expect(open(h, 'd3', 'synchronize', 2, 'write')).toMatchObject({ outcome: 'existing' });
+    expect(h.audit.filter((x) => x.action === 'approval_granted').map((x) => x.target.sha)).toEqual([sha(1), sha(2)]);
+  });
+
+  it('[AUTHZ-009, AUTHZ-001] a pull request from a fork waits for a maintainer, whatever its author holds', () => {
+    const h = trusted({ autoApproveAuthors: 'write' });
+    const r = open(h, 'd1', 'opened', 1, 'admin', { isFork: true });
+    expect(r.approvedByPolicy).toBeUndefined();
+    expect(h.c.getReview(r.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null });
+    expect(h.audit.some((x) => x.action === 'approval_granted')).toBe(false);
+  });
+
+  it('[AUTHZ-009] a permission below the setting, unreadable, or read for someone else leaves the review waiting', () => {
+    for (const [permission, login, n] of [
+      ['read', 'dev-ada', 1],
+      ['write', 'dev-ada', 2],
+      [null, 'dev-ada', 3],
+      ['admin', 'someone-else', 4],
+    ] as const) {
+      const h = trusted({ autoApproveAuthors: 'maintain' });
+      const r = open(h, 'd' + n, 'opened', n, permission, { login });
+      expect(r.approvedByPolicy, String(permission) + ' ' + login).toBeUndefined();
+      expect(h.c.getReview(r.reviewId!)!.state).toBe('pending_approval');
+    }
+    // Permission lost between commits: the next head waits.
+    const h = trusted();
+    open(h, 'd1', 'opened', 1, 'write');
+    const next = open(h, 'd2', 'synchronize', 2, 'read');
+    expect(h.c.getReview(next.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null });
+  });
+
+  it('[AUTHZ-009, AUTHZ-001] without the setting nothing is approved by policy, and no channel can claim the policy', () => {
+    const h = harness();
+    const r = open(h, 'd1', 'opened', 1, 'admin');
+    expect(h.c.getReview(r.reviewId!)!.state).toBe('pending_approval');
+    const forged = h.c.approve({ prNumber: 7, sha: sha(1), actor: 'maint-mia', permission: 'admin', channel: 'policy' as never });
+    expect(forged.ok).toBe(false);
+    expect(h.c.getReview(r.reviewId!)!.state).toBe('pending_approval');
+  });
+});

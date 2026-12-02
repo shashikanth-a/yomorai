@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { FakeGitHub } from '@yomorai/github';
 import { ReviewReport, type ReviewState } from '@yomorai/schemas';
 import {
+  approvalCheckboxLine,
+  hasStatusComment,
+  renderStatusComment,
+  tickedApproval,
   approveActionIdentifier,
   checkExternalId,
   COMMENT_MAX_LENGTH,
@@ -13,6 +17,7 @@ import {
   renderJson,
   renderPendingCheck,
   renderText,
+  reviewLink,
   safeUrl,
 } from './index.ts';
 import { activeMarkup, BASE_SHA, HEAD_SHA, hostileReport, sampleFinding, sampleReport, sampleScenario, withoutCode } from './testing.ts';
@@ -55,8 +60,8 @@ describe('consolidated comment', () => {
     expect(body).toContain('● Intended change · Low');
     expect(body).toContain('Test candidates: 2');
     expect(body).toContain('Cost: $0.0123');
-    expect(body).toContain(`[Evidence in the dashboard](${DASHBOARD}/reviews/rev_1#finding-F-001)`);
-    expect(body).toContain(`[Open the review and its evidence in the dashboard](${DASHBOARD}/reviews/rev_1)`);
+    expect(body).toContain(`[Evidence in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-001)`);
+    expect(body).toContain(`[Open the review and its evidence in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1)`);
     expect(activeMarkup(body, DASHBOARD)).toEqual([]);
   });
 
@@ -353,7 +358,7 @@ describe('check run', () => {
   it('[GH-001] a finished review maps the conclusion and links to the dashboard', () => {
     const failure = renderCheck(sampleReport(), { state: 'succeeded' }, { dashboardUrl: DASHBOARD });
     expect(failure).toMatchObject({ status: 'completed', conclusion: 'failure', title: '1 confirmed regression, 0 unintended changes' });
-    expect(failure.summary).toContain(`](${DASHBOARD}/reviews/rev_1)`);
+    expect(failure.summary).toContain(`](${DASHBOARD}/acme/shop/reviews/rev_1)`);
     expect(failure.summary).toContain('`bbbbbbb`');
     expect(failure.text).toContain('### Findings');
     expect(failure.actions).toBeUndefined();
@@ -434,7 +439,7 @@ describe('publisher', () => {
     await publish({ report, reviewId: 'rev_1', target: report.target, partial: false });
     expect(github.checkRuns).toHaveLength(1);
     const run = github.checkRuns[0]!;
-    expect(run).toMatchObject({ name: 'Yomorai', headSha: HEAD_SHA, externalId: 'yomorai:rev_1', status: 'completed', conclusion: 'failure', detailsUrl: `${DASHBOARD}/reviews/rev_1` });
+    expect(run).toMatchObject({ name: 'Yomorai', headSha: HEAD_SHA, externalId: 'yomorai:rev_1', status: 'completed', conclusion: 'failure', detailsUrl: `${DASHBOARD}/acme/shop/reviews/rev_1` });
     expect(run.history.map((h) => h.status)).toEqual(['in_progress', 'completed', 'completed']);
   });
 
@@ -494,5 +499,52 @@ describe('other formats', () => {
     // CLI-007: a partial review that compared something exits by its findings; one that compared nothing exits 3.
     expect(exitCodeFor(sampleReport({ findings: [], conclusion: 'neutral', partial: true, scenarios: [sampleScenario()] })).code).toBe(0);
     expect(exitCodeFor(sampleReport({ findings: [], conclusion: 'neutral', partial: true, scenarios: [sampleScenario({ status: 'preview_only' })] })).code).toBe(3);
+  });
+});
+
+describe('status comment and links (GH-006, GH-007)', () => {
+  const waiting = (dashboardUrl: string | null = DASHBOARD) => renderStatusComment({ state: 'pending_approval', headSha: HEAD_SHA, reviewId: 'rev_1', repository: 'acme/shop', dashboardUrl });
+
+  it('[GH-006] a waiting review names the SHA, links to the Approve page, gives the command and a checkbox bound to the full SHA', () => {
+    const body = waiting();
+    expect(body).toContain('Waiting for approval');
+    expect(body).toContain('`' + HEAD_SHA.slice(0, 7) + '`');
+    expect(body).toContain('`' + HEAD_SHA + '`');
+    expect(body).toContain(`[Approve in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1)`);
+    expect(body).toContain('`/yomorai approve ' + HEAD_SHA.slice(0, 7) + '`');
+    expect(body).toContain(approvalCheckboxLine(HEAD_SHA));
+    expect(body).toContain('<!-- yomorai:approve:' + HEAD_SHA + ' -->');
+  });
+
+  it('[GH-006] once approved the comment says the review runs, and who approved it', () => {
+    const body = renderStatusComment({ state: 'running', headSha: HEAD_SHA, reviewId: 'rev_1', repository: 'acme/shop', dashboardUrl: DASHBOARD, approver: 'maint-mia', channel: 'comment' });
+    expect(body).toContain('Review running');
+    expect(body).toContain('approved by maint\\-mia');
+    expect(body).not.toContain('[ ]');
+    expect(body).toContain(`(${DASHBOARD}/acme/shop/reviews/rev_1)`);
+    expect(renderStatusComment({ state: 'queued', headSha: HEAD_SHA, reviewId: 'rev_1', channel: 'policy' })).toContain('approved by the repository trust policy');
+    expect(hasStatusComment('succeeded')).toBe(false);
+    expect(hasStatusComment('pending_approval')).toBe(true);
+  });
+
+  it('[GH-006] recognises exactly one checkbox ticked from unticked, and nothing else', () => {
+    const before = waiting();
+    const after = before.replace('- [ ] Approve', '- [x] Approve');
+    expect(tickedApproval(before, after)).toBe(HEAD_SHA);
+    expect(tickedApproval(before, before)).toBeNull();
+    // Unticking, or a box that was already ticked, is no command.
+    expect(tickedApproval(after, before)).toBeNull();
+    expect(tickedApproval(after, after)).toBeNull();
+    // A box added already ticked (no unticked box before) is no command.
+    expect(tickedApproval('no box', after)).toBeNull();
+    // A line that only looks similar is not a checkbox.
+    expect(tickedApproval(before.replace('<!-- yomorai:approve:', '<!-- other:'), after.replace('<!-- yomorai:approve:', '<!-- other:'))).toBeNull();
+  });
+
+  it('[GH-007] links open the review page of the repository in the dashboard', () => {
+    expect(reviewLink('rev_1', { dashboardUrl: 'https://yomorai.example.workers.dev', repository: 'acme/shop' })).toBe('https://yomorai.example.workers.dev/acme/shop/reviews/rev_1');
+    expect(reviewLink('rev_1', { dashboardUrl: 'https://yomorai.example.workers.dev/', repository: '../evil' })).toBe('https://yomorai.example.workers.dev/reviews/rev_1');
+    expect(reviewLink('rev_1', { dashboardUrl: null, repository: 'acme/shop' })).toBeNull();
+    expect(waiting(null)).not.toContain('](');
   });
 });

@@ -295,6 +295,12 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
       return num(created.id);
     },
 
+    async ownCommentId(repository, prNumber, marker) {
+      const tag = commentMarkerTag(marker);
+      const own = (await rawComments(repository, prNumber)).find((c) => isOwnComment(c) && str(c.body).includes(tag));
+      return own ? num(own.id) : null;
+    },
+
     async upsertComment(repository, prNumber, marker, body) {
       const tag = commentMarkerTag(marker);
       const published = bodyWithMarker(body, marker);

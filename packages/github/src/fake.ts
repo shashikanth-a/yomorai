@@ -191,6 +191,13 @@ export class FakeGitHub implements GitHubPort {
     return id;
   }
 
+  async ownCommentId(repository: string, prNumber: number, marker: string): Promise<number | null> {
+    this.enter('ownCommentId');
+    const tag = commentMarkerTag(marker);
+    const own = (this.comments.get(`${repository}#${prNumber}`) ?? []).find((c) => c.authorIsBot && c.author === this.botLogin && c.body.includes(tag));
+    return own ? own.id : null;
+  }
+
   async upsertComment(repository: string, prNumber: number, marker: string, body: string): Promise<number> {
     this.enter('upsertComment');
     const tag = commentMarkerTag(marker);

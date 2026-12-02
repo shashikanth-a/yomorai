@@ -313,3 +313,71 @@ describe('webhook intake under attack', () => {
     expect(await w.store.verifyAudit()).toMatchObject({ ok: true });
   });
 });
+
+describe('approval by policy and the approval checkbox under attack (AUTHZ-009, GH-006)', () => {
+  const trusted = () => w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG + 'trust: { autoApproveAuthors: write }\n' });
+  const fromHead = (headN: number, head: Record<string, unknown>, user = 'dev-ada'): string => {
+    const body = JSON.parse(prBody('opened', headN)) as { pull_request: { head: unknown; user: unknown } };
+    body.pull_request.head = { sha: sha(headN), ...head };
+    body.pull_request.user = { login: user };
+    return JSON.stringify(body);
+  };
+  const edit = (sender: string, commentId: number, from: string, to: string, author = { login: 'yomorai[bot]', type: 'Bot' }) =>
+    JSON.stringify({
+      action: 'edited',
+      installation: { id: INSTALLATION },
+      repository: { full_name: REPO, id: 1 },
+      sender: { login: sender, type: 'User' },
+      issue: { number: 7, pull_request: {} },
+      comment: { id: commentId, body: to, user: author },
+      changes: { body: { from } },
+    });
+
+  it('[AUTHZ-009] a fork head is never approved by policy: another repository, a deleted fork, or a fork that reuses the base name', async () => {
+    trusted();
+    w.github.setPermission(REPO, 'dev-ada', 'admin');
+    const heads: Record<string, unknown>[] = [
+      { repo: { id: 99, full_name: 'mallory/shop' } },
+      { repo: null },
+      // Same full name as the base, different repository id: a fork renamed to look like the base.
+      { repo: { id: 2, full_name: REPO } },
+    ];
+    for (const [i, head] of heads.entries()) {
+      const res = await w.signed('pull_request', fromHead(i + 1, head), 'fork-' + i);
+      expect(res.body, JSON.stringify(head)).toMatchObject({ outcome: 'created' });
+      expect(await w.core.getReview(res.body.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null, isFork: true });
+    }
+    expect(w.workflows).toEqual([]);
+    expect((await w.audit()).some((r) => r.action === 'approval_granted')).toBe(false);
+    // The fork author's permission is not even read: it says nothing about the fork's branch.
+    expect(w.github.calls).not.toContain('getPermission');
+  });
+
+  it('[AUTHZ-009] a contributor without the permission, or whose permission cannot be read, is not approved by policy', async () => {
+    trusted();
+    const low = await w.signed('pull_request', fromHead(1, { repo: { id: 1, full_name: REPO } }, 'triage-tom'), 'low-1');
+    expect(await w.core.getReview(low.body.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null });
+    // Not a collaborator at all.
+    const stranger = await w.signed('pull_request', fromHead(2, { repo: { id: 1, full_name: REPO } }, 'stranger'), 'low-2');
+    expect(await w.core.getReview(stranger.body.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null });
+    expect(w.workflows).toEqual([]);
+  });
+
+  it("[GH-006] a checkbox written into a person's own comment, or into another bot's comment, approves nothing", async () => {
+    await w.signed('pull_request', prBody('opened', 1), 'open-1');
+    const own = w.github.commentsOn(REPO, 7).find((c) => c.authorIsBot)!;
+    const ticked = own.body.replace('- [ ] Approve', '- [x] Approve');
+    // A maintainer's (or anyone's) edit of their own comment is never a command.
+    const person = await w.signed('issue_comment', edit('maint-mia', 555, own.body, ticked, { login: 'maint-mia', type: 'User' }), 'edit-1');
+    expect(person.body).toMatchObject({ outcome: 'ignored', reason: 'edit_of_a_person_comment' });
+    // A look-alike comment by another App.
+    const other = await w.signed('issue_comment', edit('maint-mia', own.id + 1, own.body, ticked, { login: 'evil[bot]', type: 'Bot' }), 'edit-2');
+    expect(other.body).toMatchObject({ outcome: 'ignored', reason: 'not_own_comment' });
+    // A box bound to a SHA that is not the head, written into the App's comment.
+    const forged = own.body.replaceAll(sha(1), sha(9)).replace('- [ ] Approve', '- [x] Approve');
+    const stale = await w.signed('issue_comment', edit('maint-mia', own.id, own.body.replaceAll(sha(1), sha(9)), forged), 'edit-3');
+    expect(stale.body).toMatchObject({ outcome: 'ignored', reason: 'sha_not_head' });
+    expect(w.workflows).toEqual([]);
+    expect((await w.audit()).some((r) => r.action === 'approval_granted')).toBe(false);
+  });
+});

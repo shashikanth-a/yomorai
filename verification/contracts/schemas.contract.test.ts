@@ -294,6 +294,12 @@ describe('configuration validation', () => {
     expect(issues(sampleConfig({ trust: { minApproverPermission: 'write', allowSelfApproval: true, forks: { allow: false, allowAuthenticatedProfiles: false } } }))).toEqual([]);
   });
 
+  it('[AUTHZ-009] trust.autoApproveAuthors is off by default and names only write, maintain or admin', () => {
+    expect(RepoConfig.parse(sampleConfig()).trust.autoApproveAuthors).toBeUndefined();
+    for (const level of ['write', 'maintain', 'admin'] as const) expect(issues(sampleConfig({ trust: { autoApproveAuthors: level } }))).toEqual([]);
+    for (const bad of ['read', 'triage', 'none', true, ['octocat']]) expect(issues(sampleConfig({ trust: { autoApproveAuthors: bad as never } })).length, String(bad)).toBeGreaterThan(0);
+  });
+
   it('[STORE-004] refuses audit retention below 90 days', () => {
     expect(issues(sampleConfig({ retention: { auditDays: 30 } })).length).toBeGreaterThan(0);
   });

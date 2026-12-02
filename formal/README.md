@@ -19,7 +19,9 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 
 | Model | `MC.cfg` | Distinct states | `MC_bug.cfg` counterexample |
 |---|---|---|---|
-| approval | pass | 65 | `ApprovalsOnlyForHead` violated |
+| approval | pass | 2,926 | `ApprovalsOnlyForHead` violated |
+| approval (`MC_policy_off.cfg`) | pass | 3,140 | — |
+| approval (`MC_bug_policy_fork.cfg`) | — | — | `PolicyApprovalOnlyTrustedSameRepo` violated |
 | execution | pass | 427,035 | `AtMostOneLive` violated |
 | execution (`MC_bug_edit_stale.cfg`) | — | — | `EditNotStale` violated |
 | execution (`MC_bug_edit_verdict.cfg`) | — | — | `EditKeepsVerdict` violated |
@@ -35,16 +37,16 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 
 ## approval/Approval.tla
 
-Requirements: AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007.
+Requirements: AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007, AUTHZ-009.
 
-- **State:** `head` (current head SHA), `state` (review state for the head), `approvals` (set of ⟨sha, approver⟩), `executed` (SHAs where execution started), `everOk` (history of validly approved SHAs).
-- **Actions:** `Push`, `Approve(u, s)`, `Revoke`, `Start`, `Finish`.
-- **Invariants:** `ExecImpliesApprovedSha`, `ApprovalsOnlyForHead`, `ApproverHadPermission`, `NoExecOnStaleApproval`.
+- **State:** `head` (current head SHA), `state` (review state for the head), `approvals` (set of ⟨sha, approver⟩, the approver a user or `PolicyApprover`), `executed` (SHAs where execution started), `everOk` (history of validly approved SHAs), `forkShas` and `trustedShas` (history: heads from a fork, and heads whose author permission, read live for them, met `trust.autoApproveAuthors`).
+- **Actions:** `Push` (and `Init`, the pull request opening) carry whether the head is a fork and the author's live permission (`ok`, `low`, `unreadable`); with `AutoApprove`, a same-repository head read `ok` is approved by policy in the same atomic step. `Approve(u, s)`, `Revoke`, `Start`, `Finish`.
+- **Invariants:** `ExecImpliesApprovedSha`, `ApprovalsOnlyForHead`, `ApproverHadPermission`, `NoExecOnStaleApproval`, `PolicyApprovalOnlyTrustedSameRepo` (a policy approval is only for a trusted same-repository head), `NoForkExecWithoutMaintainer`.
 - **Liveness:** `ApprovedEventuallyStarts` — a queued review starts, or is sent back by a push or revoke (weak fairness on `Start`).
-- **Bounds:** 3 SHAs, 3 users (2 maintainers, one of them the author), self-approval off.
+- **Bounds:** 3 SHAs, 3 users (2 maintainers, one of them the author), self-approval off; `AutoApprove` on in `MC.cfg`, off in `MC_policy_off.cfg`.
 - **Assumptions:** the permission check is evaluated atomically with recording the approval; one pull request.
 - **Abstraction limits:** permissions do not change over time (a maintainer losing permission after approving is not modelled); SHAs are consecutive integers; approval channels are not distinguished.
-- **Bug variant:** pushes keep old approvals and `Start` skips the re-check.
+- **Bug variants:** `MC_bug.cfg`: pushes keep old approvals and `Start` skips the re-check. `MC_bug_policy_fork.cfg`: the policy approves fork heads.
 
 ## execution/Execution.tla
 

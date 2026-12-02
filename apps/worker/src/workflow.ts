@@ -4,7 +4,7 @@ import { chooseDerived, precaptureProduction } from '@yomorai/engine';
 import { effectiveConfig } from './repo-config.ts';
 import type { GitHubPort } from '@yomorai/core';
 import type { Scenario, YomoraiError } from '@yomorai/schemas';
-import { publishReviewCheck } from './checks.ts';
+import { dashboardUrlOf, publishReviewCheck } from './checks.ts';
 import type { Env } from './env.ts';
 import { clock, githubOf, inputsOf, loggerOf, secretsOf, storeOf } from './platform.ts';
 import type { RepoAgent, ReviewWorkflowParams } from './repo-agent.ts';
@@ -72,7 +72,9 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
      */
     const resolveGithub: ResolveGithub = selftest ? async () => null : () => githubOf(env, installationId);
     const inputs = inputsOf(env);
-    const context: PortsContext = { env, reviewId, repository, installationId, github: resolveGithub, agent, ledger, logger };
+    // GH-007: the links use DASHBOARD_URL, or the origin of the request that started this review.
+    const dashboardUrl = dashboardUrlOf(env.DASHBOARD_URL) ?? event.payload.dashboardUrl ?? null;
+    const context: PortsContext = { env, reviewId, repository, installationId, github: resolveGithub, agent, ledger, logger, dashboardUrl };
     const nonRetryable = (e: YomoraiError) => new NonRetryableError(e.message, e.code);
     const withPorts = <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> => withEnginePorts(context, holder, run, nonRetryable);
     /** Ports for a step that has resolved the client already: no second resolution. */
@@ -176,7 +178,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
           const review = await agent.getReview(reviewId);
           // A finished review was published by the engine. Any other ending is shown as what it is, never as a result (LIFE-007).
           if (review && review.state !== 'succeeded' && review.state !== 'running') {
-            await finishStep(resolveGithub, logger, (github) => publishReviewCheck(github, review, { dashboardUrl: env.DASHBOARD_URL ?? null }));
+            await finishStep(resolveGithub, logger, (github) => publishReviewCheck(github, review, { dashboardUrl }));
           }
         },
       },

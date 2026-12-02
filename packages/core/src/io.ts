@@ -241,6 +241,11 @@ export interface GitHubPort {
   upsertCheckRun(input: CheckRunInput): Promise<number>;
   /** Create or edit the single comment carrying this hidden marker (GH-002). Returns its id. */
   upsertComment(repository: string, prNumber: number, marker: string, body: string): Promise<number>;
+  /**
+   * GH-006: the id of this App's own comment carrying `marker` on the pull request, or null. Only comments this
+   * App wrote count; an implementation that cannot tell omits the method, and nothing is then acted on.
+   */
+  ownCommentId?(repository: string, prNumber: number, marker: string): Promise<number | null>;
   /** Open a pull request that adds files on a new branch. Never touches an existing branch (TESTGEN-004). */
   openPullRequestWithFiles(input: {
     repository: string;

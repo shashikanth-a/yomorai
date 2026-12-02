@@ -45,6 +45,7 @@ import { BATCH_SIZE, chunk, runReviewSteps, type ReviewSteps, type StepRuntime }
 import { BrowserSlots, browserLimitOf, launchIntervalOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
+import { dashboardUrlOf } from '../../apps/worker/src/checks.ts';
 import { parseSelfTestRequest, parseUnifiedDiff, SELFTEST_OWNER, selfTestReviewStatus, SelfTestError, startSelfTestReview, type SelfTestDeps } from '../../apps/worker/src/selftest-review.ts';
 import type { StartOptions } from '../../apps/worker/src/repo-core.ts';
 import { sha } from '../../packages/core/src/testing.ts';
@@ -417,7 +418,11 @@ describe('worker: webhook intake', () => {
     await opened(w);
     expect(w.github.checkRuns.every((c) => c.headSha === sha(1))).toBe(true);
     expect(w.github.checkRuns.flatMap((c) => c.history.map((h) => h.conclusion))).toEqual(['action_required']);
-    expect(w.github.commentsOn(REPO, 7)).toEqual([]);
+    // GH-006: the only comment says the review waits; it carries no result.
+    const comments = w.github.commentsOn(REPO, 7);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]!.body).toContain('Waiting for approval');
+    expect(comments[0]!.body).not.toContain('### Findings');
   });
 
   it('[LIFE-004] a duplicate delivery creates one review and one check, and an older event starts nothing', async () => {
@@ -803,7 +808,12 @@ describe('worker: running a review', () => {
     expect(checksOn(w, sha(1))[0]).toMatchObject({ status: 'completed', conclusion: 'neutral', title: 'Replaced by a newer commit' });
     expect(checksOn(w, sha(2))[0]).toMatchObject({ conclusion: 'action_required' });
     expect(w.github.checkRuns.flatMap((c) => c.history).some((h) => h.conclusion === 'success' || h.conclusion === 'failure')).toBe(false);
-    expect(w.github.commentsOn(REPO, 7).filter((c) => c.authorIsBot)).toEqual([]);
+    // The one comment (GH-006) now says the new commit waits; no result was posted for either commit.
+    const comments = w.github.commentsOn(REPO, 7).filter((c) => c.authorIsBot);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]!.body).toContain('Waiting for approval');
+    expect(comments[0]!.body).toContain(sha(2));
+    expect(comments[0]!.body).not.toContain('### Findings');
     expect(await w.store.getReport(review.id)).toBeNull();
     const actions = (await w.audit()).map((r) => r.action);
     expect(actions).not.toContain('result_published');
@@ -1445,5 +1455,143 @@ describe('worker: wide fan-out', () => {
         .map(([, n]) => n),
     ).toEqual(Array.from({ length: 12 }, () => 1));
     expect(peak).toBe(12);
+  });
+});
+
+describe('worker: trusted authors and the approval comment (AUTHZ-009, GH-006, GH-007)', () => {
+  const trust = (setting: string) => w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG + 'trust: { autoApproveAuthors: ' + setting + ' }\n' });
+  const botComments = () => w.github.commentsOn(REPO, 7).filter((c) => c.authorIsBot && c.body.includes('<!-- yomorai:review -->'));
+  /** The `issue_comment` `edited` delivery GitHub sends when `sender` changes the App's comment from `from` to `to`. */
+  const edited = (sender: string, commentId: number, from: string, to: string, senderType = 'User') => ({
+    action: 'edited',
+    installation,
+    repository,
+    sender: { login: sender, type: senderType },
+    issue: { number: 7, pull_request: {} },
+    comment: { id: commentId, body: to, user: { login: 'yomorai[bot]', type: 'Bot' } },
+    changes: { body: { from } },
+  });
+  const tick = (body: string) => body.replace('- [ ] Approve', '- [x] Approve');
+
+  it("[AUTHZ-009] the maintainer's own pull request from a branch of the repository starts without a comment, approved by policy for its SHA", async () => {
+    trust('write');
+    const review = await opened(w);
+    expect(review).toMatchObject({ state: 'running', approval: { channel: 'policy', approver: 'dev-ada', permission: 'write', headSha: sha(1) } });
+    expect(w.workflows).toEqual([review.id]);
+    expect(w.github.calls).toContain('getPermission');
+    expect((await w.audit()).find((r) => r.action === 'approval_granted')).toMatchObject({
+      actor: { type: 'system', id: 'trust_policy' },
+      target: { repository: REPO, prNumber: 7, sha: sha(1), reviewId: review.id },
+      reason: 'policy:autoApproveAuthors=write;author=dev-ada;permission=write',
+    });
+    expect(checksOn(w, sha(1))[0]).toMatchObject({ status: 'in_progress' });
+    // A new commit: the permission is read again and the new SHA gets its own approval by policy.
+    const second = await opened(w, 2);
+    expect(second).toMatchObject({ state: 'running', approval: { channel: 'policy', headSha: sha(2) } });
+    expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'superseded' });
+    expect(w.workflows).toEqual([review.id, second.id]);
+  });
+
+  it('[AUTHZ-009] a fork, a permission below the setting and an unreadable permission all wait for a maintainer', async () => {
+    trust('write');
+    w.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), author: 'dev-ada', updatedAtMs: updated + 500 });
+    const fork = await w.deliver('pull_request', prPayload('opened', 1, { head: { sha: sha(1), repo: { id: 99, full_name: 'stranger/shop' } } }));
+    expect(await w.agent.getReview(fork.body.reviewId!)).toMatchObject({ state: 'pending_approval', approval: null, isFork: true });
+
+    w.github.setPermission(REPO, 'dev-ada', 'read');
+    const low = await opened(w, 2);
+    expect(low).toMatchObject({ state: 'pending_approval', approval: null });
+
+    w.github.setPermission(REPO, 'dev-ada', 'write');
+    w.github.getPermission = async () => {
+      throw new YomoraiError('provider_unavailable', 'GitHub is not answering', { retryable: true });
+    };
+    const unreadable = await opened(w, 3);
+    expect(unreadable).toMatchObject({ state: 'pending_approval', approval: null });
+    expect(w.workflows).toEqual([]);
+    expect((await w.audit()).some((r) => r.action === 'approval_granted')).toBe(false);
+  });
+
+  it('[GH-006, GH-007] a waiting review is shown in the one comment with the SHA, the dashboard Approve link and the command; approved, the same comment says it runs', async () => {
+    const review = await opened(w);
+    let comments = botComments();
+    expect(comments).toHaveLength(1);
+    const body = comments[0]!.body;
+    expect(body).toContain('Waiting for approval');
+    expect(body).toContain(sha(1));
+    expect(body).toContain('[Approve in the dashboard](https://yomorai.example.com/acme/shop/reviews/' + review.id + ')');
+    expect(body).toContain('/yomorai approve ' + sha(1).slice(0, 7));
+    expect(body).toContain('- [ ] Approve and run the review of');
+    // The check keeps its approve button.
+    expect(checksOn(w, sha(1))[0]!.actions).toHaveLength(1);
+
+    expect((await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(1)))).body).toMatchObject({ outcome: 'approved_and_started' });
+    comments = botComments();
+    expect(comments).toHaveLength(1);
+    expect(comments[0]!.id).toBe(w.github.commentsOn(REPO, 7).find((c) => c.authorIsBot)!.id);
+    expect(comments[0]!.body).toContain('Review running');
+    expect(comments[0]!.body).toContain('approved by maint\\-mia');
+  });
+
+  it('[GH-006] ticking the checkbox approves as the maintainer who ticked it, through the same checks as the command', async () => {
+    const review = await opened(w);
+    const comment = botComments()[0]!;
+    const res = await w.deliver('issue_comment', edited('maint-mia', comment.id, comment.body, tick(comment.body)));
+    expect(res.body).toMatchObject({ outcome: 'approved_and_started', reviewId: review.id });
+    expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'running', approval: { approver: 'maint-mia', permission: 'maintain', channel: 'comment', headSha: sha(1) } });
+    expect(w.workflows).toEqual([review.id]);
+    expect(botComments()).toHaveLength(1);
+    expect(botComments()[0]!.body).toContain('Review running');
+  });
+
+  it('[GH-006] a tick by someone without permission is refused, explained and unticked; the author cannot tick their own', async () => {
+    const review = await opened(w);
+    const comment = { ...botComments()[0]! };
+    // GitHub stores the ticked box before it sends the event.
+    w.github.commentsOn(REPO, 7).find((c) => c.id === comment.id)!.body = tick(comment.body);
+    const res = await w.deliver('issue_comment', edited('triage-tom', comment.id, comment.body, tick(comment.body)));
+    expect(res.body).toMatchObject({ outcome: 'denied', reason: 'insufficient_permission' });
+    expect(await w.agent.getReview(review.id)).toMatchObject({ state: 'pending_approval', approval: null });
+    expect(botComments()[0]!.body).toContain('- [ ] Approve and run the review of');
+    expect(w.github.commentsOn(REPO, 7).at(-1)!.body).toContain('Yomorai did not act on the last command from triage\\-tom');
+    w.github.setPermission(REPO, 'dev-ada', 'admin');
+    expect((await w.deliver('issue_comment', edited('dev-ada', comment.id, comment.body, tick(comment.body)))).body).toMatchObject({ outcome: 'denied', reason: 'self_approval_not_allowed' });
+    expect(w.workflows).toEqual([]);
+  });
+
+  it('[GH-006] a tick for a superseded SHA, an edit by the App, and a look-alike comment are ignored', async () => {
+    await opened(w);
+    const old = botComments()[0]!.body;
+    const second = await opened(w, 2);
+    const comment = botComments()[0]!;
+    // The box of the first commit, ticked after the push.
+    expect((await w.deliver('issue_comment', edited('maint-mia', comment.id, old, tick(old)))).body).toMatchObject({ outcome: 'ignored', reason: 'sha_not_head' });
+    // The App's own edit.
+    expect((await w.deliver('issue_comment', edited('yomorai[bot]', comment.id, comment.body, tick(comment.body), 'Bot'))).body).toMatchObject({ outcome: 'ignored', reason: 'edit_by_bot' });
+    // Another bot's comment with the same checkbox.
+    expect((await w.deliver('issue_comment', edited('maint-mia', comment.id + 1000, comment.body, tick(comment.body)))).body).toMatchObject({ outcome: 'ignored', reason: 'not_own_comment' });
+    expect(await w.agent.getReview(second.id)).toMatchObject({ state: 'pending_approval', approval: null });
+    expect(w.workflows).toEqual([]);
+  });
+
+  it('[GH-007] with no DASHBOARD_URL the links use the origin the deployment was reached at, and the workflow is given it', async () => {
+    expect(dashboardUrlOf('', 'https://yomorai.example.workers.dev/webhooks/github')).toBe('https://yomorai.example.workers.dev');
+    expect(dashboardUrlOf(undefined, 'https://yomorai.example.workers.dev/api/reviews')).toBe('https://yomorai.example.workers.dev');
+    expect(dashboardUrlOf('https://dash.example.com', 'https://yomorai.example.workers.dev/x')).toBe('https://dash.example.com');
+    expect(dashboardUrlOf('', null)).toBeNull();
+    w.ctx.dashboardUrl = dashboardUrlOf('', 'https://yomorai.example.workers.dev/webhooks/github');
+    const starts: (StartOptions | undefined)[] = [];
+    const startExecution = w.agent.startExecution.bind(w.agent);
+    w.agent.startExecution = (id, options) => {
+      starts.push(options);
+      return startExecution(id, options);
+    };
+    const base = w.ctx.agent;
+    w.ctx.agent = (r) => ({ ...base(r), startExecution: (id, options) => w.agent.startExecution(id, options) });
+    const review = await opened(w);
+    expect(botComments()[0]!.body).toContain('(https://yomorai.example.workers.dev/acme/shop/reviews/' + review.id + ')');
+    expect(checksOn(w, sha(1))[0]!.detailsUrl).toBe('https://yomorai.example.workers.dev/acme/shop/reviews/' + review.id);
+    await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(1)));
+    expect(starts).toEqual([{ dashboardUrl: 'https://yomorai.example.workers.dev' }]);
   });
 });
