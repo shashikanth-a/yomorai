@@ -51,6 +51,59 @@ export function originPatternHost(v: string): string | null {
 export const isOriginPattern = (v: string): boolean => originPatternHost(v) !== null;
 
 /**
+ * DEPLOY-007: hosting domains on which anyone can publish a site under a label of their own. A pattern directly
+ * on one of them (`https://*.pages.dev`) would admit every customer's site, so it is refused; a project's own
+ * subdomain (`https://*.shop.pages.dev`) is accepted. Not the Public Suffix List: this is the providers a preview
+ * is commonly hosted on. Add a provider here when its previews are configured as patterns.
+ */
+export const SHARED_HOSTING_SUFFIXES: readonly string[] = [
+  'pages.dev',
+  'workers.dev',
+  'vercel.app',
+  'now.sh',
+  'netlify.app',
+  'netlify.com',
+  'github.io',
+  'gitlab.io',
+  'web.app',
+  'firebaseapp.com',
+  'onrender.com',
+  'fly.dev',
+  'herokuapp.com',
+  'azurestaticapps.net',
+  'azurewebsites.net',
+  'amplifyapp.com',
+  'surge.sh',
+  'ngrok.app',
+  'ngrok-free.app',
+  'ngrok.io',
+  'trycloudflare.com',
+  'railway.app',
+  'up.railway.app',
+  'deno.dev',
+  'glitch.me',
+  'replit.app',
+  'appspot.com',
+  'cloudfront.net',
+  'amazonaws.com',
+];
+
+/** Second-level labels that registries use under a country code (`co.uk`, `com.au`, `ac.jp`). */
+const COUNTRY_SECOND_LEVEL = new Set(['ac', 'co', 'com', 'edu', 'go', 'gob', 'gov', 'ltd', 'ne', 'net', 'nic', 'or', 'org', 'plc', 'sch']);
+
+/**
+ * DEPLOY-007: why a pattern's host is too broad to allowlist, or null. Refused: a shared hosting domain itself,
+ * and a two-label registry suffix under a country code (`co.uk`, `com.au`). Without the full Public Suffix List
+ * other public suffixes are not recognised; a pattern still matches only one label below its host.
+ */
+export function sharedPatternHost(host: string): string | null {
+  if (SHARED_HOSTING_SUFFIXES.includes(host)) return host + ' is a shared hosting domain: anyone can publish a site under it';
+  const labels = host.split('.');
+  if (labels.length === 2 && COUNTRY_SECOND_LEVEL.has(labels[0]!) && /^[a-z]{2}$/.test(labels[1]!)) return host + ' is a public registry suffix';
+  return null;
+}
+
+/**
  * DEPLOY-007: whether the origin `origin` is allowed by the allowlist entry `entry`. An exact entry allows that
  * origin only. A pattern `https://*.<host>` allows `https://<label>.<host>` for exactly one DNS label: not
  * `<host>` itself, not a deeper name, not another port or scheme, and not a host that merely ends in `<host>`.
@@ -59,6 +112,8 @@ export function originMatches(origin: string, entry: string): boolean {
   if (!isExactOrigin(origin)) return false;
   const host = originPatternHost(entry);
   if (host === null) return origin === entry;
+  // Configuration refuses such a pattern; it never matches either, wherever the list came from.
+  if (sharedPatternHost(host) !== null) return false;
   const u = new URL(origin);
   if (u.protocol !== 'https:' || u.port !== '') return false;
   const suffix = '.' + host;

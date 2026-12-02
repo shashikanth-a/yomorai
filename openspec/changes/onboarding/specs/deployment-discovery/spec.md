@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Preview origin patterns
-ID DEPLOY-007 (critical). A preview origin in the allowlist MAY be `https://*.<host>`, where `*` matches exactly one DNS label (no dot) and `<host>` has at least two labels. A discovered preview URL SHALL be accepted only if its origin equals an exact allowlisted origin or matches a pattern, and only if it is bound to the head SHA (DEPLOY-002). Production origins SHALL be exact; a pattern in production SHALL be a configuration error.
+ID DEPLOY-007 (critical). A preview origin in the allowlist MAY be `https://*.<host>`, where `*` matches exactly one DNS label (no dot) and `<host>` has at least two labels. A discovered preview URL SHALL be accepted only if its origin equals an exact allowlisted origin or matches a pattern, and only if it is bound to the head SHA (DEPLOY-002). Production origins SHALL be exact; a pattern in production SHALL be a configuration error. A pattern whose `<host>` is a shared hosting domain on which anyone can publish (such as `pages.dev`, `vercel.app`, `github.io`), or a two-label registry suffix under a country code (such as `co.uk`), SHALL be a configuration error, and SHALL match nothing.
 
 #### Scenario: A Cloudflare Pages deployment
 - **WHEN** preview origins list `https://*.shop.pages.dev` and Pages reports `https://3f2a1b9c.shop.pages.dev` built from the head SHA
@@ -12,6 +12,10 @@ ID DEPLOY-007 (critical). A preview origin in the allowlist MAY be `https://*.<h
 #### Scenario: Deeper or foreign hosts
 - **WHEN** a discovered URL is `https://a.b.shop.pages.dev`, `https://shop.pages.dev.evil.example` or `https://evilshop.pages.dev`
 - **THEN** it is refused as `origin_not_allowed`
+
+#### Scenario: A pattern on a shared hosting domain
+- **WHEN** preview origins list `https://*.pages.dev`
+- **THEN** the configuration is rejected with the field named and the advice to use `https://*.<project>.pages.dev`
 
 #### Scenario: A pattern in production
 - **WHEN** a production origin is a pattern

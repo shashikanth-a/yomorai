@@ -46,11 +46,12 @@ configuration without `--force` (exit 2).
   `wrangler.json[c]`). The configuration then has `cloudflare-pages` discovery
   for that project and the preview origin `https://*.<project>.pages.dev`.
   `wrangler pages project list --json`, when Wrangler is installed and signed
-  in, gives the project's real `pages.dev` host and its custom domains, which
+  in and answers within 20 seconds, gives the project's real `pages.dev` host and its custom domains, which
   become the production origins (the `pages.dev` host when there is none).
   The account id comes from the Wrangler configuration or
   `CLOUDFLARE_ACCOUNT_ID`. The Worker needs the secret `CLOUDFLARE_API_TOKEN`
-  for Pages discovery.
+  for Pages discovery. A preview pattern directly on a shared hosting domain
+  (`https://*.pages.dev`) is refused; the project's own subdomain is used.
 - **Anything not detected** stays a placeholder marked `# EDIT`
   (`https://app.example.com`, `EDIT-your-cloudflare-account-id`); `doctor`
   warns while one is left.

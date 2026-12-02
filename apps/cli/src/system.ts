@@ -29,10 +29,24 @@ export const capturingRunner =
       const child = spawn(command, args, { cwd: opts.cwd, env: io.env as NodeJS.ProcessEnv, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '';
       let stderr = '';
+      let timedOut = false;
+      const timer =
+        opts.timeoutMs === undefined
+          ? null
+          : setTimeout(() => {
+              timedOut = true;
+              child.kill('SIGKILL');
+            }, opts.timeoutMs);
       child.stdout.on('data', (d: Buffer) => (stdout += d.toString()));
       child.stderr.on('data', (d: Buffer) => (stderr += d.toString()));
-      child.on('error', (error) => resolve({ code: 127, stdout, stderr: error.message }));
-      child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+      child.on('error', (error) => {
+        if (timer) clearTimeout(timer);
+        resolve({ code: 127, stdout, stderr: error.message });
+      });
+      child.on('close', (code) => {
+        if (timer) clearTimeout(timer);
+        resolve(timedOut ? { code: 124, stdout, stderr: 'timed out after ' + opts.timeoutMs + ' ms' } : { code: code ?? 1, stdout, stderr });
+      });
     });
 
 /** Asks on the terminal. Without a terminal the answer is no: nothing is created unattended. */

@@ -35,6 +35,8 @@ const CONFIG = [
   '  preview:',
   '    origins: ["https://preview.example.com"]',
   '    discovery: [{ type: static, url: "https://preview.example.com" }]',
+  // DEPLOY-008: a deployment refuses a static preview it cannot bind to the head commit.
+  '    readiness: { buildIdPath: /build-id }',
   'routes: { discover: [], include: [{ path: /, critical: true }] }',
   'defaultViewports: [desktop-1440]',
   '',
@@ -55,13 +57,13 @@ interface World {
   audit(): Promise<AuditRecord[]>;
 }
 
-async function world(secret = SECRET): Promise<World> {
+async function world(secret = SECRET, config = CONFIG): Promise<World> {
   const driver = nodeSqliteDriver(':memory:');
   const clock = new ManualClock();
   const store = new SqlMetadataStore(driver, { clock });
   await store.migrate();
   const github = new FakeGitHub().setRepository(REPO, { isOrgRepo: true, defaultBranch: 'main' });
-  github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG });
+  github.setFiles(REPO, 'main', { 'yomorai.config.yaml': config });
   for (const [user, permission] of [
     ['maint-mia', 'maintain'],
     ['triage-tom', 'triage'],
@@ -311,5 +313,25 @@ describe('webhook intake under attack', () => {
     ]);
     expect((await w.audit()).some((r) => r.action === 'approval_granted' || r.action === 'execution_started')).toBe(false);
     expect(await w.store.verifyAudit()).toMatchObject({ ok: true });
+  });
+});
+
+describe('a configuration the deployment cannot run', () => {
+  it('[DEPLOY-008] a pull request under a static preview without buildIdPath gets a failing check naming the fix at once, with no review, approval or workflow', async () => {
+    const blind = await world(SECRET, CONFIG.replace('    readiness: { buildIdPath: /build-id }\n', ''));
+    blind.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), updatedAtMs: updated + 500 });
+    const opened = await blind.signed('pull_request', prBody('opened', 1), 'delivery-blind-1');
+    expect(opened.body).toMatchObject({ ok: true, outcome: 'invalid_config', reason: 'environments.preview.discovery.0' });
+    const check = blind.github.checkRuns.find((c) => c.headSha === sha(1))!;
+    expect(check).toMatchObject({ name: 'Yomorai', status: 'completed', conclusion: 'failure', title: 'Configuration cannot verify the preview' });
+    expect(check.summary).toContain('readiness.buildIdPath');
+    expect(check.summary).toContain('environments.preview.discovery.0');
+    expect(await blind.core.listReviews()).toEqual([]);
+    expect(blind.workflows).toEqual([]);
+    // The next commit is reported the same way, on its own head.
+    blind.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(2), baseSha: sha(0), updatedAtMs: updated + 1500 });
+    expect((await blind.signed('pull_request', prBody('synchronize', 2), 'delivery-blind-2')).body).toMatchObject({ outcome: 'invalid_config' });
+    expect(blind.github.checkRuns.filter((c) => c.headSha === sha(2) && c.conclusion === 'failure')).toHaveLength(1);
+    expect(await blind.core.listReviews()).toEqual([]);
   });
 });

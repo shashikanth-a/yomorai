@@ -11,7 +11,9 @@ import { DeployValues, hostedConfigIssues } from '@yomorai/schemas';
 import { classesAfter, deployConfigDrift, generateDeployConfig } from '../../apps/cli/src/deploy-config.ts';
 import { ACCOUNT_ID_PLACEHOLDER } from '../../apps/cli/src/commands/init.ts';
 import type { CommandResult } from '../../apps/cli/src/io.ts';
+import { detectPagesProject } from '../../apps/cli/src/detect.ts';
 import { runLocalReview } from '../../apps/cli/src/local.ts';
+import { capturingRunner } from '../../apps/cli/src/system.ts';
 import { runCli } from '../../apps/cli/src/program.ts';
 import { parseJsonc } from '../../apps/cli/src/worker-config.ts';
 
@@ -107,7 +109,7 @@ describe('init detects the project (CLI-008)', () => {
     expect(text).toContain('# EDIT: your Cloudflare account id');
     expect(text).toContain('# EDIT: the origins a review may visit in production');
     expect(text).toContain('# EDIT if needed: field-notes.pages.dev is assumed from the project name');
-    expect(r.stderr).toContain('Production origin not detected: `wrangler pages project list` did not run');
+    expect(r.stderr).toContain('Production origin not detected: Wrangler is not signed in (`wrangler login`)');
     expect(r.stderr).toContain('Cloudflare account id not detected');
     expect(JSON.parse(r.stdout)).toMatchObject({ detected: { pagesProject: { value: 'field-notes', from: 'wrangler.toml (pages_build_output_dir)' }, accountId: null, production: null } });
 
@@ -133,6 +135,24 @@ describe('init detects the project (CLI-008)', () => {
     expect(r.stdout).toContain('No Cloudflare Pages project was detected');
     expect(wrangler.calls).toEqual([]);
   });
+});
+
+describe('init asks Wrangler for the domains with a deadline (CLI-008)', () => {
+  it('[CLI-008] a Wrangler that does not answer in time, or is not signed in, leaves the domains not detected and says why', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'yomorai-init-wrangler-'));
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { deploy: 'wrangler pages deploy dist --project-name shop' } }));
+    const hanging = await detectPagesProject({ dir, env: {}, run: () => new Promise(() => {}), timeoutMs: 50 });
+    expect(hanging).toMatchObject({ project: { value: 'shop' }, production: null, subdomain: null, domainsUnavailable: '`wrangler pages project list` did not answer within 0 s' });
+    const signedOut = await detectPagesProject({
+      dir,
+      env: {},
+      run: async () => ({ code: 1, stdout: '', stderr: "In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN environment variable for wrangler to work." }),
+    });
+    expect(signedOut!.domainsUnavailable).toContain('Wrangler is not signed in (`wrangler login`)');
+    // The runner itself stops a program at the deadline.
+    const slow = await capturingRunner({ env: process.env })(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { cwd: dir, timeoutMs: 200 });
+    expect(slow).toMatchObject({ code: 124, stderr: 'timed out after 200 ms' });
+  }, 20_000);
 });
 
 describe('init --cloudflare generates the secrets (CLI-009)', () => {

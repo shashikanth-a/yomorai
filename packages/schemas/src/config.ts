@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Id, isOriginPattern, Origin, OriginEntry, originAllowed, Permission, Severity } from './common.ts';
+import { Id, isOriginPattern, Origin, OriginEntry, originAllowed, originPatternHost, Permission, Severity, sharedPatternHost } from './common.ts';
 import { ScenarioStep, ViewportProfile, BUILTIN_VIEWPORTS } from './scenario.ts';
 import { DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor } from './models.ts';
 
@@ -405,6 +405,12 @@ export const RepoConfig = z
           `production origins must be exact; the pattern ${o} is allowed for preview only. List each production origin, e.g. https://www.example.com`,
         ),
     );
+    // DEPLOY-007: a pattern on a shared hosting domain would admit every other customer's site.
+    cfg.environments.preview.origins.forEach((o, i) => {
+      const host = originPatternHost(o);
+      const why = host === null ? null : sharedPatternHost(host);
+      if (why !== null) issue(['environments', 'preview', 'origins', i], `the pattern ${o} is too broad: ${why}. Use your project's own subdomain, https://*.<project>.${host}`);
+    });
     for (const env of ['production', 'preview'] as const) {
       cfg.environments[env].discovery.forEach((d, i) => {
         if (d.type === 'static' && !originAllowed(new URL(d.url).origin, cfg.environments[env].origins)) {

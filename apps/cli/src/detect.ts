@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isExactOrigin } from '@yomorai/schemas';
-import type { CommandRunner } from './io.ts';
+import type { CommandResult, CommandRunner } from './io.ts';
 import { parseJsonc } from './worker-config.ts';
 
 /** A detected value and where it was read, so `init` can say both. */
@@ -135,8 +135,11 @@ export function parseProjectList(stdout: string, project: string): string[] | nu
     .filter((d) => d.length > 0 && isExactOrigin('https://' + d));
 }
 
+/** How long `init` waits for Wrangler to list the Pages projects before treating the domains as not detected. */
+export const WRANGLER_TIMEOUT_MS = 20_000;
+
 /** CLI-008: the Cloudflare Pages project in `dir`, or null when there is none. */
-export async function detectPagesProject(input: { dir: string; env: Record<string, string | undefined>; run: CommandRunner }): Promise<PagesProject | null> {
+export async function detectPagesProject(input: { dir: string; env: Record<string, string | undefined>; run: CommandRunner; timeoutMs?: number }): Promise<PagesProject | null> {
   const wrangler = fromWranglerConfig(input.dir);
   const project = fromPackageJson(input.dir) ?? wrangler?.project ?? null;
   if (!project) return null;
@@ -145,13 +148,25 @@ export async function detectPagesProject(input: { dir: string; env: Record<strin
   const accountId = configured ?? (envAccount && ACCOUNT_ID.test(envAccount) ? { value: envAccount, from: 'CLOUDFLARE_ACCOUNT_ID' } : null);
 
   const result: PagesProject = { project, accountId, subdomain: null, production: null, domainsUnavailable: null };
-  const listed = await input.run('wrangler', ['pages', 'project', 'list', '--json'], { cwd: input.dir }).catch((error: unknown) => ({
-    code: 127,
-    stdout: '',
-    stderr: error instanceof Error ? error.message : String(error),
-  }));
+  const timeoutMs = input.timeoutMs ?? WRANGLER_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The runner stops the program at the deadline; the race also covers a runner that does not.
+  const deadline = new Promise<CommandResult>((resolve) => {
+    timer = setTimeout(() => resolve({ code: 124, stdout: '', stderr: 'timed out' }), timeoutMs);
+  });
+  const listed = await Promise.race([
+    input
+      .run('wrangler', ['pages', 'project', 'list', '--json'], { cwd: input.dir, timeoutMs })
+      .catch((error: unknown): CommandResult => ({ code: 127, stdout: '', stderr: error instanceof Error ? error.message : String(error) })),
+    deadline,
+  ]).finally(() => clearTimeout(timer));
   if (listed.code !== 0) {
-    result.domainsUnavailable = '`wrangler pages project list` did not run (exit ' + listed.code + '; is Wrangler installed and signed in?)';
+    result.domainsUnavailable =
+      listed.code === 124
+        ? '`wrangler pages project list` did not answer within ' + Math.round(timeoutMs / 1000) + ' s'
+        : /not (logged|signed) in|authenticat|wrangler login|CLOUDFLARE_API_TOKEN/i.test(listed.stderr + listed.stdout)
+          ? 'Wrangler is not signed in (`wrangler login`), so `wrangler pages project list` could not run'
+          : '`wrangler pages project list` did not run (exit ' + listed.code + '; is Wrangler installed and signed in?)';
     return result;
   }
   const domains = parseProjectList(listed.stdout, project.value);

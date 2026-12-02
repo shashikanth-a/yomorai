@@ -24,6 +24,7 @@ import {
   concreteOrigins,
   hostedConfigIssues,
   originMatches,
+  SHARED_HOSTING_SUFFIXES,
 } from '@yomorai/schemas';
 import { HASH_1, SHA_A, SHA_B, sampleConfig, sampleMetadata, sampleObservation, sampleTarget } from '../../packages/schemas/src/testing.ts';
 
@@ -310,6 +311,48 @@ describe('configuration validation', () => {
         bad,
       ).toBe(true);
     }
+  });
+
+  it('[DEPLOY-007] rejects a pattern on a shared hosting domain, naming the field and the project subdomain to use', () => {
+    for (const suffix of [
+      'pages.dev',
+      'workers.dev',
+      'vercel.app',
+      'netlify.app',
+      'github.io',
+      'web.app',
+      'firebaseapp.com',
+      'onrender.com',
+      'fly.dev',
+      'herokuapp.com',
+      'azurestaticapps.net',
+      'amplifyapp.com',
+      'surge.sh',
+      'ngrok.app',
+      'ngrok-free.app',
+      'trycloudflare.com',
+    ]) {
+      expect(SHARED_HOSTING_SUFFIXES, suffix).toContain(suffix);
+      const cfg = sampleConfig();
+      cfg.environments.preview.origins = ['https://preview.example.com', 'https://*.' + suffix];
+      expect(issues(cfg), suffix).toEqual([
+        `environments.preview.origins.1: the pattern https://*.${suffix} is too broad: ${suffix} is a shared hosting domain: anyone can publish a site under it. Use your project's own subdomain, https://*.<project>.${suffix}`,
+      ]);
+      // Matching refuses it too, so a list that skipped validation cannot admit another customer's site.
+      expect(originMatches('https://evil.' + suffix, 'https://*.' + suffix), suffix).toBe(false);
+      cfg.environments.preview.origins = ['https://*.shop.' + suffix];
+      expect(issues(cfg), suffix).toEqual([]);
+      expect(originMatches('https://3f2a1b9c.shop.' + suffix, 'https://*.shop.' + suffix)).toBe(true);
+    }
+    // Registry suffixes under a country code; an ordinary two-label domain stays allowed.
+    for (const host of ['co.uk', 'com.au', 'ac.jp', 'org.br']) {
+      const cfg = sampleConfig();
+      cfg.environments.preview.origins = ['https://*.' + host];
+      expect(issues(cfg)[0], host).toContain('is a public registry suffix');
+    }
+    const own = sampleConfig();
+    own.environments.preview.origins = ['https://*.example.com', 'https://*.acme.co'];
+    expect(issues(own)).toEqual([]);
   });
 
   it('[DEPLOY-007] rejects a pattern among the production origins, naming the field', () => {

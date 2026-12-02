@@ -12,7 +12,8 @@ export interface CommandResult {
 }
 
 /** Runs an external program (only `init --cloudflare` uses one). Tests pass a fake. */
-export type CommandRunner = (command: string, args: string[], opts: { cwd: string; input?: string }) => Promise<CommandResult>;
+/** `timeoutMs`: stop the program after this long (exit code 124); honoured by the capturing runner. */
+export type CommandRunner = (command: string, args: string[], opts: { cwd: string; input?: string; timeoutMs?: number }) => Promise<CommandResult>;
 
 export interface Io {
   stdout: Writer;
