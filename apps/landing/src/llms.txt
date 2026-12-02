@@ -4,6 +4,8 @@
 
 Site: https://yomorai.com · Source: https://github.com/shashikanth-a/yomorai · npm: https://www.npmjs.com/package/yomorai · MCP Registry: `io.github.shashikanth-a/yomorai`
 
+Setting up Yomorai in a project as a coding agent: follow https://yomorai.com/agent-setup.md
+
 Tutorial, from a first review to every pull request: https://yomorai.com/tutorial/ (source: https://github.com/shashikanth-a/yomorai/blob/main/docs/tutorial.md)
 
 ## Install

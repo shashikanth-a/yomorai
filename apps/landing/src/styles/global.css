@@ -590,6 +590,34 @@ html[data-mode='stills'] .boundary-stage .poster { opacity: 1; }
 .qs p { font-size: 15.5px; line-height: 1.55; color: var(--muted); max-width: 70ch; padding-bottom: 12px; }
 @media (max-width: 1099px) { .term, .start-say { grid-column: 1 / -1; } .doors { grid-template-columns: 1fr; } .faq h2, .qs { grid-column: 1 / -1; } .faq h2 { margin-bottom: 18px; } }
 
+/* ---- Install: one panel per kind of user (tabs with JavaScript, all panels in order without it) */
+.install { grid-column: 1 / -1; display: grid; gap: 28px; }
+.install-tabs { display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--rule-2); padding-bottom: 14px; }
+.install-tabs [role='tab'] { height: 36px; padding: 0 16px; border: 1px solid var(--rule-2); border-radius: 999px; font-size: 14px; color: var(--muted); }
+.install-tabs [role='tab']:hover { color: var(--bone); border-color: var(--bone-muted); }
+.install-tabs [role='tab'][aria-selected='true'] { color: var(--night); background: var(--bone); border-color: var(--bone); }
+.install-tabs [role='tab']:focus-visible { outline: 2px solid var(--bone); outline-offset: 3px; }
+.install-panel { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); row-gap: 20px; align-items: start; }
+.install-tabs[hidden], .install-panel[hidden] { display: none; }
+.install-panel > .term { grid-column: 1 / span 7; }
+.install-panel > .install-side { grid-column: 9 / -1; grid-row: 2 / span 2; display: grid; gap: 14px; font-size: 15px; line-height: 1.55; color: var(--muted); }
+.install-panel > .doors { grid-column: 1 / -1; }
+.install-side b { color: var(--bone); font-weight: 500; }
+.install-side .term { grid-column: auto; }
+.install-side .term ol { padding: 10px 12px; }
+.install-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.install-h { grid-column: 1 / -1; grid-row: 1; font-family: var(--serif); font-weight: 400; font-size: 30px; line-height: 1.05; }
+[data-install-tabs] .install-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.term li.prompt code { white-space: normal; }
+.term li.prompt code::before { content: '> '; color: var(--intended); }
+@media (max-width: 1099px) { .install-panel > .term, .install-panel > .install-side { grid-column: 1 / -1; grid-row: auto; } }
+
+/* The setup prompt under the hero's buttons: one line, the whole prompt copied. */
+.agent-chip { display: flex; align-items: center; gap: 12px; margin-top: 18px; max-width: 560px; padding: 6px 6px 6px 14px; border: 1px solid var(--rule-2); border-radius: 999px; background: rgba(5, 7, 10, .6); }
+.agent-chip .label { flex: none; font-family: var(--mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.agent-chip code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12.5px; color: var(--bone); }
+@media (max-width: 519px) { .agent-chip .label { display: none; } }
+
 /* ---- Footer */
 .foot { background: #05070A; color: var(--bone); padding: 64px 0 32px; font-size: 14px; border-top: 1px solid var(--rule); }
 .foot .cols { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); row-gap: 32px; }

@@ -14,6 +14,7 @@ export const PUBLISHED: Readonly<Record<string, string>> = {
   'docs/tutorial.md': '/tutorial/',
   'docs/README.md': '/docs/',
   'docs/quick-start.md': '/docs/quick-start/',
+  'docs/agent-setup.md': '/docs/agent-setup/',
   'docs/concepts.md': '/docs/concepts/',
   'docs/cli.md': '/docs/cli/',
   'docs/configuration.md': '/docs/configuration/',
@@ -34,6 +35,7 @@ export const PUBLISHED: Readonly<Record<string, string>> = {
 const LABELS: Readonly<Record<string, string>> = {
   'docs/tutorial.md': 'Tutorial',
   'docs/README.md': 'Overview',
+  'docs/agent-setup.md': 'Agent setup',
   'docs/quick-start.md': 'Sample shop walkthrough',
   'docs/self-hosting.md': 'Self-hosting on Cloudflare',
   'docs/cli.md': 'CLI',

@@ -406,6 +406,70 @@ $('[data-menu-open]')?.addEventListener('click', () => sheet?.showModal());
 $('[data-menu-close]')?.addEventListener('click', () => sheet?.close());
 for (const a of $$('a', sheet ?? undefined)) a.addEventListener('click', () => sheet?.close());
 
+// ---- Install tabs (WAI-ARIA tabs: arrows, Home and End move between them). Without this script every panel shows.
+{
+  const root = $<HTMLElement>('[data-install]');
+  const list = root?.querySelector<HTMLElement>('[role="tablist"]');
+  const tabs = list ? $$<HTMLButtonElement>('[role="tab"]', list) : [];
+  if (root && list && tabs.length) {
+    const panelOf = (t: HTMLButtonElement) => document.getElementById(t.getAttribute('aria-controls') ?? '');
+    const select = (t: HTMLButtonElement, focus: boolean) => {
+      for (const o of tabs) {
+        const on = o === t;
+        o.setAttribute('aria-selected', String(on));
+        o.tabIndex = on ? 0 : -1;
+        const p = panelOf(o);
+        if (p) p.hidden = !on;
+      }
+      if (focus) t.focus();
+    };
+    list.hidden = false;
+    root.setAttribute('data-install-tabs', '');
+    // A link to a panel (#panel-team from "Self-host it") opens its tab.
+    const fromHash = () => tabs.find((t) => '#' + t.getAttribute('aria-controls') === location.hash);
+    select(fromHash() ?? tabs[0]!, false);
+    // A panel is hidden until its tab is chosen, so the browser cannot scroll to it on its own: open it and scroll.
+    const open = (t: HTMLButtonElement) => {
+      select(t, false);
+      document.getElementById(t.getAttribute('aria-controls') ?? '')?.scrollIntoView({ block: 'start' });
+    };
+    addEventListener('hashchange', () => {
+      const t = fromHash();
+      if (t) open(t);
+    });
+    // Clicking a link to the hash already in the address fires no hashchange.
+    document.addEventListener('click', (e) => {
+      const a = (e.target as Element | null)?.closest?.('a[href^="#panel-"]');
+      const t = a && tabs.find((x) => '#' + x.getAttribute('aria-controls') === a.getAttribute('href'));
+      if (t && a.getAttribute('href') === location.hash) {
+        e.preventDefault();
+        open(t);
+      }
+    });
+    if (fromHash()) requestAnimationFrame(() => open(fromHash()!));
+    for (const t of tabs) {
+      t.addEventListener('click', () => select(t, false));
+      t.addEventListener('keydown', (e) => {
+        const i = tabs.indexOf(t);
+        const to =
+          e.key === 'ArrowRight'
+            ? tabs[(i + 1) % tabs.length]
+            : e.key === 'ArrowLeft'
+              ? tabs[(i - 1 + tabs.length) % tabs.length]
+              : e.key === 'Home'
+                ? tabs[0]
+                : e.key === 'End'
+                  ? tabs[tabs.length - 1]
+                  : undefined;
+        if (to) {
+          e.preventDefault();
+          select(to, true);
+        }
+      });
+    }
+  }
+}
+
 // ---- Copy buttons.
 for (const b of $$<HTMLButtonElement>('[data-copy]')) {
   b.addEventListener('click', async () => {
