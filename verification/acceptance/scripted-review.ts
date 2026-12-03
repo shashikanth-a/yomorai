@@ -27,7 +27,7 @@ const node = (id: number, parent: number | null, tag: string, extra: Partial<Dom
   ...extra,
 });
 
-export function scriptedBrowser(opts: { pageError?: boolean } = {}): BrowserProvider & { executions: ExecutionRequest[] } {
+export function scriptedBrowser(opts: { pageError?: boolean; menu?: boolean } = {}): BrowserProvider & { executions: ExecutionRequest[] } {
   const executions: ExecutionRequest[] = [];
   return {
     name: 'scripted',
@@ -40,7 +40,12 @@ export function scriptedBrowser(opts: { pageError?: boolean } = {}): BrowserProv
         title: 'Shop',
         viewport: { width: 1440, height: 900 },
         document: { width: 1440, height: 900 },
-        nodes: [node(0, null, 'body'), node(1, 0, 'p', { text: 'Sale', attrs: { class: 'promo' } }), ...extra],
+        nodes: [
+          node(0, null, 'body'),
+          node(1, 0, 'p', { text: 'Sale', attrs: { class: 'promo' } }),
+          ...(opts.menu ? [node(3, 0, 'button', { interactive: true, role: 'button', name: 'Open menu', text: 'Open menu', attrs: { id: 'menu-toggle', 'data-testid': 'menu-toggle' } })] : []),
+          ...extra,
+        ],
         truncated: false,
       };
       const runtime =
@@ -98,8 +103,14 @@ export async function scriptedReview(opts: {
   /** LIFE-017: trace the review (and send its scores) through these, as a host would. */
   tracer?: Tracer;
   scores?: ScoreExporter | null;
+  /** The pull request's changed files (none by default). */
+  files?: PullRequestInfo['files'];
+  /** The analyses to run (DOM and runtime by default). */
+  categories?: ('dom' | 'runtime' | 'functional' | 'visual' | 'accessibility')[];
+  /** Give the page an "Open menu" button, from which an interaction scenario is derived. */
+  menu?: boolean;
 }) {
-  const browser = scriptedBrowser({ pageError: opts.pageError ?? false });
+  const browser = scriptedBrowser({ pageError: opts.pageError ?? false, menu: opts.menu ?? false });
   const engine = await createLocalEngine({
     repository: 'acme/shop',
     config: opts.config ?? configWith(),
@@ -125,7 +136,7 @@ export async function scriptedReview(opts: {
     headSha: 'b'.repeat(40),
     isFork: false,
     isDraft: false,
-    files: [],
+    files: opts.files ?? [],
   };
   const outcome = await engine.review({
     pr,
@@ -133,7 +144,7 @@ export async function scriptedReview(opts: {
       production: { environment: 'production', url: 'https://app.example.com', provider: 'static', deploymentId: 'p', sha: 'a'.repeat(40), source: 'test', readyAt: null },
       preview: { environment: 'preview', url: 'https://preview.example.com', provider: 'static', deploymentId: 'v', sha: 'b'.repeat(40), source: 'test', readyAt: null },
     },
-    only: { categories: ['dom', 'runtime'] },
+    only: { categories: opts.categories ?? ['dom', 'runtime'] },
   });
   return { engine, outcome, browser };
 }

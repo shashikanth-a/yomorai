@@ -16,3 +16,10 @@ ID SCEN-014. The planner SHALL list a known route as `not_affected` only when it
 #### Scenario: More in-scope routes than the limit
 - **WHEN** a global change reaches 12 routes and the scenario limit is 5
 - **THEN** 5 are planned, the other 7 are omitted by the limit, and the review is partial
+
+### Requirement: Interactions only where the change reaches
+ID SCEN-015. On a page visited only because the change may alter every page (a stylesheet, the shell, configuration, an unplaceable file), the planner SHALL run the visit and SHALL list the scenarios derived from the page's links and controls as not run, with that reason; they run on pages the change reaches, critical pages and configured scenarios' pages.
+
+#### Scenario: A stylesheet change
+- **WHEN** a pull request changes only a stylesheet, `/` is critical and `/terms` is not
+- **THEN** both pages are visited, the menu scenario runs on `/`, and on `/terms` it is listed as not run

@@ -281,4 +281,37 @@ describe('compareVisual: structure and causes', () => {
     expect(r.observations[0]!.completeness).toBe(0.5);
     expect(r.comparable).toBe(false);
   });
+
+  it('[VISUAL-009] margin read differently on an element that did not move or change is not a visible change; colour is', () => {
+    const box: Box = { x: 60, y: 40, width: 200, height: 100 };
+    const block = (styles: Record<string, string>): NodeSpec => ({ tag: 'div', path: 'body>div', attrs: { class: 'sticky' }, box, styles });
+    const shot = png(W, H, [{ box, colour: BLUE }]);
+    // The same box and pixels; only the computed margin differs (a centred element read mid-animation).
+    const centred = (m: string) => block({ 'margin-left': m, 'margin-right': m });
+    const same = run({ production: { png: shot, dom: dom([centred('0px')]) }, preview: { png: shot, dom: dom([centred('60px')]) } });
+    expect(kinds(same)).toEqual([]);
+    // One side only, or a vertical margin (it moves what follows), is reported even without pixels on the element.
+    const oneSide = run({
+      production: { png: shot, dom: dom([block({ 'margin-left': '0px', 'margin-right': '0px' })]) },
+      preview: { png: shot, dom: dom([block({ 'margin-left': '60px', 'margin-right': '0px' })]) },
+    });
+    expect(kinds(oneSide)).toContain('spacing_change');
+    const below = run({ production: { png: shot, dom: dom([block({ 'margin-bottom': '64px' })]) }, preview: { png: shot, dom: dom([block({ 'margin-bottom': '96px' })]) } });
+    expect(kinds(below)).toContain('spacing_change');
+    // Pixels changed on it: the spacing change is reported.
+    const moved = run({
+      production: { png: shot, dom: dom([block({ 'margin-left': '0px' })]) },
+      preview: {
+        png: png(W, H, [
+          { box, colour: BLUE },
+          { box: { x: 70, y: 50, width: 20, height: 20 }, colour: RED },
+        ]),
+        dom: dom([block({ 'margin-left': '60px' })]),
+      },
+    });
+    expect(kinds(moved)).toContain('spacing_change');
+    // A colour change is never held to pixel support.
+    const colour = run({ production: { png: shot, dom: dom([block({ color: 'rgb(0, 0, 0)' })]) }, preview: { png: shot, dom: dom([block({ color: 'rgb(1, 1, 1)' })]) } });
+    expect(kinds(colour)).toContain('colour_change');
+  });
 });

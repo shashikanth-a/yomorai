@@ -86,4 +86,25 @@ describe('the page a difference is on', () => {
       sampleObservation({ id, scenarioId, route: '/', category: 'functional', kind: 'step_failed', selector: null, summary: 'Step 2 failed', facts: {} });
     expect(aggregateObservations([step('x', 'sc-a'), step('y', 'sc-b')])).toHaveLength(2);
   });
+
+  it('[SCEN-014] a page visited only because the change is global runs no interaction scenarios; a critical page still does', async () => {
+    const config = configWith({ routes: { framework: 'none', discover: [], include: [{ path: '/', critical: true }, { path: '/terms' }] } });
+    const { outcome, browser } = await scriptedReview({
+      config,
+      menu: true,
+      categories: ['dom', 'runtime', 'functional'],
+      files: [{ path: 'src/global.css', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-a{}\n+a{color:red}' }],
+    });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    const status = Object.fromEntries(outcome.report!.scenarios.map((sc) => [sc.id, sc.status]));
+    // Both pages are visited; the menu is opened on the critical home page only.
+    expect(status['sc-visit-root-root-desktop-1440']).toBe('compared');
+    expect(status['sc-visit-terms-desktop-1440']).toBe('compared');
+    expect(status['sc-control-root-open-menu-desktop-1440']).toBe('compared');
+    expect(status['sc-control-terms-open-menu-desktop-1440']).toBe('route_not_changed');
+    expect(browser.executions.map((e) => e.scenario.id)).not.toContain('sc-control-terms-open-menu-desktop-1440');
+    const notRun = outcome.report!.scenarios.filter((sc) => sc.route === '/terms' && sc.status === 'route_not_changed');
+    expect(notRun.length).toBeGreaterThan(0);
+    for (const sc of notRun) expect(sc.notes.join(' ')).toContain('visited only because the change may alter every page');
+  });
 });

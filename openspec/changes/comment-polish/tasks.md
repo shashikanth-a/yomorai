@@ -60,3 +60,9 @@
 - [x] 8.2 A page-level structure or accessibility count with identical facts on one page and viewport is merged across scenarios; different facts stay apart (CLASS-022).
 - [x] 8.3 The check summary drops counts and cost; a model that could not be asked is said as such, not as missing evidence (GH-011, MODEL-016).
 - [x] 8.4 Only Workers AI's documented transient codes (3040, 3007, 3008) or no code are tried again (MODEL-016).
+
+## 9. Faster, quieter global changes (SCEN-015, VISUAL-009)
+
+- [x] 9.1 Derived link and control scenarios are listed as not run on pages visited only for a global change (SCEN-015).
+- [x] 9.2 A spacing difference on an unchanged box needs changed pixels on it (VISUAL-009).
+- [x] 9.3 A file named with a possessive ("package.json's") is recognised as the file (GH-011).

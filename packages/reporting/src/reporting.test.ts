@@ -1359,4 +1359,15 @@ describe('model text rewritten only as whole phrases (GH-011)', () => {
     expect(summary).not.toContain('compared in both environments');
     expect(renderComment(report)).toContain('Cost: $0.0292');
   });
+
+  it('[GH-011] a file named with a possessive is the same file: the restated note is dropped', () => {
+    const TOOLING_ENTRY = {
+      area: 'tooling' as const,
+      summary: 'Build tooling: the build script in package.json changes and tools/build-id.mjs is added.',
+      files: ['package.json', 'tools/build-id.mjs'],
+    };
+    expect(repeatsUndescribed("The diff also modifies package.json's build script and adds tools/build-id.mjs, which the title and description do not mention.", [TOOLING_ENTRY])).toBe(true);
+    expect(repeatsUndescribed('The diff also modifies package.json\u2019s build script and adds tools/build-id.mjs, which the description does not mention.', [TOOLING_ENTRY])).toBe(true);
+    expect(repeatsUndescribed("package.json's postinstall now downloads a remote script, which the description does not mention.", [TOOLING_ENTRY])).toBe(false);
+  });
 });

@@ -39,7 +39,7 @@ export const SCENARIO_STATUS_LABELS: Record<ScenarioStatus, string> = {
   skipped_limit: 'Skipped (left out by the scenario limit)',
   not_affected: "Not checked, because this pull request doesn't touch it",
   per_route_limit: 'Not run (beyond the derived scenarios allowed per route)',
-  route_not_changed: "Not run (the pull request does not change this route's own source)",
+  route_not_changed: 'Not run (links and controls are run only on pages the change reaches)',
   failed: 'Did not complete',
   invalid: 'Not run (invalid scenario)',
 };

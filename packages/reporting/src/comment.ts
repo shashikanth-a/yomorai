@@ -878,6 +878,8 @@ const isConstraint = (item: IntentItem): boolean => item.kind === 'must_remain_u
 const normalPath = (path: string): string =>
   path
     .toLowerCase()
+    // "package.json's build script" names package.json.
+    .replace(/(\w)['’]s\b/g, '$1')
     .replace(/\\/g, '/')
     .replace(/(?<![\w.-])\.?\/(?=[\w.-])/g, '');
 

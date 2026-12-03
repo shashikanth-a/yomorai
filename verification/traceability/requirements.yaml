@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 248
+count: 250
 critical: 86
 requirements:
   - id: AUDIT-001
@@ -2010,6 +2010,7 @@ requirements:
       - "5.9"
       - "6.3"
       - "8.3"
+      - "9.3"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -4379,6 +4380,26 @@ requirements:
     tasks:
       - "6.1"
       - "6.2"
+  - id: SCEN-015
+    title: Interactions only where the change reaches
+    capability: scenario-planning
+    critical: false
+    statement: On a page visited only because the change may alter every page (a stylesheet, the shell, configuration, an unplaceable file), the planner SHALL run the visit and SHALL list the scenarios derived from the page's links and controls as not run, with that reason; they run on pages the change reaches, critical pages and configured scenarios' pages.
+    spec: openspec/changes/comment-polish/specs/scenario-planning/spec.md
+    acceptance:
+      - A stylesheet change
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[SCEN-015]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[SCEN-015]"
+    tasks:
+      - "9.1"
   - id: DEPLOYOPS-001
     title: No central service
     capability: self-hosted-deployment
@@ -5532,3 +5553,19 @@ requirements:
         ref: "[VISUAL-008]"
     tasks:
       - "9.1"
+  - id: VISUAL-009
+    title: Spacing that moved nothing
+    capability: visual-analysis
+    critical: false
+    statement: Equal left and right margin differences on an element whose box is the same in both environments (auto-centring read differently) SHALL be reported only when pixels changed on the element. A vertical margin, padding, colour, typography or radius difference SHALL not be held to this.
+    spec: openspec/changes/comment-polish/specs/visual-analysis/spec.md
+    acceptance:
+      - A centred sticky block
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VISUAL-009]"
+    tasks:
+      - "9.2"

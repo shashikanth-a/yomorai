@@ -445,7 +445,21 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
    * SCEN-011 (opt-in): why derived scenarios do not run on this route (no changed file is in its import
    * graph, and the change is not global), or null when they do. /products/3 matches the scope's /products/:id.
    */
-  const notChangedReason = (path: string): string | null => (config.budgets.limits.deriveOn === 'changed_routes' ? routeNotChangedReason(path, changeScope) : null);
+  const notChangedReason = (path: string): string | null => {
+    if (config.budgets.limits.deriveOn === 'changed_routes') {
+      const why = routeNotChangedReason(path, changeScope);
+      if (why) return why + ' (budgets.limits.deriveOn: changed_routes)';
+    }
+    // SCEN-014: a page visited only because the change is global (a stylesheet, the shell, configuration, an
+    // unplaceable file) is checked by its visit; its links and controls are run only where the change reaches.
+    if (changeScope?.allRoutes && !reachedOrCritical(path)) return 'this page is visited only because the change may alter every page; its links and controls are not run';
+    return null;
+  };
+  /** Routes the import graph reached, configured critical routes and configured scenarios' routes. */
+  const reachedOrCritical = (path: string): boolean =>
+    affectedPaths.some((r) => r === path || ((r.includes(':') || r.includes('*')) && matchRoutePath(r, path) >= 0)) ||
+    config.routes.include.some((r) => r.critical && r.path === path) ||
+    config.scenarios.some((sc) => sc.route === path);
 
   /** One browser execution as later stages see it. `dom` stays in memory; the stored record keeps its evidence id. */
   interface ExecOut {
@@ -1085,7 +1099,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
             onFound(
               scenario,
               [],
-              [...limited.kept.map((s) => ({ ...s, status: 'route_not_changed' as const, notes: [...s.notes, 'not run: ' + why + ' (budgets.limits.deriveOn: changed_routes)'] })), ...limited.omitted],
+              [...limited.kept.map((s) => ({ ...s, status: 'route_not_changed' as const, notes: [...s.notes, 'not run: ' + why] })), ...limited.omitted],
             );
           else onFound(scenario, limited.kept, limited.omitted);
         }

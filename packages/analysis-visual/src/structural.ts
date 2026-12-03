@@ -63,6 +63,15 @@ const overlaps = (a: Box, b: Box): Box | null => {
  * between matched elements of two snapshots. Elements inside masked regions
  * produce nothing.
  */
+/** Only margin-left and margin-right changed, each from the same value to the same value. */
+const centringOnly = (diff: StyleDiff): boolean => {
+  const keys = Object.keys(diff);
+  const l = diff['margin-left'];
+  const r = diff['margin-right'];
+  return keys.length === 2 && !!l && !!r && l.production === r.production && l.preview === r.preview;
+};
+const sameBox = (x: Box | null, y: Box | null): boolean => x !== null && y !== null && x.x === y.x && x.y === y.y && x.width === y.width && x.height === y.height;
+
 export function structuralSignals(production: DomSnapshot, preview: DomSnapshot, options: StructuralOptions): StructuralDraft[] {
   const prodById = indexNodes(production);
   const prevById = indexNodes(preview);
@@ -274,6 +283,10 @@ export function structuralSignals(production: DomSnapshot, preview: DomSnapshot,
         boxes: [b.box],
         summary: `${label} of ${describeNode(b)} changed: ${clip(what, 120)}`,
         facts: { changed: diff, productionBox: a.box, previewBox: b.box, affectedDescendants: inherited.get(a.id) ?? 0 },
+        // VISUAL-009: equal left and right margins on an element whose box did not move are auto-centring read
+        // differently, not a visible change; they count only with pixels that changed there. A vertical margin is
+        // never held to this (it moves what follows), nor is colour (a subtle change can fall under the threshold).
+        ...(kind === 'spacing_change' && sameBox(a.box, b.box) && centringOnly(diff) ? { needsPixelSupport: true } : {}),
       });
     }
   }
