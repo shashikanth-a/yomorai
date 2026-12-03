@@ -118,7 +118,7 @@ jobs:
   yomorai:
     runs-on: ubuntu-latest
     steps:
-      - uses: shashikanth-a/yomorai@v0.0.3
+      - uses: shashikanth-a/yomorai@v0.0.4
         with:
           mode: local   # review on the runner; no Yomorai deployment needed
           production-url: <production>

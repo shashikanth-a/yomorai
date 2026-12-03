@@ -6,6 +6,8 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+## [0.0.4]
+
 - Re-run: **Run again** on a finished review's check, **Run review** on the check of a commit no trigger reviewed,
   GitHub's **Re-run** of a check or of all checks, and **Re-run** in the dashboard ask for a new review of the same
   commit. Existing GitHub Apps must tick **Check suite** under *Permissions & events → Subscribe to events* for the
@@ -42,6 +44,27 @@ All notable changes to this project. The format follows
   is cleared over several nights instead of failing every night. Stale baseline-cache rows are removed.
 - Spend totals are summed by the database over every entry; repositories and installations with more than 10,000
   entries were undercounted.
+- The review comment reads as prose. Author and model text lose their Markdown, character references are decoded
+  once, elements, roles, times and places are named in words, and finding ids are links to the dashboard. The
+  verdict is never contradicted by what follows, and each thing is said once. "Also in this PR" lists what the
+  pull request changes without describing it. Model text is rewritten only as whole clauses, approximations are
+  said once, and notes or questions that only repeat "Also in this PR" are dropped. Questions about Yomorai's own
+  page mapping go to the dashboard, never to the author.
+- The check run's summary is the verdict, why a review is partial, and the dashboard link. The comment ends with
+  "How this was decided": every model that answered (the intent linker included), ignore rules and masked regions
+  when any, and analyses that did not complete. Cost and test candidates are in the CLI, HTML and dashboard reports.
+- A page inside the change's scope is visited, never reported as untouched; for a stylesheet-only change its links
+  and controls are listed as not run. A difference is recorded on the page shown when it was captured (a scenario
+  that clicked to another page), and the same difference seen by several scenarios is reported once.
+- A Workers AI refusal no longer fails a review. Documented transient codes are retried; when the provider still
+  cannot answer, the review finishes with the rules' decision and an evidence gap naming the error code. The plan's
+  intent linker falls back to the reasoning model. A missing AI answer makes a review partial only when it concerns
+  a difference that affects the verdict.
+- Reviews are faster: a page's interaction scenarios run in its own browser batch, production's second pass
+  overlaps its first, evidence is written and read concurrently, the Workflow takes fewer steps, and test
+  candidates are generated after the verdict is published. A review of a four-page site went from about 3.5
+  minutes to about 70 seconds.
+- `CONTEXTS_PER_BROWSER` (default 4, at most 8) now also bounds test-candidate self-checks.
 
 ## [0.0.3]
 
@@ -81,6 +104,8 @@ First public release.
 
 Known limitations: [docs/status.md](docs/status.md).
 
-[Unreleased]: https://github.com/shashikanth-a/yomorai/compare/v0.0.2...HEAD
+[Unreleased]: https://github.com/shashikanth-a/yomorai/compare/v0.0.4...HEAD
+[0.0.4]: https://github.com/shashikanth-a/yomorai/compare/v0.0.3...v0.0.4
+[0.0.3]: https://github.com/shashikanth-a/yomorai/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/shashikanth-a/yomorai/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/shashikanth-a/yomorai/releases/tag/v0.0.1
