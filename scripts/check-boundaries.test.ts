@@ -13,6 +13,12 @@ describe('dependency boundaries', () => {
     expect(r.stderr).toContain('core may depend only on');
   });
 
+  it('[DEPLOYOPS-003] rejects a value import of the full schemas in the dashboard, which keeps zod out of its main bundle', () => {
+    const r = run(fileURLToPath(new URL('./fixtures/violations', import.meta.url)));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('apps/web/src/heavy.ts: imports values from "@yomorai/schemas"');
+  });
+
   it('[DEPLOYOPS-003] passes on the real repository', () => {
     const r = run(fileURLToPath(new URL('..', import.meta.url)));
     expect(r.stderr).toBe('');
