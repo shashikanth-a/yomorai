@@ -80,7 +80,7 @@ describe('consolidated comment', () => {
       '#### Pages and scenarios',
       '#### Evidence gaps (1)',
       '#### What this PR intends',
-      '#### Run details',
+      '#### How this was decided',
     ];
     const positions = order.map((h) => body.indexOf(h));
     expect(positions.every((p) => p >= 0)).toBe(true);
@@ -93,8 +93,12 @@ describe('consolidated comment', () => {
     expect(body).toMatch(/^- ● .*The Pay button is missing in preview\. Seen on desktop\.$/m);
     // GH-011: each change's findings are linked to their evidence, labelled by viewport.
     expect(body).toContain(`- \`/checkout\`: [desktop F-003](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-003)`);
-    expect(body).toContain('Test candidates: 2');
-    expect(body).toContain('Cost: $0.0123');
+    // GH-011: test candidates and cost are not in the comment; the CLI report (and the HTML report and dashboard) has them.
+    expect(body).not.toContain('Test candidates');
+    expect(body).not.toContain('Cost:');
+    expect(body).not.toContain('Run details');
+    expect(renderText(report)).toContain('Test candidates: 2');
+    expect(renderText(report)).toContain('Cost: $0.0123');
     expect(body).toContain(`- Evidence in the dashboard: [desktop F-001](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-001)`);
     expect(body).toContain(`[Open the review and its evidence in the dashboard](${DASHBOARD}/acme/shop/reviews/rev_1)`);
     expect(activeMarkup(body, DASHBOARD)).toEqual([]);
@@ -159,6 +163,50 @@ describe('consolidated comment', () => {
     expect(lines[at + 1]).toBe('  - **AI assessment:** The checkout form no longer renders its submit control.');
     expect(body).toMatch(/- Models: reasoning.model.1 \(AI assessments\)/);
     expect(renderComment(sampleReport({ findings: [{ ...finding, assessment: null }] }))).not.toContain('AI assessment');
+  });
+
+  it('[CLASS-006] names every model that answered, by what it was asked for, even one whose answer left no trace in a finding', () => {
+    const report = sampleReport({
+      modelCalls: [
+        { model: 'reasoning-model-1', task: 'classify' },
+        { model: '@cf/google/gemma-4-26b-a4b-it', task: 'intent_link' },
+        { model: 'vision-model-1', task: 'visual' },
+      ],
+    });
+    // No finding carries a model link or a visual description: the linker and the vision model are named from the calls.
+    expect(report.findings.some((f) => f.intentLink?.method === 'model' || f.assessment?.visualDescription)).toBe(false);
+    const line = renderComment(report)
+      .split('\n')
+      .find((l) => l.startsWith('- Models: '));
+    // The provider's `@` is escaped so that GitHub notifies no one (GH-003).
+    expect(line).toMatch(
+      /^- Models: reasoning-model-1 \(AI assessments\); @\u200bcf\/google\/gemma[^;]*\(intent links\); vision-model-1 \(AI visual descriptions\)\. Labels and verdicts are decided by deterministic rules, not by a model\.$/,
+    );
+    expect(renderCheck(report, { state: 'succeeded' }).text).toContain(line!);
+  });
+
+  it('[GH-011] on GitHub the details end with the models and any requested analysis that did not complete, with its reason; nothing about cost or test candidates', () => {
+    const report = sampleReport({
+      testCandidates: 3,
+      categories: {
+        functional: { status: 'completed' },
+        visual: { status: 'not_requested' },
+        dom: { status: 'partial' },
+        performance: { status: 'failed', reason: 'performance provider lab failed: timeout' },
+        accessibility: { status: 'skipped', reason: 'no scenario reached the form' },
+        runtime: { status: 'partial', reason: 'no scenario ran in both environments' },
+      },
+    });
+    for (const surface of [renderComment(report), renderCheck(report, { state: 'succeeded' }).text ?? '']) {
+      expect(surface).toContain('#### How this was decided');
+      expect(surface).toContain(
+        '- Analyses not completed: performance failed (performance provider lab failed: timeout); accessibility skipped (no scenario reached the form); runtime partial (no scenario ran in both environments)',
+      );
+      // A partial analysis without its own reason is explained under "Why the review is partial", not here.
+      expect(surface).not.toContain('DOM partial');
+      for (const gone of ['Run details', 'Cost:', 'Test candidates', 'functional completed', 'visual not requested', 'Ignored runtime events', 'Masked regions']) expect(surface).not.toContain(gone);
+    }
+    expect(renderText(report)).toContain('Test candidates: 3');
   });
 
   it('[CLASS-006] gives every classification a glyph and a text label', () => {
@@ -1350,14 +1398,15 @@ describe('model text rewritten only as whole phrases (GH-011)', () => {
     expect(repeatsUndescribed('The diff also modifies package.json and .github/workflows/deploy.yml, which the description does not mention.', [TOOLING])).toBe(false);
   });
 
-  it('[GH-011] the check summary carries the verdict, why a review is partial and the link; counts and cost stay in the details', () => {
+  it('[GH-011] the check summary carries the verdict, why a review is partial and the link; cost is in the CLI report, not on GitHub', () => {
     const report = sampleReport({ partial: true, partialReasons: ['2 AI requests could not be made, so the differences they concern were decided by the rules alone'], costUsd: 0.0292 });
     const summary = renderSummary(report);
     expect(summary).toContain('- 2 AI requests could not be made, so the differences they concern were decided by the rules alone.');
     expect(summary).not.toContain('Cost:');
     expect(summary).not.toMatch(/evidence gaps?\./);
     expect(summary).not.toContain('compared in both environments');
-    expect(renderComment(report)).toContain('Cost: $0.0292');
+    expect(renderComment(report)).not.toContain('Cost:');
+    expect(renderText(report)).toContain('Cost: $0.0292');
   });
 
   it('[GH-011] a file named with a possessive is the same file: the restated note is dropped', () => {

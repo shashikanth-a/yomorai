@@ -18,6 +18,7 @@ import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
 import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
 import { createEvidenceSink, persistExecution } from '@yomorai/browser';
 import {
+  affectsVerdict,
   assertPriced,
   buildFinding,
   conclude,
@@ -1469,7 +1470,14 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     // left out by the scenario limit do.
     const leftOut = r.omitted.filter(countsAsPartial);
     const skippedScenarios = r.runs.filter((x) => !x.preview || !x.production).length + leftOut.length;
-    const gapCount = r.gaps.length;
+    // GH-011, CLASS-007: an AI request that could not be made weighs on the outcome only through a difference it
+    // concerns (same scenario and checkpoint) that counts toward the verdict. One that concerns only intended,
+    // environmental or informational differences stays an evidence gap and is said in a note; it is not partial.
+    const at = (x: { scenarioId: string; checkpoint: string }) => x.scenarioId + '\u0000' + x.checkpoint;
+    const weighed = new Set(findings.filter(affectsVerdict).map((f) => at(f.observation)));
+    const modelGaps = r.gaps.filter((g) => g.kind === 'model_io' && weighed.has(at(g))).length;
+    const quietModelGaps = r.gaps.filter((g) => g.kind === 'model_io').length - modelGaps;
+    const gapCount = r.gaps.length - quietModelGaps;
     const partialReasons: string[] = r.notes.filter((n): n is string => Boolean(n));
     if (unassessed && deps.models.reasoning) partialReasons.push(unassessed + ' difference(s) were decided without a model assessment');
     const notCompared = r.runs.filter((x) => !x.preview || !x.production).length;
@@ -1479,12 +1487,20 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       partialReasons.push('application files changed but no scenario could be compared; configure routes or scenarios for them');
     const partial = partialReasons.length > 0 || gapCount > 0 || skippedScenarios > 0;
     // GH-011: a model that could not be asked is not missing evidence: the pages were captured, the rules decided.
-    const modelGaps = r.gaps.filter((g) => g.kind === 'model_io').length;
     if (gapCount - modelGaps) partialReasons.push(gapCount - modelGaps + ' piece(s) of evidence could not be captured');
     if (modelGaps) partialReasons.push((modelGaps === 1 ? '1 AI request' : modelGaps + ' AI requests') + ' could not be made, so the differences they concern were decided by the rules alone');
     if (leftOut.length) partialReasons.push(leftOut.length + ' scenario(s) were left out by the scenario limit');
     // BUDGET-006: the review's cost is the sum of its ledger entries (an estimate at the dated price table).
-    const spent = (await deps.store.listSpend({ reviewId })).reduce((n, e) => n + e.costMicros, 0) / 1_000_000;
+    const ledger = await deps.store.listSpend({ reviewId });
+    const spent = ledger.reduce((n, e) => n + e.costMicros, 0) / 1_000_000;
+    // CLASS-006: the models that answered, by the task their operation was for (`<review>:model:<task>[:…]:<try>`;
+    // a repair or a fallback call answers for its task). A call that failed or was refused answered nothing.
+    const modelCalls = new Map<string, { model: string; task: 'intent' | 'classify' | 'visual' | 'intent_link' }>();
+    for (const e of ledger) {
+      if (e.category !== 'model' || !e.model || e.status === 'error' || e.status === 'refused') continue;
+      const task = e.opId.startsWith(reviewId + ':model:') ? e.opId.slice(reviewId.length + 7).split(':')[0] : undefined;
+      if (task === 'intent' || task === 'classify' || task === 'visual' || task === 'intent_link') modelCalls.set(e.model + '\u0000' + task, { model: e.model, task });
+    }
     const categories: ReviewReport['categories'] = {};
     for (const c of ALL_CATEGORIES) {
       if (!wants(c)) categories[c] = { status: 'not_requested' };
@@ -1500,6 +1516,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           ...(r.runs.some((x) => x.preview && x.production) ? {} : { reason: 'no scenario ran in both environments' }),
         };
     }
+    const notes = notesOf(r, vision);
+    if (quietModelGaps)
+      notes.push(
+        (quietModelGaps === 1 ? '1 AI request could not be made; the differences it concerns' : quietModelGaps + ' AI requests could not be made; the differences they concern') +
+          ' do not affect the verdict, so the rules alone decided them.',
+      );
     const images = await commentImagesOf(findings, [...r.runs.map((x) => x.scenario), ...r.omitted]);
     const report: ReviewReport = {
       reviewId,
@@ -1522,11 +1544,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       costUsd: spent,
       // VISUAL-008, GH-005: descriptions still being produced, and what vision could not do, as notes only.
       ...(vision === 'pending' ? { pendingDescriptions: true } : {}),
-      ...(notesOf(r, vision).length ? { notes: notesOf(r, vision) } : {}),
+      ...(notes.length ? { notes } : {}),
       ...(images.length ? { commentImages: images } : {}),
       // GH-009: the origins links in the report may point at (DEPLOY-006).
       allowedOrigins: { production: [...config.environments.production.origins], preview: [...config.environments.preview.origins] },
       ...(r.linkProposals?.length ? { intentLinkProposals: r.linkProposals } : {}),
+      ...(modelCalls.size ? { modelCalls: [...modelCalls.values()] } : {}),
     };
     if (perfPart?.findings.length || (vision && vision !== 'pending' && vision.descriptions.length)) await deps.store.saveFindings(reviewId, findings);
     await deps.store.saveGaps(reviewId, report.evidenceGaps);

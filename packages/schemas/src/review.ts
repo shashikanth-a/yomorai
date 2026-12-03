@@ -193,6 +193,11 @@ export const ReviewReport = z.strictObject({
   allowedOrigins: z.strictObject({ production: z.array(z.string()), preview: z.array(z.string()) }).optional(),
   /** CLASS-020: every link a model proposed, with whether code verified it and, if not, why it was refused. */
   intentLinkProposals: z.array(IntentLinkProposalRecord).optional(),
+  /**
+   * CLASS-006: every model that answered a call in this review, once per task it answered for (from the spend
+   * ledger), so the report names each model, the linker's included, even when its answer left no trace in a finding.
+   */
+  modelCalls: z.array(z.strictObject({ model: z.string(), task: z.enum(['intent', 'classify', 'visual', 'intent_link']) })).optional(),
 });
 export type ReviewReport = z.infer<typeof ReviewReport>;
 

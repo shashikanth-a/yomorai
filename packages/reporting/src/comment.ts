@@ -10,7 +10,9 @@
  *   3. "As intended": a short list, collapsed when long;
  *   4. "Also in this PR, not in the description": what the intent analysis found only in the diff;
  *   5. a collapsed "Details": counts, other differences, pages not checked (one line per reason), evidence
- *      gaps, intent, how it was checked, performance, models (named once), run details and cost.
+ *      gaps, intent, how it was checked, performance, and how it was decided: the models (named once), what
+ *      configuration kept out of the comparison, and any requested analysis that did not complete. Cost and test
+ *      candidates are in the CLI, HTML and dashboard reports, not here.
  *
  * GH-003: every value that originates from the pull request, the pages or a
  * model is passed through `md` or `code`. The only raw HTML is the fixed
@@ -19,20 +21,7 @@
  */
 import { originAllowed, type EvidenceGap, type Finding, type IntentDiagnostic, type IntentItem, type ReviewReport, type Scenario, type SpendView, type UndescribedChange } from '@yomorai/schemas';
 import { code, findingLink, link, md, modelName, reviewLink, safeUrl, type LinkOptions } from './markdown.ts';
-import {
-  classificationLabel,
-  formatCost,
-  formatDelta,
-  formatNumber,
-  perfVerdictLabel,
-  plural,
-  scenarioStatusLabel,
-  scenarioSummary,
-  severityLabel,
-  shortSha,
-  viewOf,
-  type ReportView,
-} from './model.ts';
+import { classificationLabel, formatDelta, formatNumber, perfVerdictLabel, plural, scenarioStatusLabel, scenarioSummary, severityLabel, shortSha, viewOf, type ReportView } from './model.ts';
 import { describeObservation, plainAuthorText, plainLocation } from './wording.ts';
 
 /** Below GitHub's comment limit, with room for the hidden marker appended on publication. */
@@ -1139,7 +1128,9 @@ function performanceLines(report: ReviewReport, caps: Caps): string[] {
   return lines;
 }
 
-/** Every model that wrote something in this report, named once (CLASS-006). */
+const MODEL_TASK_TEXT = { intent: 'intent', classify: 'AI assessments', visual: 'AI visual descriptions', intent_link: 'intent links' } as const;
+
+/** Every model that answered in this review, named once with what it was asked for (CLASS-006). */
 function modelsLine(report: ReviewReport): string {
   const roles = new Map<string, Set<string>>();
   const add = (model: string | null | undefined, role: string) => {
@@ -1153,26 +1144,29 @@ function modelsLine(report: ReviewReport): string {
     if (f.assessment?.visualDescription?.trim()) add(f.assessment.model, 'AI visual descriptions');
     if (f.intentLink?.method === 'model') add(f.intentLink.proposer, 'intent links');
   }
+  // Every model that answered a call, even one whose answer left no trace in a finding (a linker whose proposals
+  // code refused, an assessment the gate overrode).
+  for (const c of report.modelCalls ?? []) add(c.model, MODEL_TASK_TEXT[c.task]);
   if (roles.size === 0) return '- Models: none; every result above is from deterministic analysis.';
   return '- Models: ' + [...roles].map(([m, r]) => `${m} (${[...r].join(', ')})`).join('; ') + '. Labels and verdicts are decided by deterministic rules, not by a model.';
 }
 
+/**
+ * GH-011: on GitHub the details end with what a reader needs to trust the result: who wrote what (CLASS-006),
+ * what configuration kept out of the comparison (RUNTIME-003 ignore rules, masked regions), and any requested
+ * analysis that did not complete and why. Cost, test candidates and the full list of analyses are in the CLI
+ * report, the HTML report and the dashboard; a partial analysis without its own reason is explained under
+ * "Why the review is partial".
+ */
 function howLines(report: ReviewReport, view: ReportView): string[] {
   const masked = (report.maskedRegions ?? []).length;
-  const candidates = report.testCandidates ?? 0;
-  const analyses = Object.entries(report.categories)
-    .map(([name, v]) => `${categoryText(name)} ${STATUS_TEXT[v.status] ?? md(v.status, 20)}${v.reason ? ' (' + md(v.reason, 160) + ')' : ''}`)
-    .join(' · ');
-  const lines = [
-    '#### Run details',
-    '',
-    modelsLine(report),
-    `- Ignored runtime events: ${view.ignoredRuntimeEvents} (matched configured ignore rules)`,
-    `- Masked regions: ${masked} (excluded from visual comparison)`,
-    `- Test candidates: ${candidates}${candidates > 0 ? ' (none is added to the repository without a maintainer approving it)' : ''}`,
-    `- Cost: ${formatCost(report.costUsd)}`,
-  ];
-  if (analyses) lines.push(`- Analyses: ${analyses}`);
+  const lines = ['#### How this was decided', '', modelsLine(report)];
+  if (view.ignoredRuntimeEvents) lines.push(`- Ignored runtime events: ${view.ignoredRuntimeEvents} (matched configured ignore rules)`);
+  if (masked) lines.push(`- Masked regions: ${masked} (excluded from visual comparison)`);
+  const unfinished = Object.entries(report.categories)
+    .filter(([, v]) => v.status !== 'completed' && v.status !== 'not_requested' && (v.status !== 'partial' || v.reason))
+    .map(([name, v]) => `${categoryText(name)} ${STATUS_TEXT[v.status] ?? md(v.status, 20)}${v.reason ? ' (' + md(v.reason, 160) + ')' : ''}`);
+  if (unfinished.length) lines.push(`- Analyses not completed: ${unfinished.join('; ')}`);
   return lines;
 }
 

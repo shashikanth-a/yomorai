@@ -16,3 +16,7 @@ ID MODEL-016. A model call refused for a documented transient reason (out of cap
 #### Scenario: A refused input
 - **WHEN** Workers AI answers `5021` (input too large)
 - **THEN** the call is not tried again, and the error names code 5021 without the request text
+
+#### Scenario: The linker unavailable for an informational difference
+- **WHEN** the intent linker's provider cannot answer, and the only differences left for it are informational
+- **THEN** the review finishes as not partial, the evidence gap names the error code, and a note says the request could not be made about differences that do not affect the verdict

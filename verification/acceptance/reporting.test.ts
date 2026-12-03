@@ -72,16 +72,14 @@ describe('github-reporting', () => {
     expect(comments[0]!.body).not.toContain('`bbbbbbb`');
   });
 
-  it('[GH-002] the comment summarises intent, findings by severity and classification, gaps, skipped scenarios, test candidates and cost, with evidence links', () => {
-    const body = renderComment(
-      sampleReport({
-        findings: [sampleFinding(), sampleFinding({ id: 'F-002', severity: 'medium', classification: 'unintended_change' })],
-        evidenceGaps: [{ kind: 'ax_tree', environment: 'production', scenarioId: 'sc-1', checkpoint: 'final', reason: 'the page closed' }],
-        scenarios: [sampleScenario(), sampleScenario({ id: 'sc-2', name: 'Cart opens', status: 'skipped_limit', notes: ['scenario limit of 1'] })],
-        testCandidates: 1,
-      }),
-      { dashboardUrl: DASHBOARD },
-    );
+  it('[GH-002] the comment summarises intent, findings by severity and classification, gaps and skipped scenarios, with evidence links; test candidates and cost are in the CLI report', () => {
+    const report = sampleReport({
+      findings: [sampleFinding(), sampleFinding({ id: 'F-002', severity: 'medium', classification: 'unintended_change' })],
+      evidenceGaps: [{ kind: 'ax_tree', environment: 'production', scenarioId: 'sc-1', checkpoint: 'final', reason: 'the page closed' }],
+      scenarios: [sampleScenario(), sampleScenario({ id: 'sc-2', name: 'Cart opens', status: 'skipped_limit', notes: ['scenario limit of 1'] })],
+      testCandidates: 1,
+    });
+    const body = renderComment(report, { dashboardUrl: DASHBOARD });
     for (const part of [
       '#### What this PR intends',
       'The Pay button becomes green',
@@ -91,11 +89,16 @@ describe('github-reporting', () => {
       'the page closed',
       'Skipped (left out by the scenario limit)',
       'Cart opens',
-      'Test candidates: 1',
-      'Cost: $0.0123',
       `- Evidence in the dashboard: [desktop F-002](${DASHBOARD}/acme/shop/reviews/rev_1/findings/F-002)`,
     ])
       expect(body).toContain(part);
+    // GH-011: run details are not on GitHub (comment or check text); the CLI report keeps them.
+    for (const surface of [body, renderCheck(report, { state: 'succeeded' }).text ?? '']) {
+      expect(surface).not.toContain('Test candidates');
+      expect(surface).not.toContain('Cost:');
+    }
+    expect(renderText(report)).toContain('Test candidates: 1');
+    expect(renderText(report)).toContain('Cost: $0.0123');
   });
 
   it('[GH-003] Malicious page title: it is published as inert escaped text with no mention notification', async () => {

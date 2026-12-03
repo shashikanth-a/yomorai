@@ -69,14 +69,9 @@ What Yomorai couldn't determine from the pull request, for its author to answer:
 
 - Is the build\-id script meant to ship with this change?
 
-#### Run details
+#### How this was decided
 
 - Models: @​cf/zai\-org/glm\-4.7\-flash (intent); @​cf/google/gemma\-3\-12b\-it (AI assessments). Labels and verdicts are decided by deterministic rules, not by a model.
-- Ignored runtime events: 0 (matched configured ignore rules)
-- Masked regions: 0 (excluded from visual comparison)
-- Test candidates: 0
-- Cost: $0.0041
-- Analyses: visual completed · DOM completed · accessibility completed · performance not requested
 
 </details>
 

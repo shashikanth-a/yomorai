@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { completeJson, PLAN_DEFAULTS, providerMessage, resolveProfile, ScriptedModel, withPlanDefaults } from '@yomorai/ai';
-import { decide, gateFixesOutcome } from '@yomorai/core';
+import { affectsVerdict, decide, gateFixesOutcome } from '@yomorai/core';
+import { isSecondary, renderCheck, renderComment } from '@yomorai/reporting';
 import { modelProfileWarnings, parseRepoConfig, YomoraiError, type RepoConfigInput } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
 import { z } from 'zod';
 import { redPixels, reviewWithToken } from '../contracts/image-redaction-harness.ts';
 import { classifier, configWith, scriptedReview } from './scripted-review.ts';
+import { BODY_QUOTING_NOTE, downLinker, scriptedLinker, trialReview } from './hero-note-trial.ts';
 
 const base: RepoConfigInput = {
   version: 1,
@@ -116,6 +118,68 @@ describe('model I/O hardening', () => {
     // The pages were captured; only the model could not be asked, and the report says so.
     expect(report.partialReasons).toContainEqual(expect.stringMatching(/^\d+ AI requests? could not be made, so the differences they concern were decided by the rules alone$/));
     expect((report.partialReasons ?? []).join(' ')).not.toContain('evidence could not be captured');
+    // The difference the request concerns is undecided, so it weighs on the verdict: no note downplays it.
+    expect(report.notes ?? []).not.toContainEqual(expect.stringContaining('do not affect the verdict'));
+  });
+
+  it('[MODEL-016, CLASS-007] an AI request that could not be made about differences that do not affect the verdict is an evidence gap and a note, not a partial review', async () => {
+    // The note and the hero move are linked by code; the hidden element preview adds is informational. Only the
+    // hidden element is left for the linker, whose provider is down.
+    const down = downLinker();
+    const { outcome } = await trialReview({ body: BODY_QUOTING_NOTE, linker: down, drift: false, stray: true, categories: ['visual', 'dom'] });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    const report = outcome.report!;
+    expect(down.requests.length).toBeGreaterThan(0);
+    const gaps = report.evidenceGaps.filter((g) => g.kind === 'model_io');
+    expect(gaps.length).toBeGreaterThan(0);
+    for (const g of gaps) {
+      const concerned = report.findings.filter((f) => f.observation.scenarioId === g.scenarioId && f.observation.checkpoint === g.checkpoint);
+      expect(concerned.length).toBeGreaterThan(0);
+      expect(concerned.some(affectsVerdict)).toBe(false);
+    }
+    expect(report.partial).toBe(false);
+    expect(report.partialReasons ?? []).toEqual([]);
+    expect(report.categories.visual!.status).toBe('completed');
+    expect(report.conclusion).toBe('success');
+    expect(report.notes).toContain(`${gaps.length} AI requests could not be made; the differences they concern do not affect the verdict, so the rules alone decided them.`);
+    // Never silent: the note is on GitHub, and the gaps are listed with the provider's code.
+    const comment = renderComment(report);
+    expect(comment).toContain('- Note: ' + gaps.length + ' AI requests could not be made; the differences they concern do not affect the verdict');
+    expect(comment).toContain(`#### Evidence gaps (${gaps.length})`);
+    expect(comment).toContain('model\\_unavailable');
+
+    // The same request about a difference that does weigh on the verdict (production's margin drifts) still makes the review partial.
+    const drifted = (await trialReview({ body: BODY_QUOTING_NOTE, linker: downLinker(), drift: true, stray: true, categories: ['visual', 'dom'] })).outcome.report!;
+    expect(drifted.partial).toBe(true);
+    expect(drifted.partialReasons).toContainEqual(expect.stringMatching(/^\d+ AI requests? could not be made, so the differences they concern were decided by the rules alone$/));
+    expect(drifted.notes ?? []).not.toContainEqual(expect.stringContaining('do not affect the verdict'));
+  });
+
+  it('[CLASS-007] a finding weighs on the verdict exactly when the reports do not list it collapsed', () => {
+    const classifications = ['intended_change', 'unintended_change', 'confirmed_regression', 'inconclusive', 'environmental_difference'] as const;
+    for (const classification of classifications)
+      for (const severity of ['critical', 'high', 'medium', 'low', 'info'] as const) {
+        const f = { classification, severity } as Parameters<typeof isSecondary>[0];
+        expect(affectsVerdict(f), classification + ' ' + severity).toBe(!isSecondary(f));
+      }
+  });
+
+  it('[CLASS-006] the comment names every model that answered, the intent linker included, even when none of its proposals was kept', async () => {
+    const silent = scriptedLinker(() => ({ links: [] }), 'scripted-linker');
+    const report = (await trialReview({ body: BODY_QUOTING_NOTE, linker: silent, drift: false, stray: true, categories: ['visual', 'dom'] })).outcome.report!;
+    expect(silent.requests.length).toBeGreaterThan(0);
+    expect(report.findings.some((f) => f.intentLink?.method === 'model')).toBe(false);
+    expect(report.modelCalls).toEqual(
+      expect.arrayContaining([
+        { model: 'scripted-reasoner', task: 'intent' },
+        { model: 'scripted-linker', task: 'intent_link' },
+      ]),
+    );
+    for (const surface of [renderComment(report), renderCheck(report, { state: 'succeeded' }).text ?? ''])
+      expect(surface).toMatch(/^- Models: scripted-reasoner \(intent[^)]*\); scripted-linker \(intent links\)\. Labels and verdicts are decided by deterministic rules, not by a model\.$/m);
+    // A linker that could not answer wrote nothing, and is not named.
+    const failed = (await trialReview({ body: BODY_QUOTING_NOTE, linker: downLinker(), drift: false, stray: true, categories: ['visual', 'dom'] })).outcome.report!;
+    expect((failed.modelCalls ?? []).map((c) => c.task)).not.toContain('intent_link');
   });
 
   it('[MODEL-016] when the intent model cannot be reached, the deterministic intent is used and the review finishes', async () => {
