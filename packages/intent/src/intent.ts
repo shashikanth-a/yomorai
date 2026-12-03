@@ -305,6 +305,13 @@ const PASSIVE = String.raw`(?:rendered|mounted|imported|included|used)`;
 const WHICH = String.raw`${anyCase('which', 'what')}\s+(?:known\s+|existing\s+|specific\s+)?${PLACES}`;
 /** A guessed route, quoted or bare: (likely "/"), (probably /pricing). */
 const GUESS = String.raw`\(\s*(?:(?:likely|probably|possibly|perhaps|maybe)\s+)?(?:"\/[\w./:[\]-]*"|\/[\w./:[\]-]*)\s*\)`;
+/**
+ * A clause that only restates why Yomorai has to ask (", given the computed route list is empty"): its words are all
+ * about Yomorai's own mapping, so it leaves the question about that mapping. Any other clause keeps it for the author.
+ */
+const BOOKKEEPING =
+  String.raw`,?\s+(?:given|since|as|because)\s+(?:that\s+)?the\s+(?:computed\s+|resolved\s+)?` +
+  String.raw`(?:route\s+list|list\s+of\s+routes|routes?\s+reached\s+by\s+the\s+changed\s+files|import\s+graph)\s+(?:is|was|are|were)\s+(?:empty|unavailable|incomplete|unknown)`;
 const MAPPING_NOTE = new RegExp(
   String.raw`^(?:(?:${anyCase('it')}\s+is\s+|${anyCase("it's")}\s+)?(?:${anyCase('unclear', 'unknown')}|${anyCase('not')}\s+known)\s+)?(?:` +
     String.raw`${WHICH}\s+${ACTIVE}\s+${SUBJECT}` +
@@ -312,7 +319,7 @@ const MAPPING_NOTE = new RegExp(
     String.raw`|${WHICH}\s+(?:is|are)\s+${PASSIVE}\s+by\s+${SUBJECT}` +
     String.raw`|${WHICH}\s+(?:does|do)\s+${SUBJECT}\s+${BASE}(?:\s+(?:on|in|at))?` +
     String.raw`|${anyCase('on', 'in', 'at')}\s+${WHICH}\s+(?:is|are)\s+${SUBJECT}\s+${PASSIVE})` +
-    String.raw`(?:\s*${GUESS})?\s*[?.]?$`,
+    String.raw`(?:\s*${GUESS})?(?:${BOOKKEEPING})?\s*[?.]?$`,
 );
 
 export const audienceOf = (raw: string): IntentDiagnostic['audience'] => {

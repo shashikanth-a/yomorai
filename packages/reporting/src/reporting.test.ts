@@ -165,6 +165,24 @@ describe('consolidated comment', () => {
     expect(renderComment(sampleReport({ findings: [{ ...finding, assessment: null }] }))).not.toContain('AI assessment');
   });
 
+  it('[CLASS-006] a visual description is credited to the model that wrote it, never to the assessment model', () => {
+    const base = sampleReport();
+    const f = base.findings[0]!;
+    const report = sampleReport({
+      findings: [{ ...f, assessment: { ...f.assessment!, model: 'reasoning-model-1', explanation: 'Moved up.', visualDescription: 'A banner appears.' } }],
+      modelCalls: [
+        { model: 'reasoning-model-1', task: 'classify' },
+        { model: 'vision-model-1', task: 'visual' },
+      ],
+    });
+    const line = renderComment(report)
+      .split('\n')
+      .find((l) => l.startsWith('- Models: '))!;
+    expect(line).toContain('reasoning-model-1 (AI assessments)');
+    expect(line).toContain('vision-model-1 (AI visual descriptions)');
+    expect(line).not.toMatch(/reasoning-model-1 \([^)]*visual/);
+  });
+
   it('[CLASS-006] names every model that answered, by what it was asked for, even one whose answer left no trace in a finding', () => {
     const report = sampleReport({
       modelCalls: [
@@ -1418,5 +1436,15 @@ describe('model text rewritten only as whole phrases (GH-011)', () => {
     expect(repeatsUndescribed("The diff also modifies package.json's build script and adds tools/build-id.mjs, which the title and description do not mention.", [TOOLING_ENTRY])).toBe(true);
     expect(repeatsUndescribed('The diff also modifies package.json\u2019s build script and adds tools/build-id.mjs, which the description does not mention.', [TOOLING_ENTRY])).toBe(true);
     expect(repeatsUndescribed("package.json's postinstall now downloads a remote script, which the description does not mention.", [TOOLING_ENTRY])).toBe(false);
+  });
+
+  it("[GH-011] a question that asks again whether the undescribed files belong, adding only Yomorai's review scope, is dropped", () => {
+    const entry = { area: 'tooling' as const, summary: 'Build tooling: the build script in package.json changes and tools/build-id.mjs is added.', files: ['package.json', 'tools/build-id.mjs'] };
+    expect(
+      asksOnlyWhetherUndescribedBelongs('Is the build-id tooling change (`package.json` build script and `tools/build-id.mjs`) intended as part of this PR, and should it affect review scope?', [
+        entry,
+      ]),
+    ).toBe(true);
+    expect(asksOnlyWhetherUndescribedBelongs('Is `tools/build-id.mjs` intended as part of this PR, and should it affect deployment?', [entry])).toBe(false);
   });
 });

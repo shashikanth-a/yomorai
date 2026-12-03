@@ -413,4 +413,11 @@ describe('uncertainty diagnostics', () => {
     expect(audienceOf('Which route is slower after this change?')).toBe('author');
     expect(audienceOf('Please confirm the landing page still renders the Hero component.')).toBe('author');
   });
+
+  it('[INTENT-011] a mapping question that only adds why Yomorai asks is still internal; any other clause keeps it for the author', () => {
+    expect(audienceOf('Which known route renders the HeroContent component, given the computed route list is empty?')).toBe('internal');
+    expect(audienceOf('Which route renders Checkout, since the import graph is incomplete?')).toBe('internal');
+    expect(audienceOf('Which route renders Checkout, given the card field moved?')).toBe('author');
+    expect(audienceOf('Which route renders Checkout, given the computed route list is empty and the form leaks the key?')).toBe('author');
+  });
 });

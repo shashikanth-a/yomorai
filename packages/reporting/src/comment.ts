@@ -984,7 +984,7 @@ const SCOPE_WORDS = new Set(
     'description descriptions title mention mentions mentioned describe describes described explain explains explained state states stated discuss discussed cover covered refer refers say says said ' +
     'undescribed unmentioned unexplained undocumented diff change changes changed changing new add adds added adding file files modification modifications modify modifies modified modifying update updates updated touch touches touched introduce introduces introduced include includes included which do does ' +
     'intent intended intention intentional meant purpose inferred infer only so therefore thus their its they them both also either neither nor without part belong belongs leftover accident accidental deliberate deliberately ' +
-    'pr pull request unclear clear whether why if just here'
+    'pr pull request unclear clear whether why if just here should affect affects review scope'
   ).split(' '),
 );
 
@@ -1016,7 +1016,8 @@ function wordsBeyondScope(text: string, files: readonly string[]): string[] {
 /** Whether `text` only says (or only asks) that `change`'s files are in the pull request and not in the description. */
 function onlyRestates(text: string, change: UndescribedChange): boolean {
   if (!change.files.some((f) => namesFile(text, f))) return false;
-  const summary = new Set(wordsBeyondScope(change.summary, change.files));
+  // The entry's own words, and the parts of its files' names ("the build-id tooling" names tools/build-id.mjs).
+  const summary = new Set([...wordsBeyondScope(change.summary, change.files), ...change.files.flatMap((f) => f.toLowerCase().match(/[a-z0-9]+/g) ?? [])]);
   return wordsBeyondScope(text, change.files).every((w) => summary.has(w) || summary.has(w.replace(/s$/, '')) || summary.has(w + 's'));
 }
 
@@ -1141,7 +1142,8 @@ function modelsLine(report: ReviewReport): string {
   add(report.intent?.inferredBy.model, 'intent');
   for (const f of report.findings) {
     if (f.assessment?.explanation.trim()) add(f.assessment.model, 'AI assessments');
-    if (f.assessment?.visualDescription?.trim()) add(f.assessment.model, 'AI visual descriptions');
+    // The assessment's model is the reasoning model; a visual description is written by the visual model, which the
+    // recorded model calls name (below). Older reports without them name no describer rather than the wrong one.
     if (f.intentLink?.method === 'model') add(f.intentLink.proposer, 'intent links');
   }
   // Every model that answered a call, even one whose answer left no trace in a finding (a linker whose proposals
