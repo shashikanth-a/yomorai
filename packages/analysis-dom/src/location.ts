@@ -122,10 +122,11 @@ export function pageName(route: string): string {
 }
 
 /**
- * GH-011: the page a snapshot was taken on, as a route: the scenario's route unless the snapshot's URL is on
- * another path (a scenario that navigated). A deployment served under a base path still matches its route.
+ * GH-011, CLASS-022: the page a snapshot was taken on, as a route: the scenario's route unless the snapshot's URL
+ * is on another path (a scenario that navigated). A deployment served under a base path (`baseUrl`, or a path the
+ * route ends with) still matches its route.
  */
-export function pageOf(route: string, dom: DomSnapshot | null): string {
+export function pageOf(route: string, dom: DomSnapshot | null, baseUrl?: string): string {
   if (!dom) return route;
   let path: string;
   try {
@@ -134,6 +135,13 @@ export function pageOf(route: string, dom: DomSnapshot | null): string {
     return route;
   }
   const strip = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
+  let base = '';
+  try {
+    base = baseUrl ? strip(new URL(baseUrl).pathname) : '';
+  } catch {
+    base = '';
+  }
+  if (base.length > 1 && (path === base || path.startsWith(base + '/'))) path = path.slice(base.length) || '/';
   const r = strip(route.split(/[?#]/)[0] ?? route);
   const p = strip(path);
   if (p === r || (r !== '/' && p.endsWith(r)) || r.includes(':')) return route;

@@ -1,0 +1,54 @@
+/**
+ * CLASS-022: a difference belongs to the page shown when it was captured. A scenario that starts on /terms and
+ * clicks back to the home page shows the home page, so what it sees there is a difference on /, merged with the
+ * home page's own visit. A plain visit stays on its route even when the server answers with another page.
+ */
+import { describe, expect, it } from 'vitest';
+import { pageOf } from '@yomorai/analysis-dom';
+import type { DomSnapshot } from '@yomorai/schemas';
+import { configWith, scriptedReview } from './scripted-review.ts';
+
+const snapshotAt = (url: string) => ({ url }) as DomSnapshot;
+
+describe('the page a difference is on', () => {
+  it('[CLASS-022] a scenario that clicks from /terms back to the home page reports its differences on /, once', async () => {
+    // The scripted browser always shows the home page, as the "Back to home" link would.
+    const config = configWith({ scenarios: [{ id: 'back-home', route: '/terms', steps: [{ action: 'click', target: { role: 'link', name: 'Back home' } }] }] });
+    const { outcome, browser } = await scriptedReview({ config });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    expect(browser.executions.some((e) => e.scenario.route === '/terms')).toBe(true);
+    const findings = outcome.report!.findings;
+    expect(findings.map((f) => f.route)).not.toContain('/terms');
+    expect(findings.filter((f) => f.observation.kind === 'added_control').map((f) => f.route)).toEqual(['/']);
+  });
+
+  it('[CLASS-022] a plain visit stays on its route, even when the server answers with another page', async () => {
+    const config = configWith({
+      routes: {
+        framework: 'none',
+        discover: [],
+        include: [
+          { path: '/', critical: true },
+          { path: '/terms', critical: true },
+        ],
+      },
+    });
+    const { outcome } = await scriptedReview({ config });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    expect(
+      outcome
+        .report!.findings.filter((f) => f.observation.kind === 'added_control')
+        .map((f) => f.route)
+        .sort(),
+    ).toEqual(['/', '/terms']);
+  });
+
+  it("[CLASS-022] the deployment's base path is not a page", () => {
+    expect(pageOf('/terms', snapshotAt('https://preview.example.com/pr-12/'), 'https://preview.example.com/pr-12/')).toBe('/');
+    expect(pageOf('/', snapshotAt('https://preview.example.com/pr-12/'), 'https://preview.example.com/pr-12')).toBe('/');
+    expect(pageOf('/', snapshotAt('https://preview.example.com/pr-12/terms'), 'https://preview.example.com/pr-12/')).toBe('/terms');
+    expect(pageOf('/terms', snapshotAt('https://preview.example.com/terms/'), 'https://preview.example.com')).toBe('/terms');
+    // A path that only starts with the base's letters is not under it.
+    expect(pageOf('/', snapshotAt('https://preview.example.com/pr-123/'), 'https://preview.example.com/pr-12')).toBe('/pr-123');
+  });
+});

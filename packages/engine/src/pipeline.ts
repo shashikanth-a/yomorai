@@ -12,7 +12,7 @@ import {
   type TaskContext,
   type VisualItem,
 } from '@yomorai/ai';
-import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes, placeObservation } from '@yomorai/analysis-dom';
+import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes, pageOf, placeObservation } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
 import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
@@ -872,6 +872,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const { scenario, preview, production, productionSecond } = run;
     if (!preview) return { observations, gaps, ignored: [], masked, diffMasks };
     const prefix = 'obs-' + scenario.id;
+    // CLASS-022: only a scenario that clicks, presses, submits or navigates after loading its page can end on another one; a plain visit
+    // that the server redirected (/ to /en) is still a visit of its route. The deployment's base path is not a page.
+    const interacts = scenario.steps.some((s, i) => i > 0 && (s.action === 'click' || s.action === 'navigate' || s.action === 'press' || s.action === 'submit'));
+    const shownPage = (dom: DomSnapshot | null): string => (interacts ? pageOf(scenario.route, dom, d.preview.url) : scenario.route);
     const final = (ref: RunRef | null) => ref?.checkpoints.at(-1) ?? 'final';
     const refs = (cp: string, kinds: EvidenceKind[]) => ({
       productionEvidence: kinds.map((k) => production?.index[cp + ':' + k]).filter((x): x is string => Boolean(x)),
@@ -885,9 +889,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     // Checkpoints both environments captured are compared; the rest is preview-only.
     const common = production ? preview.checkpoints.filter((c) => production.checkpoints.includes(c)) : [];
     for (const cp of common) {
-      const context = { route: scenario.route, viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cp };
       const id = (kind: string) => prefix + '-' + cp + '-' + kind;
       const [prodDom, prevDom] = [await jsonOf(production!.index[cp + ':dom_snapshot'], (v) => DomSnapshot.parse(v)), await jsonOf(preview.index[cp + ':dom_snapshot'], (v) => DomSnapshot.parse(v))];
+      // CLASS-022: a difference belongs to the page shown at the checkpoint, not the page the scenario started on:
+      // a scenario that navigated (from /terms back to /) shows the home page, and its differences are on /.
+      const page = shownPage(prevDom ?? prodDom);
+      const context = { route: page, viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cp };
 
       if (wants('visual')) {
         const second = productionSecond?.checkpoints.includes(cp) ? productionSecond : null;
@@ -903,7 +910,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         // VISUAL-006: where the host asks for it (the Worker), the pixels are compared inside the browser.
         const v = deps.comparePixelsInBrowser && deps.browser.diffImages ? await compareVisualWith(visualInput, (r) => deps.browser.diffImages!(r)) : compareVisual(visualInput);
         addGaps(v.gaps, cp);
-        for (const m of v.masked) masked.push({ route: scenario.route, viewport: scenario.viewport, selector: m.selector, reason: m.reason });
+        for (const m of v.masked) masked.push({ route: page, viewport: scenario.viewport, selector: m.selector, reason: m.reason });
         // VISUAL-006: the difference mask is encoded only when it is stored.
         if (v.observations.length && v.diffMask) {
           const maskId = await storeJson('diff_mask', null, {
@@ -976,8 +983,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     }
 
     const cpP = final(preview);
-    const context = { route: scenario.route, viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cpP };
     const exec = (ref: RunRef | null, kind: EvidenceKind) => (ref ? ref.index[final(ref) + ':' + kind] : undefined);
+    // CLASS-022: the page the preview showed at its last checkpoint.
+    const finalDom = await jsonOf(exec(preview, 'dom_snapshot'), (v) => DomSnapshot.parse(v));
+    const context = { route: shownPage(finalDom), viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cpP };
     const execRefs = (kind: EvidenceKind) => ({
       productionEvidence: [exec(production, kind)].filter((x): x is string => Boolean(x)),
       previewEvidence: [exec(preview, kind)].filter((x): x is string => Boolean(x)),

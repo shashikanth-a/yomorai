@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 247
+count: 248
 critical: 86
 requirements:
   - id: AUDIT-001
@@ -506,6 +506,23 @@ requirements:
         ref: "[BROWSER-016]"
     tasks:
       - "9.3"
+  - id: CLASS-022
+    title: A difference is on the page shown
+    capability: classification
+    critical: false
+    statement: A difference captured after a scenario clicked, pressed, submitted or navigated SHALL be recorded on the page the preview then showed (the deployment's base path removed), not the page the scenario started on, and decided against the intent for that page. A plain visit SHALL stay on its route even when the server answers with another page. The same difference seen on the same page and viewport by several scenarios SHALL be reported once.
+    spec: openspec/changes/comment-polish/specs/classification/spec.md
+    acceptance:
+      - Back to the home page
+      - A redirected visit
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-022]"
+    tasks:
+      - "8.1"
   - id: CLI-001
     title: Command set
     capability: cli

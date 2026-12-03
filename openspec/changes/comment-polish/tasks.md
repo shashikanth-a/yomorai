@@ -53,3 +53,7 @@
 
 - [x] 7.1 The Workers AI adapter keeps only an error's numeric code and tries a transient refusal again twice with a wait (MODEL-016).
 - [x] 7.2 Classification, intent, visual description and intent link continue without the model on `provider_unavailable`; unassessed differences are an evidence gap with the code (MODEL-016, MODEL-003).
+
+## 8. The page a difference is on (CLASS-022)
+
+- [x] 8.1 Compared checkpoints and the final preview checkpoint record the page shown (`pageOf`) as the observation's route and masked regions (CLASS-022).
