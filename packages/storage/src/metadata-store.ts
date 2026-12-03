@@ -25,6 +25,8 @@ import {
   YomoraiError,
   summarizeReport,
   type AuditInput,
+  type ChainCheck,
+  type ChainStillGrowing,
   type EvidenceKind,
   type ReviewState,
   type SpendEntryInput,
@@ -173,6 +175,17 @@ const AUDIT_COLUMNS = 'seq, ts, actor_type, actor_id, action, target_json, outco
 const AUDIT_APPEND_ATTEMPTS = 12;
 const AUDIT_BACKOFF_CAP_MS = 250;
 const AUDIT_VERIFY_PAGE = 500;
+/**
+ * AUDIT-008: how many times one verification walks on to a head that moved during the walk. A chain that is
+ * still growing after that is reported as such, never as broken, and the walk always ends.
+ */
+export const CHAIN_CATCH_UP_ROUNDS = 5;
+const stillGrowing = (verifiedThroughSeq: number, what: string): ChainStillGrowing => ({
+  ok: false,
+  growing: true,
+  verifiedThroughSeq,
+  reason: `the ${what} kept growing while it was verified: everything through ${verifiedThroughSeq} is intact, newer ones were not checked yet`,
+});
 /** D1 binds at most 100 parameters per statement: the most ids or keys one read takes. */
 const MAX_SUMMARY_IDS = 100;
 
@@ -781,12 +794,13 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
    * Records may be appended while the chain is walked. An append moves the head in the same transaction as
    * its records, so the head is read after the walk: while it names records the walk did not reach, they were
    * appended meanwhile and the walk resumes up to it; a record up to a head read earlier that the resumed walk
-   * cannot find was deleted.
+   * cannot find was deleted. After CHAIN_CATCH_UP_ROUNDS resumptions the log is reported as still growing.
    */
-  async verifyAudit(): Promise<{ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }> {
+  async verifyAudit(): Promise<ChainCheck<'records'>> {
     let expectedSeq = 1;
     let prevHash = '';
     let head: { seq: number; hash: string } | undefined;
+    let rounds = 0;
     for (;;) {
       const rows = await this.db.all<AuditRow & { repository: string | null }>(`SELECT ${AUDIT_COLUMNS}, repository FROM audit_log WHERE seq >= ? ORDER BY seq LIMIT ?`, [
         expectedSeq,
@@ -820,7 +834,10 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         }
         head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM audit_head WHERE id = 1'))[0];
         if (!head) return { ok: false, brokenAtSeq: expectedSeq, reason: 'the audit head is missing: deleted' };
-        if (Number(head.seq) > expectedSeq - 1) continue;
+        if (Number(head.seq) > expectedSeq - 1) {
+          if (++rounds > CHAIN_CATCH_UP_ROUNDS) return stillGrowing(expectedSeq - 1, 'audit log');
+          continue;
+        }
         break;
       }
     }
@@ -1123,10 +1140,11 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
    * BUDGET-006: recompute the whole chain; a changed, removed or inserted entry breaks it. Entries appended
    * while the chain is walked are walked as well, as in `verifyAudit`.
    */
-  async verifySpend(): Promise<{ ok: true; entries: number } | { ok: false; brokenAtSeq: number; reason: string }> {
+  async verifySpend(): Promise<ChainCheck<'entries'>> {
     let expected = 1;
     let prevHash = '';
     let head: { seq: number; hash: string } | undefined;
+    let rounds = 0;
     for (;;) {
       const rows = await this.db.all<{ seq: number; doc: string; prev_hash: string; hash: string; cost_micros: number; review_id: string | null; repository: string; op_id: string }>(
         'SELECT seq, doc, prev_hash, hash, cost_micros, review_id, repository, op_id FROM spend_entries WHERE seq >= ? ORDER BY seq LIMIT ?',
@@ -1158,8 +1176,11 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         if (head && Number(head.seq) > expected - 1) return { ok: false, brokenAtSeq: expected, reason: `entry ${expected} is missing: deleted` };
         head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM spend_head WHERE id = 1'))[0];
         if (!head) return { ok: false, brokenAtSeq: expected, reason: 'the spend head is missing: deleted' };
-        // Entries appended since the walk passed their place: walk on to the head.
-        if (Number(head.seq) > expected - 1) continue;
+        // Entries appended since the walk passed their place: walk on to the head, a bounded number of times.
+        if (Number(head.seq) > expected - 1) {
+          if (++rounds > CHAIN_CATCH_UP_ROUNDS) return stillGrowing(expected - 1, 'spend ledger');
+          continue;
+        }
         break;
       }
     }

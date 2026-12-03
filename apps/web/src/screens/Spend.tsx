@@ -85,7 +85,7 @@ export function Spend() {
             <div>
               <dt>Total</dt>
               <dd>
-                <Amount micros={v.totals.totalMicros} verified={v.verified} testId="spend-total-amount" />
+                <Amount micros={v.totals.totalMicros} verified={v.verified} stillWriting={v.stillWriting} testId="spend-total-amount" />
               </dd>
             </div>
             <div>

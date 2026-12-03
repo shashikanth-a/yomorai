@@ -158,10 +158,11 @@ requirements:
     title: Verification while records are appended
     capability: audit-logging
     critical: false
-    statement: Verifying the audit log (AUDIT-003) or the spend ledger (BUDGET-006) while records are appended SHALL NOT report an intact chain as broken. Records appended during verification SHALL either be verified or left for the next run. Verification SHALL still detect a modified, deleted, reordered or inserted record, including one past the chain head.
+    statement: Verifying the audit log (AUDIT-003) or the spend ledger (BUDGET-006) while records are appended SHALL NOT report an intact chain as broken. A verification SHALL follow a head that moved during its walk at most five times. A chain still growing after that SHALL be reported as still being written, never as a break, in every interface. Verification SHALL still detect a modified, deleted, reordered or inserted record.
     spec: openspec/changes/chain-verify-while-appending/specs/audit-logging/spec.md
     acceptance:
       - Review running while the dashboard verifies spend
+      - A writer that never pauses
       - Record planted past the head
       - Newest records removed
     methods:
@@ -173,8 +174,12 @@ requirements:
     tasks:
       - "1.1"
       - "1.2"
+      - "1.3"
+      - "1.4"
       - "2.1"
       - "2.2"
+      - "2.3"
+      - "2.4"
   - id: BROWSER-001
     title: Browser providers
     capability: browser-execution
@@ -5194,6 +5199,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BUDGET-008]"
     tasks:
+      - "2.4"
       - "8.3"
       - "8.4"
   - id: BUDGET-009

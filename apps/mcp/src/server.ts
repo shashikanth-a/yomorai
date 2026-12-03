@@ -157,6 +157,7 @@ const TOOLS = {
           modelCalls: z.number(),
           priceTable: z.object({ version: z.string(), date: z.string() }),
           verified: z.boolean(),
+          stillWriting: z.boolean(),
           notice: z.string(),
         })
         .nullable(),
@@ -426,6 +427,7 @@ export function createMcpServer(o: McpServerOptions): Server {
               modelCalls: spend.modelCalls.length,
               priceTable: spend.priceTable,
               verified: spend.verified,
+              stillWriting: spend.stillWriting === true,
               notice: spend.notice,
             }
           : null,
@@ -443,7 +445,7 @@ export function createMcpServer(o: McpServerOptions): Server {
             ' (' +
             p.spend.priceTable.date +
             ')' +
-            (p.spend.verified ? '' : ', UNVERIFIED') +
+            (p.spend.verified ? '' : p.spend.stillWriting ? ', still being written' : ', UNVERIFIED') +
             '. ' +
             p.spend.notice
           : '';

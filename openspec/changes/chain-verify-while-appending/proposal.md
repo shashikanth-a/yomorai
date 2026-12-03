@@ -10,11 +10,13 @@ The writers are not at fault. An append moves the head and inserts its entries i
 
 - **Verification while appending (AUDIT-008).** The spend ledger verifier (BUDGET-006) and the audit log verifier (AUDIT-003) read the head after walking the chain. If the head names entries the walk did not reach, those entries were appended during the walk, and the walk continues up to the head. An entry up to an earlier head that the continued walk cannot find was deleted. An entry past the head, a head that does not match the newest entry, and a changed, removed or reordered entry are still reported as before.
 
+The catch-up is bounded at five rounds, so verification always ends. A ledger that is still growing after five rounds is reported as still being written, with the last record verified. This is a third result, distinct from a break. The dashboard shows a quiet note instead of the red banner, the audit page names the record verified so far, and the comment footer and MCP say "still being written". The CLI exits with the incomplete code (3), not the findings code. `GET /api/audit/verify` does not reuse that result for ten minutes.
+
 D1 has no interactive transactions, so a consistent snapshot cannot come from the database. The walk relies only on the writers' atomic head-and-entries transaction, which every backend provides.
 
 ## Impact
 
-Changed: `packages/storage` (`verifySpend` and `verifyAudit`). The API, dashboard, CLI and MCP use these unchanged.
+Changed: `packages/storage` (`verifySpend` and `verifyAudit`); `packages/schemas` (`ChainCheck`, `ChainStillGrowing`, `SpendView.stillWriting`); `packages/core` (`readSpendView`); `packages/api` (no reuse of a still-growing audit result); `packages/reporting` (footer); `apps/web` (Spend notice, amounts, audit status); `apps/cli` (text and exit code); `apps/mcp` (`stillWriting`).
 
 Formal models: none. The append protocol, budget reservation and settlement do not change. `formal/budget` models reservation and settlement, not the hash chain.
 

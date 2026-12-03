@@ -231,8 +231,21 @@ export interface UsageResponse {
   limits: RepoConfig['budgets']['limits'];
 }
 
+/**
+ * AUDIT-008: a hash chain that kept growing faster than it could be walked. Nothing is known to be wrong: the
+ * records through `verifiedThroughSeq` are intact and the newer ones were not checked. Not a chain break.
+ */
+export interface ChainStillGrowing {
+  ok: false;
+  growing: true;
+  verifiedThroughSeq: number;
+  reason: string;
+}
+/** The result of walking a hash chain (AUDIT-003, BUDGET-006, AUDIT-008). */
+export type ChainCheck<Count extends string> = ({ ok: true } & Record<Count, number>) | { ok: false; brokenAtSeq: number; reason: string } | ChainStillGrowing;
+
 /** AUDIT-005: `checkedAt` is when the chain was walked; a result is reused for up to ten minutes. */
-export type AuditVerifyResponse = ({ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }) & { checkedAt?: string };
+export type AuditVerifyResponse = ChainCheck<'records'> & { checkedAt?: string };
 export type { AuditRecord };
 
 export interface AuthProfileView {
