@@ -50,7 +50,7 @@ ID INTENT-010. The intent record SHALL list, by area and with a summary, the cha
 - **THEN** the build script is still listed as undescribed
 
 ### Requirement: Audience of uncertainty diagnostics
-ID INTENT-011. Every uncertainty reason and open question SHALL be recorded with its audience: `internal` only when it concerns Yomorai's own analysis and names no subject of the pull request (a path, route, identifier, component or user-facing concept), else `author`, whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description.
+ID INTENT-011. Every uncertainty reason and open question SHALL be recorded with its audience: `internal` when it is solely about Yomorai's own analysis, either one question of which route or page renders, mounts, imports or reaches a component, module or file, or naming no subject of the pull request; else `author`, whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description.
 
 #### Scenario: Unplaced files and a build script
 - **WHEN** the changed files reach no route and the build script change is undescribed
@@ -59,6 +59,22 @@ ID INTENT-011. Every uncertainty reason and open question SHALL be recorded with
 #### Scenario: A model's question about routes
 - **WHEN** the model asks "Which routes render the changed modules?"
 - **THEN** the question is recorded as internal
+
+#### Scenario: A model's question about which route renders a component
+- **WHEN** the model asks "Which known route renders the Hero component containing hero__note (likely "/")?", "Which page renders src/components/Hero.tsx?" or "What route is the Pricing component mounted on?"
+- **THEN** each is recorded as internal, although each names a component or file
+
+#### Scenario: A model's question about where the author wants a component
+- **WHEN** the model asks "Which page should show the new Banner component?"
+- **THEN** the question is recorded for the author
+
+#### Scenario: A model's question that mixes the mapping with the product
+- **WHEN** the model asks "Which route renders the checkout form, and does it still validate the card number?"
+- **THEN** the question is recorded for the author
+
+#### Scenario: A phrasing the rule does not know
+- **WHEN** the model asks "Where does the Hero component show up?"
+- **THEN** the question is recorded for the author
 
 #### Scenario: A model's sentence about the analysis that names the change
 - **WHEN** the model writes "No route for /login enforces auth.", "Affected routes may include the checkout flow, which the description does not mention." or "The change removes deterministic rate limiting from the sign-up form."

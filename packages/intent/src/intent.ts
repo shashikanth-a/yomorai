@@ -269,8 +269,36 @@ const ANALYSIS_WORDS = new Set(
     'analysis analyse analysed analyze analyzed yomorai tell determine determined identify identified find found include includes included'
   ).split(' '),
 );
+/**
+ * A note that is solely about Yomorai's own mapping: which route or page renders, mounts, imports or reaches a
+ * component, module or file. Yomorai's route map answers it, not the author, so it is internal even when it names
+ * the component, file or route it asks about. It fails safe: the whole sentence must be one such question (or
+ * "it is unclear which ..."), with no second clause, no condition and no wish of the author's; any other phrasing,
+ * or one that mixes the mapping with a concern about the product, is for the author.
+ */
+const PLACES = String.raw`(?:routes?|pages?|urls?|screens?|views?)`;
+const ACTIVE = String.raw`(?:renders?|mounts?|imports?|uses?|includes?|contains?|loads?|reach(?:es)?)`;
+const BASE = String.raw`(?:render|mount|import|use|include|contain|load|reach|appear)`;
+const PASSIVE = String.raw`(?:rendered|mounted|imported|used|included|loaded|reached|shown)`;
+/** Words that open a second clause or a condition, or carry the author's wishes: never part of a mapped subject. */
+const CLAUSE = String.raw`(?:when|if|because|while|after|before|since|unless|and|or|but|not|still|also|whether|does|do|did|is|are|was|were|should|must|can|could|would|will|may|might|meant|intended|expected|supposed|want|wants)`;
+const TOKEN = String.raw`(?!${CLAUSE}\b)[^\s?;,()]+`;
+const SUBJECT = String.raw`${TOKEN}(?:\s+${TOKEN}){0,7}`;
+const WHICH = String.raw`(?:which|what)\s+(?:known\s+|existing\s+|specific\s+)?${PLACES}`;
+const MAPPING_NOTE = new RegExp(
+  String.raw`^(?:(?:it\s+is\s+|it's\s+)?(?:unclear|unknown|not\s+known)\s+)?(?:` +
+    String.raw`${WHICH}\s+${ACTIVE}\s+${SUBJECT}` +
+    String.raw`|${WHICH}\s+(?:is|are)\s+${SUBJECT}\s+${PASSIVE}(?:\s+(?:on|in|at|by|from|under))?` +
+    String.raw`|${WHICH}\s+(?:is|are)\s+${PASSIVE}\s+(?:by|from)\s+${SUBJECT}` +
+    String.raw`|${WHICH}\s+(?:does|do)\s+${SUBJECT}\s+${BASE}(?:\s+(?:on|in|at))?` +
+    String.raw`|(?:on|in|at)\s+${WHICH}\s+(?:is|are)\s+${SUBJECT}\s+${PASSIVE})` +
+    String.raw`\s*(?:\([^()]*\))?\s*[?.]?\s*$`,
+  'i',
+);
+
 export const audienceOf = (raw: string): IntentDiagnostic['audience'] => {
   const text = raw.replace(/\baffectedRoutes\b/g, 'affected routes');
+  if (MAPPING_NOTE.test(text.trim())) return 'internal';
   if (!INTERNAL_TOPIC.test(text)) return 'author';
   // A path, a route or an identifier names a subject of the pull request even when its words are the analysis's.
   if (/[/\\`]|\w\.\w|[a-z][A-Z]|\w_\w/.test(text)) return 'author';
