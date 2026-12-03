@@ -128,3 +128,11 @@ ID GH-011. Text Yomorai writes to GitHub (the comment, every check run's title, 
 #### Scenario: A model that could not be asked
 - **WHEN** 2 intent link calls are refused by the provider
 - **THEN** the review says 2 AI requests could not be made and the differences they concern were decided by the rules alone, never that evidence could not be captured
+
+#### Scenario: A model that could not be asked about what does not affect the verdict
+- **WHEN** the only AI requests that could not be made concern differences on a page and checkpoint where every difference is intended, environmental or informational
+- **THEN** the review is not partial, the evidence gaps are still listed, and a note says the requests could not be made and that the differences they concern do not affect the verdict
+
+#### Scenario: Run details on GitHub
+- **WHEN** a review is published as a comment and a check run
+- **THEN** their details end with every model that answered and what it was asked for (the intent linker included), configured ignore rules and masked regions when any applied, and each requested analysis that did not complete with its reason; cost and test candidates are only in the CLI, HTML and dashboard reports

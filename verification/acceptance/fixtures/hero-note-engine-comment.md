@@ -50,14 +50,9 @@ What Yomorai couldn't determine from the pull request, for its author to answer:
 
 - Are the change to the build script in `package.json` and the new file `tools/build-id.mjs` meant to be part of this pull request?
 
-#### Run details
+#### How this was decided
 
 - Models: scripted-reasoner (intent, AI assessments). Labels and verdicts are decided by deterministic rules, not by a model.
-- Ignored runtime events: 0 (matched configured ignore rules)
-- Masked regions: 0 (excluded from visual comparison)
-- Test candidates: 0
-- Cost: $0.0003
-- Analyses: visual completed · DOM completed · accessibility not requested · functional not requested · performance not requested · runtime not requested
 
 </details>
 

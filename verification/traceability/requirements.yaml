@@ -1294,6 +1294,7 @@ requirements:
         ref: "[CLASS-006]"
     tasks:
       - "5.6"
+      - "10.4"
       - "14.1"
       - "14.2"
       - "21.4"
@@ -1317,6 +1318,8 @@ requirements:
         ref: "[CLASS-007]"
     tasks:
       - "6.3"
+      - "10.1"
+      - "10.2"
       - "14.1"
   - id: CLASS-008
     title: Explanations cite only collected evidence
@@ -1969,6 +1972,8 @@ requirements:
       - Every check text
       - The check summary
       - A model that could not be asked
+      - A model that could not be asked about what does not affect the verdict
+      - Run details on GitHub
     methods:
       - acceptance
       - integration
@@ -2011,6 +2016,7 @@ requirements:
       - "6.3"
       - "8.3"
       - "9.3"
+      - "10.3"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -2859,6 +2865,7 @@ requirements:
       - Capacity exceeded once
       - The provider stays unavailable during classification
       - A refused input
+      - The linker unavailable for an informational difference
     methods:
       - acceptance
       - integration
@@ -2874,6 +2881,7 @@ requirements:
       - "7.2"
       - "8.3"
       - "8.4"
+      - "10.1"
   - id: PERF-001
     title: Lighthouse measurement
     capability: performance-analysis

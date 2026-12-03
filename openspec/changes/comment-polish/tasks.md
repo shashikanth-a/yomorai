@@ -66,3 +66,10 @@
 - [x] 9.1 Derived link and control scenarios are listed as not run on pages visited only for a global change (SCEN-015).
 - [x] 9.2 A spacing difference on an unchanged box needs changed pixels on it (VISUAL-009).
 - [x] 9.3 A file named with a possessive ("package.json's") is recognised as the file (GH-011).
+
+## 10. Only what can change the verdict makes a review partial (MODEL-016, GH-011, CLASS-006, CLASS-007)
+
+- [x] 10.1 An AI request that could not be made makes the review partial only when a difference on its page and checkpoint counts toward the verdict; otherwise it stays an evidence gap and a report note (MODEL-016, CLASS-007).
+- [x] 10.2 `affectsVerdict` in core, the same rule as the reports' collapsed list (CLASS-007).
+- [x] 10.3 The comment and check text drop "Run details": the models line, ignore rules and masked regions when any, and analyses that did not complete stay; cost and test candidates stay in the CLI, HTML and dashboard reports (GH-011).
+- [x] 10.4 The report records every model that answered and its task from the spend ledger (`modelCalls`); the models line names the intent linker even when none of its proposals was kept (CLASS-006).

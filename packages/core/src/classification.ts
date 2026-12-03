@@ -405,6 +405,14 @@ export function buildFinding(input: {
 }
 
 /**
+ * CLASS-007: whether a finding counts toward the verdict. Intended changes, environmental differences and
+ * informational items (an unintended change of severity `info`) do not; everything else, an undecided
+ * (inconclusive) difference included, does. The reports list the ones that do not collapsed (`isSecondary`).
+ */
+export const affectsVerdict = (f: Pick<Finding, 'classification' | 'severity'>): boolean =>
+  !(f.classification === 'intended_change' || f.classification === 'environmental_difference' || (f.severity === 'info' && f.classification === 'unintended_change'));
+
+/**
  * GH-001: the check conclusion. `failure` needs a regression or unintended
  * change at or above the threshold; partial evidence or unresolved findings at
  * that level make the result `neutral`, never `success`.
