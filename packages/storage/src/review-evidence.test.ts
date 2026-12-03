@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { nodeSqliteDriver } from '../../adapters-node/src/storage/sqlite.ts';
 import { SqlMetadataStore } from './metadata-store.ts';
-import { reusableEvidence, reviewEvidence } from './review-evidence.ts';
+import { EVIDENCE_READ_CONCURRENCY, reusableEvidence, reviewEvidence } from './review-evidence.ts';
 import { sampleEvidence, sampleFinding, sampleReview, T0_MS } from './testing.ts';
 
 const REPO = 'acme/shop';
@@ -39,5 +39,28 @@ describe('reviewEvidence', () => {
     const owner = { id: b.id, target: { repository: REPO } };
     expect(reusableEvidence(sampleEvidence({ reviewId: 'rev-a', metadata: { repository: REPO, environment: 'production' } }), owner)).toBe(true);
     expect(reusableEvidence(sampleEvidence({ reviewId: b.id, metadata: { repository: REPO, environment: 'production' } }), owner)).toBe(false);
+  });
+});
+
+describe('reviewEvidence reads', () => {
+  it('[STORE-010] reads the cited rows of another review at most EVIDENCE_READ_CONCURRENCY at a time', async () => {
+    const owner = { id: 'rev-b', target: { repository: REPO } };
+    const ids = Array.from({ length: 40 }, (_, i) => 'a-prod-' + i);
+    let inFlight = 0;
+    let peak = 0;
+    const store = {
+      listEvidence: async () => [],
+      listFindings: async () => [],
+      getEvidence: async (id: string) => {
+        peak = Math.max(peak, ++inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        inFlight--;
+        return sampleEvidence({ id, reviewId: 'rev-a', metadata: { repository: REPO, environment: 'production', executionId: 'exec-1' } });
+      },
+    };
+    const items = await reviewEvidence(store, owner, [sampleFinding({ productionEvidence: ids, previewEvidence: ['b-preview'] })]);
+    expect(items.map((e) => e.id)).toEqual(ids);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(EVIDENCE_READ_CONCURRENCY);
   });
 });

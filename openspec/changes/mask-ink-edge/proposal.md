@@ -11,6 +11,7 @@ This is a product defect, not a test one. VISUAL-002's own scenario says a foote
 ## What changes
 
 - **Mask edge (VISUAL-010).** A mask is rasterised from its CSS box rounded outward to whole device pixels, then one device pixel further on every side. The reported masked regions keep the element's own box. The rule is in `rasteriseMask`, which runs both in Node and in the browser (VISUAL-006), so both comparators keep giving the same results.
+- **Limit.** The padding is exactly one device pixel. A genuine change confined to the single device pixel next to a masked element is not compared, because it cannot be told apart from that element's anti-aliased ink; a change two device pixels out, or anything larger that reaches past the padding, is compared and reported as before. One pixel is what the measurement needed (no differing pixel lay further out), so the loss is kept to that strip.
 
 ## Impact
 

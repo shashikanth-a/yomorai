@@ -641,6 +641,20 @@ describe('API contract: who may do what', () => {
     expect(second).toEqual({ ok: true, records: first.records + 2, checkedAt: iso(w.clock.now()) });
   });
 
+  it('[AUDIT-005, AUDIT-008] a stored verification is read through its schema: a malformed or still-growing entry is never served, the log is walked again', async () => {
+    await w.settled();
+    const at = iso(w.clock.now());
+    for (const planted of [
+      { ok: true, checkedAt: at },
+      { ok: true, records: 'all', checkedAt: at },
+      { ok: false, growing: true, verifiedThroughSeq: 1, reason: 'kept growing', checkedAt: at },
+    ]) {
+      await w.store.putState('audit:verify', JSON.stringify(planted));
+      const answer = await json<Record<string, unknown>>(await w.call('maint-mia', 'GET', '/api/audit/verify'));
+      expect(answer, JSON.stringify(planted)).toEqual({ ok: true, records: expect.any(Number), checkedAt: at });
+    }
+  });
+
   it('[AUDIT-005] the maintainer check of a verification is bounded: fifty repositories at most, six at a time, stopping at the first that grants it', async () => {
     const names = Array.from({ length: 200 }, (_, i) => 'acme/r' + String(i).padStart(3, '0'));
     let inFlight = 0;

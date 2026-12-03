@@ -1,9 +1,10 @@
 import {
   ApiError,
+  AuditVerifyResponse,
+  SpendView,
   TERMINAL_STATES,
   YomoraiError,
   type ApproveResponse,
-  type AuditVerifyResponse,
   type ErrorCode,
   type EvidenceView,
   type Finding,
@@ -21,7 +22,6 @@ import {
   type TestExportResponse,
   type MemoryEntry,
   type NoiseCandidate,
-  type SpendView,
 } from '@yomorai/schemas';
 import type { Io } from './io.ts';
 import { readProject, storedToken } from './project.ts';
@@ -117,6 +117,13 @@ export class RemoteClient {
     }
   }
 
+  /** Typed boundary: a response whose shape decides an exit code is read through its schema. */
+  private async parsed<T>(schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, method: string, path: string): Promise<T> {
+    const parsed = schema.safeParse(await this.json<unknown>(method, path));
+    if (!parsed.success) throw new YomoraiError('provider_unavailable', 'The deployment returned a response this client cannot read for ' + method + ' ' + path + '.');
+    return parsed.data;
+  }
+
   health(): Promise<HealthResponse> {
     return this.json('GET', '/healthz');
   }
@@ -139,14 +146,14 @@ export class RemoteClient {
   }
   /** BUDGET-008 */
   reviewSpend(reviewId: string): Promise<SpendView> {
-    return this.json('GET', '/api/reviews/' + seg(reviewId) + '/spend');
+    return this.parsed(SpendView, 'GET', '/api/reviews/' + seg(reviewId) + '/spend');
   }
   spend(repository: string, query: { period?: string; scope?: 'repository' | 'installation' } = {}): Promise<SpendView> {
     const q = new URLSearchParams();
     if (query.period) q.set('period', query.period);
     if (query.scope) q.set('scope', query.scope);
     const qs = q.toString();
-    return this.json('GET', repoPath(repository) + '/spend' + (qs ? '?' + qs : ''));
+    return this.parsed(SpendView, 'GET', repoPath(repository) + '/spend' + (qs ? '?' + qs : ''));
   }
   /** CLASS-014 */
   memory(repository: string): Promise<{ entries: (MemoryEntry & { active: boolean })[]; candidates: NoiseCandidate[] }> {
@@ -195,7 +202,7 @@ export class RemoteClient {
     return this.json('POST', repoPath(repository) + '/tests/export', body);
   }
   auditVerify(): Promise<AuditVerifyResponse> {
-    return this.json('GET', '/api/audit/verify');
+    return this.parsed(AuditVerifyResponse, 'GET', '/api/audit/verify');
   }
 
   /** The review's server-sent events, until the stream ends. */

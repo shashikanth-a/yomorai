@@ -127,6 +127,21 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T>
   return (await (await request(path, signal ? { signal } : {})).json()) as T;
 }
 
+/** A schema from packages/schemas, as far as reading a response needs one. */
+export interface ResponseSchema<T> {
+  safeParse(value: unknown): { success: true; data: T } | { success: false };
+}
+
+/**
+ * Typed boundary: a response read through its schema. One that does not match is a failed request, never
+ * data shown as though it were well-formed (a half-read "verified" must not turn into a pass).
+ */
+export async function getParsed<T>(schema: ResponseSchema<T>, path: string, signal?: AbortSignal): Promise<T> {
+  const parsed = schema.safeParse(await getJson<unknown>(path, signal));
+  if (!parsed.success) throw new ApiFailure(0, { code: 'internal', retryable: false, message: 'The server sent a response for ' + path + ' that the dashboard cannot read.' });
+  return parsed.data;
+}
+
 export async function sendJson<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
   return (await (await request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).json()) as T;
 }

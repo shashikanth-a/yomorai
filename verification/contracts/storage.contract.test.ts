@@ -982,6 +982,29 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     expect(await writer.verifyAudit()).toMatchObject({ ok: true });
   });
 
+  it('[AUDIT-008, AUDIT-003] a record planted outside the chain is reported as a break even while the log is still being written', async () => {
+    const writer = await seedAudit(1);
+    const first = (await raw.all<Record<string, unknown>>('SELECT * FROM audit_log WHERE seq = 1'))[0]!;
+    await raw.run('INSERT INTO audit_log (seq, ts, actor_type, actor_id, action, repository, target_json, outcome, reason, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)', [
+      0,
+      first.ts,
+      'user',
+      'mallory',
+      'approval_granted',
+      first.repository,
+      first.target_json,
+      'success',
+      'planted',
+      '',
+      first.hash,
+    ] as never);
+    let n = 0;
+    const raced = racedBy('audit_head', () => writer.appendAudit(auditInput({ reason: `busy ${n++}` })));
+    const result = await new SqlMetadataStore(raced.driver, { clock }).verifyAudit();
+    expect(result).toMatchObject({ ok: false, brokenAtSeq: 1, reason: expect.stringMatching(/outside the chain/) });
+    expect(result).not.toHaveProperty('growing');
+  });
+
   it('[AUDIT-008, BUDGET-006] an entry planted past the head, or the newest entry removed, is still detected', async () => {
     const store = await migrated();
     const written = await store.appendSpend([spendInput(), spendInput(), spendInput()]);

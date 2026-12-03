@@ -801,6 +801,12 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     let prevHash = '';
     let head: { seq: number; hash: string } | undefined;
     let rounds = 0;
+    // Rows the walk cannot reach: numbered below 1 (planted outside the chain). Checked before any result,
+    // so a log that is still growing never hides one.
+    const outsideChain = async (): Promise<ChainCheck<'records'> | null> => {
+      const stray = await this.db.all<{ seq: number }>('SELECT seq FROM audit_log WHERE seq < 1 ORDER BY seq LIMIT 1');
+      return stray[0] ? { ok: false, brokenAtSeq: 1, reason: `a record numbered ${Number(stray[0].seq)} is outside the chain: inserted` } : null;
+    };
     for (;;) {
       const rows = await this.db.all<AuditRow & { repository: string | null }>(`SELECT ${AUDIT_COLUMNS}, repository FROM audit_log WHERE seq >= ? ORDER BY seq LIMIT ?`, [
         expectedSeq,
@@ -835,15 +841,14 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM audit_head WHERE id = 1'))[0];
         if (!head) return { ok: false, brokenAtSeq: expectedSeq, reason: 'the audit head is missing: deleted' };
         if (Number(head.seq) > expectedSeq - 1) {
-          if (++rounds > CHAIN_CATCH_UP_ROUNDS) return stillGrowing(expectedSeq - 1, 'audit log');
+          if (++rounds > CHAIN_CATCH_UP_ROUNDS) return (await outsideChain()) ?? stillGrowing(expectedSeq - 1, 'audit log');
           continue;
         }
         break;
       }
     }
-    // Rows the walk above cannot reach: numbered below 1 (planted outside the chain).
-    const stray = await this.db.all<{ seq: number }>('SELECT seq FROM audit_log WHERE seq < 1 ORDER BY seq LIMIT 1');
-    if (stray[0]) return { ok: false, brokenAtSeq: 1, reason: `a record numbered ${Number(stray[0].seq)} is outside the chain: inserted` };
+    const stray = await outsideChain();
+    if (stray) return stray;
     if (Number(head.seq) < expectedSeq - 1 || head.hash !== prevHash) {
       const at = Math.max(1, Math.min(Number(head.seq) + 1, expectedSeq - 1));
       return { ok: false, brokenAtSeq: at, reason: 'the audit head does not match the newest record: modified' };

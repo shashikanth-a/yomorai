@@ -1,5 +1,5 @@
 import { readSpendView } from '@yomorai/core';
-import { readVerified, evidenceExpiredAt } from '@yomorai/storage';
+import { readVerified, evidenceExpiredAt, reusableEvidence } from '@yomorai/storage';
 import {
   TERMINAL_STATES,
   YomoraiError,
@@ -172,14 +172,20 @@ export function createLocalBackend(io: BackendIo, opts: { dataDir?: string } = {
     async findingEvidence(reviewId, findingId) {
       const state = await openLocalState(dataDir);
       try {
-        await requireReview(state, reviewId);
+        const review = await requireReview(state, reviewId);
         const finding = (await state.store.listFindings(reviewId)).find((f) => f.id === findingId);
         if (!finding) throw new YomoraiError('not_found', 'Finding ' + findingId + ' does not exist in review ' + reviewId + '.');
         const evidence: EvidenceOutput[] = [];
+        // STORE-010, as the API: a production id may name the capture this review reused from another (STORE-006);
+        // a preview id, and anything else of another review, is never admitted, and counts as missing.
+        const reused = new Set(finding.productionEvidence);
+        let missing = 0;
         for (const id of [...new Set([...finding.productionEvidence, ...finding.previewEvidence])]) {
           const item = await state.store.getEvidence(id);
-          // Evidence of another review is never returned, whatever a finding refers to.
-          if (!item || item.reviewId !== reviewId) continue;
+          if (!item || (item.reviewId !== reviewId && !(reused.has(id) && reusableEvidence(item, review)))) {
+            missing++;
+            continue;
+          }
           let status: EvidenceStatus = 'verified';
           let bytes: Uint8Array | null = null;
           if (evidenceExpiredAt(item) !== null) status = 'expired';
@@ -193,7 +199,8 @@ export function createLocalBackend(io: BackendIo, opts: { dataDir?: string } = {
           const content = bytes;
           evidence.push({ item, status, read: async () => content ?? new Uint8Array() });
         }
-        return { finding, evidence, supported: evidence.length > 0 && evidence.every((e) => e.status === 'verified') };
+        // STORE-002: a finding stands only on evidence that is all there and all matches its hash.
+        return { finding, evidence, supported: missing === 0 && evidence.length > 0 && evidence.every((e) => e.status === 'verified') };
       } finally {
         state.close();
       }

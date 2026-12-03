@@ -4,6 +4,23 @@ import type { EvidenceItem, Finding, Review } from '@yomorai/schemas';
 type Reader = Pick<MetadataStore, 'listEvidence' | 'getEvidence' | 'listFindings'>;
 type Owner = Pick<Review, 'id'> & { target: Pick<Review['target'], 'repository'> };
 
+/** The most evidence rows read at once: a review can cite hundreds, and each read is a database round trip. */
+export const EVIDENCE_READ_CONCURRENCY = 6;
+
+/** Maps `items` with at most `limit` calls of `fn` in flight; results keep the order of `items`. */
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 /**
  * Whether an evidence row another review captured can stand in this review (STORE-006, STORE-010): only a
  * production capture of the same repository, the only kind the production-baseline cache reuses.
@@ -26,7 +43,7 @@ export async function reviewEvidence(store: Reader, review: Owner, findings?: Fi
   // An execution is named by its originating review and its id; every capture of it belongs to the reuse.
   const executions = new Map<string, Set<string>>();
   const foreign: EvidenceItem[] = [];
-  for (const item of await Promise.all([...cited].map((id) => store.getEvidence(id)))) {
+  for (const item of await mapLimit([...cited], EVIDENCE_READ_CONCURRENCY, (id) => store.getEvidence(id))) {
     if (!item || !reusableEvidence(item, review)) continue;
     foreign.push(item);
     const of = executions.get(item.reviewId) ?? new Set<string>();

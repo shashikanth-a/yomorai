@@ -21,7 +21,7 @@ import { sampleObservation } from '../../../../packages/schemas/src/testing.ts';
 import { sampleCandidate, sampleEvidence, sampleFinding, sampleReview, sampleUsage } from '../../../../packages/storage/src/testing.ts';
 import { sampleConfig } from '../../../../verification/e2e/review.ts';
 import { getJson, isApiFailure, repoPath, sendJson } from '../api/client.ts';
-import { fetchReviews, keys } from '../api/queries.ts';
+import { fetchAuditVerify, fetchReviewSpend, fetchReviews, fetchSpend, keys } from '../api/queries.ts';
 import { ReviewList } from '../screens/ReviewList.tsx';
 import { Repositories } from '../screens/Repositories.tsx';
 import { Settings } from '../screens/Settings.tsx';
@@ -469,6 +469,41 @@ describe('dashboard: spend checked while it is written', () => {
     verified: false,
     notice: 'Estimated cost.',
   };
+
+  /** Answers every request with `body`, as a server sending a malformed response would. */
+  const answering = async <T>(body: unknown, run: () => Promise<T>): Promise<T> => {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
+    try {
+      return await run();
+    } finally {
+      globalThis.fetch = real;
+    }
+  };
+  const failure = (p: Promise<unknown>) =>
+    p.then(
+      () => null,
+      (e: unknown) => e,
+    );
+
+  it('[AUDIT-008, AUDIT-005] the audit check and spend are read through their schemas: a malformed response is an error, never a verdict', async () => {
+    for (const bad of [{ ok: true }, { ok: true, records: '12' }, { ok: false, growing: true }, { ok: false, brokenAtSeq: 3 }, { ok: 'yes', records: 1 }]) {
+      const e = await answering(bad, () => failure(fetchAuditVerify()));
+      expect(isApiFailure(e), JSON.stringify(bad)).toBe(true);
+    }
+    expect(await answering({ ok: false, growing: true, verifiedThroughSeq: 4, reason: 'kept growing', checkedAt: '2026-12-01T00:00:00.000Z' }, () => fetchAuditVerify())).toMatchObject({
+      growing: true,
+    });
+    for (const bad of [
+      { ...view, verified: 'yes' },
+      { ...view, stillWriting: false },
+      { ...view, totals: undefined },
+    ]) {
+      expect(isApiFailure(await answering(bad, () => failure(fetchReviewSpend('rev-1'))))).toBe(true);
+      expect(isApiFailure(await answering(bad, () => failure(fetchSpend(REPO, month, 'repository'))))).toBe(true);
+    }
+    expect(await answering({ ...view, stillWriting: true }, () => fetchReviewSpend('rev-1'))).toMatchObject({ stillWriting: true, verified: false });
+  });
 
   it('[AUDIT-008, BUDGET-008] a ledger still being written gets a quiet note, not the red "cannot be verified" banner; a failed check keeps it', () => {
     const writing = renderToStaticMarkup(

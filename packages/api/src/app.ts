@@ -20,7 +20,7 @@ import {
   type ApiTokenView,
   type ApproveResponse,
   type AuditInput,
-  type AuditVerifyResponse,
+  AuditVerifyResponse,
   type AuthProfileView,
   type ConfigResponse,
   type CreateTokenResponse,
@@ -1131,8 +1131,10 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     const cached = await store.getState(AUDIT_VERIFY_KEY);
     if (cached !== null) {
       try {
-        const hit = JSON.parse(cached) as AuditVerifyResponse & { checkedAt: string };
-        if (clock.now() - Date.parse(hit.checkedAt) < AUDIT_VERIFY_TTL_MS && clock.now() >= Date.parse(hit.checkedAt)) return c.json(hit);
+        // Typed boundary: a stored entry is read through its schema; one that does not match is walked again.
+        const hit = AuditVerifyResponse.safeParse(JSON.parse(cached));
+        const at = hit.success && hit.data.checkedAt ? Date.parse(hit.data.checkedAt) : NaN;
+        if (hit.success && !('growing' in hit.data) && clock.now() - at < AUDIT_VERIFY_TTL_MS && clock.now() >= at) return c.json(hit.data);
       } catch {
         // An unreadable entry is replaced below.
       }

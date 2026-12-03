@@ -162,6 +162,37 @@ describe('compareVisual: masking', () => {
     expect(r.masked).toEqual([{ selector: 'body/footer[1]/time[1]', reason: 'dynamic content: <time> element', box: clock }]);
   });
 
+  it('[VISUAL-010] the padding is one device pixel only: a real one-pixel change two device pixels past a masked edge is reported, one exactly adjacent is absorbed', () => {
+    // The trade-off the padding makes: a change confined to the single device pixel next to a masked
+    // element cannot be told from that element's anti-aliased ink, so it is not compared. One pixel
+    // further out it is compared like any other pixel.
+    // As in the run that found VISUAL-010, the masked clock and the page elsewhere changed too, so regions are reported.
+    const other: Box = { x: 20, y: 100, width: 50, height: 50 };
+    const right = clock.x + clock.width;
+    const pixel = (x: number): Box => ({ x, y: 261, width: 1, height: 1 });
+    const production = { png: png(W, H, [{ box: clock, colour: BLUE }]), dom: dom([footer('10:41:02')]) };
+    const changedAt = (x: number) =>
+      run({
+        production,
+        preview: {
+          png: png(W, H, [
+            { box: clock, colour: RED },
+            { box: pixel(x), colour: RED },
+            { box: other, colour: RED },
+          ]),
+          dom: dom([footer('10:41:02')]),
+        },
+      });
+
+    const beyond = changedAt(right + 1);
+    expect(beyond.regions).toContainEqual(pixel(right + 1));
+    expect(beyond.observations.map((o) => o.region)).toContainEqual(pixel(right + 1));
+
+    const adjacent = changedAt(right);
+    expect(adjacent.regions).toEqual([other]);
+    expect(adjacent.observations.map((o) => o.region)).toEqual([other]);
+  });
+
   it('[VISUAL-010] pads a mask by one device pixel at any device scale, and no further', () => {
     const box: Box = { x: 10.5, y: 4, width: 5, height: 2 };
     for (const scale of [1, 2]) {

@@ -139,8 +139,8 @@ resource asks first (`--yes` skips the questions). The steps, in order:
    and the credentials key are kept in `~/.config/yomorai/<name>/` (mode
    0600), and a second run reuses them.
 4. Model API keys, if you configure models (manual).
-5. `wrangler d1 migrations apply yomorai --remote` — **see the warning in
-   [Database schema](#4-database-schema)**.
+5. `wrangler d1 migrations apply yomorai --remote` (see
+   [Database schema](#4-database-schema)).
 6. `wrangler deploy`.
 7. The setup page: open `https://<worker>/setup` and paste the token (the
    command prints the copy command, for example
