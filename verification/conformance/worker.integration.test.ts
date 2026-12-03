@@ -20,7 +20,7 @@ import { createApi } from '@yomorai/api';
 import { chooseDerived, sureDerived, type LedgerPort } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
 import { CHECK_NAME, runActionIdentifier, runAgainAction } from '@yomorai/reporting';
-import { STAGES, YomoraiError, type AuditRecord, type Review, type ReviewEvent, type StartReviewResponse } from '@yomorai/schemas';
+import { STAGES, YomoraiError, type AuditRecord, type DomNode, type Review, type ReviewEvent, type StartReviewResponse } from '@yomorai/schemas';
 import { signWebhookBody } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
 import { noopLogger } from '@yomorai/telemetry';
@@ -888,8 +888,9 @@ const CONFIG_MANY = CONFIG.replace(
 );
 
 describe('worker: review as Workflow steps', () => {
-  async function approvedMany(): Promise<{ review: Review; inputKey: string }> {
-    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': CONFIG_MANY });
+  const approvedMany = () => approvedWith(CONFIG_MANY);
+  async function approvedWith(config: string): Promise<{ review: Review; inputKey: string }> {
+    w.github.setFiles(REPO, 'main', { 'yomorai.config.yaml': config });
     const review = await opened(w, 1);
     w.github.setFiles(REPO, sha(1), { 'src/App.tsx': 'export const App = () => null;\n' });
     expect((await w.deliver('issue_comment', commentPayload('maint-mia', '/yomorai approve ' + sha(1)))).body.outcome).toBe('approved_and_started');
@@ -967,6 +968,112 @@ describe('worker: review as Workflow steps', () => {
     const done2 = (await w.agent.getReview(review.id))!;
     expect(done2.state).toBe('succeeded');
     expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
+  });
+
+  /** A browser whose pages offer a disclosure button and a select to derive scenarios from, with a timeline of executions. */
+  function controlsBrowser(delays: { visitPreview: number; visitProduction: number; derived: number }) {
+    // A page with a disclosure button and a select to derive scenarios from.
+    const node = (id: number, parent: number | null, tag: string, extra: Partial<DomNode> = {}): DomNode => ({
+      id,
+      parent,
+      depth: parent === null ? 0 : 1,
+      tag,
+      attrs: {},
+      text: '',
+      box: { x: 0, y: id * 20, width: 200, height: 18 },
+      visible: true,
+      interactive: false,
+      role: null,
+      name: null,
+      styles: {},
+      path: 'html>' + tag + ':' + id,
+      ...extra,
+    });
+    const nodes = [
+      node(0, null, 'body'),
+      node(1, 0, 'button', { attrs: { 'aria-expanded': 'false' }, interactive: true, role: 'button', name: 'Open filters' }),
+      node(2, 0, 'select', { attrs: { id: 'sort' }, interactive: true, role: 'combobox', name: 'Sort' }),
+      node(3, 2, 'option', { attrs: { value: 'name' }, text: 'Name' }),
+      node(4, 2, 'option', { attrs: { value: 'price' }, text: 'Price' }),
+    ];
+    const timeline: { id: string; environment: string; start: number; end: number }[] = [];
+    let visitId = '';
+    const base = scriptedBrowser();
+    const browser: BrowserProvider = {
+      name: 'scripted',
+      execute: async (request) => {
+        const start = performance.now();
+        const visit = request.scenario.id === visitId;
+        await new Promise((resolve) => setTimeout(resolve, visit ? (request.environment === 'production' ? delays.visitProduction : delays.visitPreview) : delays.derived));
+        const out = await base.execute(request);
+        timeline.push({ id: request.scenario.id, environment: request.environment, start, end: performance.now() });
+        return { ...out, checkpoints: out.checkpoints.map((c) => ({ ...c, dom: { ...c.dom!, nodes } })) };
+      },
+      close: async () => {},
+    };
+    return { browser, timeline, watch: (id: string) => void (visitId = id) };
+  }
+
+  it("[SCEN-010, BROWSER-009, LIFE-013] a visit's derived scenarios run in its own batch beside its production passes, so the batch takes about as long as the longer of the two, not their sum", async () => {
+    const { inputKey } = await approvedWith(CONFIG);
+    // The visit's production passes are slow (300 ms each, its preview 10 ms); every derived execution takes 100 ms.
+    const { browser, timeline, watch } = controlsBrowser({ visitPreview: 10, visitProduction: 300, derived: 100 });
+    const planned = (await plannedScenarios(w.ports({ browser }), w.inputs, inputKey)).scenarios;
+    const visit = planned.find((s) => s.steps.length === 1)!;
+    watch(visit.id);
+    const begun = performance.now();
+    const out = await runPreparedBatch(w.ports({ browser }), w.inputs, inputKey, [visit], 'batch:w1:0');
+    const ended = performance.now();
+    const found = (out.derived[visit.id] ?? []).map((s) => s.id);
+    expect(found.length).toBeGreaterThan(0);
+    // Everything the visit found fits, so the batch ran all of it itself.
+    expect(out.ranDerived).toEqual(found);
+    const of = (id: string, environment?: string) => timeline.filter((t) => t.id === id && (!environment || t.environment === environment));
+    const visitPreview = of(visit.id, 'preview')[0]!;
+    const visitProduction = of(visit.id, 'production');
+    expect(visitProduction.length).toBeGreaterThan(0);
+    const visitEnd = Math.max(...visitProduction.map((t) => t.end));
+    for (const id of found) {
+      const [preview] = of(id, 'preview');
+      const production = of(id, 'production');
+      // Finished within the batch; its preview after the visit's preview, its production after its own preview (BROWSER-009).
+      expect(preview).toBeDefined();
+      expect(production.length).toBeGreaterThan(0);
+      expect(preview!.start).toBeGreaterThanOrEqual(visitPreview.end);
+      for (const p of production) {
+        expect(p.start).toBeGreaterThanOrEqual(preview!.end);
+        expect(p.end).toBeLessThanOrEqual(ended);
+      }
+      // Beside the visit's production passes, not after them.
+      expect(preview!.start).toBeLessThan(visitEnd);
+    }
+    // The batch's length is about the longer of the two chains, well under their sum.
+    const visitChain = visitEnd - visitPreview.start;
+    const derivedChain = Math.max(...found.map((id) => Math.max(...of(id).map((t) => t.end)) - of(id, 'preview')[0]!.start));
+    expect(ended - begun).toBeLessThan(visitChain + derivedChain / 2);
+  });
+
+  it('[SCEN-010, SCEN-005, LIFE-013] under the scenario limit a batch runs only what its visit alone makes sure, and returns only once their production passes have finished', async () => {
+    // One visit, room for only one of what it finds: the batch runs the best one and leaves the other to the choice.
+    const { inputKey } = await approvedWith(CONFIG + 'budgets: { limits: { maxScenarios: 2 } }\n');
+    // Here the derived executions are the slow ones (200 ms each), the visit's quick.
+    const { browser, timeline, watch } = controlsBrowser({ visitPreview: 10, visitProduction: 20, derived: 200 });
+    const { scenarios: planned, config } = await plannedScenarios(w.ports({ browser }), w.inputs, inputKey);
+    expect(planned).toHaveLength(1);
+    const visit = planned[0]!;
+    watch(visit.id);
+    const out = await runPreparedBatch(w.ports({ browser }), w.inputs, inputKey, [visit], 'batch:w1:0');
+    const ended = performance.now();
+    const found = out.derived[visit.id] ?? [];
+    expect(found.length).toBeGreaterThan(1);
+    const best = chooseDerived(planned, out.derived, config.budgets.limits).run.map((x) => x.id);
+    expect(best).toHaveLength(1);
+    expect(out.ranDerived).toEqual(best);
+    // Only that one ran, and all of it (preview and production) before the batch returned.
+    const derivedRuns = timeline.filter((t) => t.id !== visit.id);
+    expect(new Set(derivedRuns.map((t) => t.id))).toEqual(new Set(best));
+    expect(derivedRuns.filter((t) => t.environment === 'production').length).toBeGreaterThan(0);
+    for (const t of derivedRuns) expect(t.end).toBeLessThanOrEqual(ended);
   });
 
   it('[LIFE-013, BROWSER-012] with a batch limit, no more batch steps run at once than the limit, and every batch still runs', async () => {
@@ -1472,9 +1579,13 @@ describe('worker: derived scenarios start with the batch that found them', () =>
   const visitOf = (route: string) => ({ id: 'visit' + route, route, viewport: 'desktop-1280', steps: [{ action: 'visit' }], priority: 50 }) as unknown as Sc;
   const derivedOf = (route: string, n: number, priority: number) => ({ id: 'derived' + route + '-' + n, route, viewport: 'desktop-1280', steps: [{}, {}], priority }) as unknown as Sc;
   const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  /** Review steps over a scripted batch runner: `found` per visit id, and how long each first-wave batch takes. */
-  function scripted(planned: Sc[], found: Record<string, Sc[]>, limits: { maxScenarios: number; maxDerivedPerRoute: number }, delayOf: (name: string) => Promise<unknown>) {
+  /**
+   * Review steps over a scripted batch runner: `found` per visit id, and how long each first-wave batch takes. With
+   * `inBatch`, a batch runs what each of its visits alone makes sure itself, as the engine does, and reports it.
+   */
+  function scripted(planned: Sc[], found: Record<string, Sc[]>, limits: { maxScenarios: number; maxDerivedPerRoute: number }, delayOf: (name: string) => Promise<unknown>, inBatch = false) {
     const ran: Record<string, string[]> = {};
+    const ranInBatch: Record<string, string[]> = {};
     const events: string[] = [];
     const r: ReviewSteps = {
       probeDeployments: async () => ({ ready: true }),
@@ -1485,14 +1596,17 @@ describe('worker: derived scenarios start with the batch that found them', () =>
         events.push('start:' + name);
         await delayOf(name);
         events.push('end:' + name);
-        return { derived: Object.fromEntries(list.filter((s) => found[s.id]).map((s) => [s.id, found[s.id]!])) };
+        const derived = Object.fromEntries(list.filter((s) => found[s.id]).map((s) => [s.id, found[s.id]!]));
+        if (!inBatch || !name.startsWith('w1:')) return { derived };
+        ranInBatch[name] = list.flatMap((s) => sureDerived(planned, { [s.id]: found[s.id] ?? [] }, [s.id], limits).map((x) => x.id));
+        return { derived, ranDerived: ranInBatch[name] };
       },
       chooseDerived: (from, f, l) => chooseDerived(from, f, l).run,
       sureDerived,
       now: () => 0,
       maxParallelBatches: 12,
     };
-    return { r, ran, events };
+    return { r, ran, ranInBatch, events };
   }
 
   it('[SCEN-010, BROWSER-009, LIFE-013] a derived scenario starts as soon as the batch that found it has finished, while a slow unrelated first-wave batch still runs', async () => {
@@ -1566,6 +1680,36 @@ describe('worker: derived scenarios start with the batch that found them', () =>
       expect(replay.ran).toEqual({});
     }
     expect(Object.keys(reference!).sort()).toEqual(['w1:0', 'w1:1', 'w1:2', 'w1:3', 'w2:0:0', 'w2:1:0', 'w2:2:0', 'w2:3:0', 'w2:all:0', 'w2:all:1', 'w2:all:2']);
+  });
+
+  it('[SCEN-010, SCEN-005, LIFE-013] what batches ran themselves is not run again: further sure ones of the batch stream, and the remainder is exactly the choice minus what already started', async () => {
+    // Two batches of two visits, each visit finding two; room for 7 of the 8. A visit alone makes its best sure (run in
+    // its batch); a batch's two visits together make its best three sure (one more streams); the last one chosen
+    // competes until every visit has been seen.
+    const routes = ['/a', '/b', '/c', '/d'];
+    const planned = routes.map(visitOf);
+    const found: Record<string, Sc[]> = Object.fromEntries(routes.map((route, i) => ['visit' + route, [derivedOf(route, 1, 90 - 10 * i), derivedOf(route, 2, 10 + 10 * i)]]));
+    const limits = { maxScenarios: planned.length + 7, maxDerivedPerRoute: 2 };
+    const chosen = chooseDerived(planned, found, limits).run.map((x) => x.id);
+    let reference: unknown = null;
+    for (const order of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      const s = stepRuntime();
+      const { r, ran, ranInBatch, events } = scripted(planned, found, limits, (name) => settle(name.startsWith('w1:') ? 5 * (order.indexOf(Number(name.slice(3))) + 1) : 1), true);
+      expect((await runReviewSteps(s.runtime, { ...r, maxParallelBatches: 2 })).status).toBe('succeeded');
+      expect(ranInBatch).toEqual({ 'w1:0': ['derived/a-1', 'derived/b-1'], 'w1:1': ['derived/c-1', 'derived/d-1'] });
+      const second = Object.fromEntries(Object.entries(ran).filter(([name]) => name.startsWith('w2:')));
+      expect(second).toEqual({ 'w2:0:0': ['derived/b-2'], 'w2:1:0': ['derived/d-2'], 'w2:all:0': ['derived/c-2'] });
+      // In the batches, streamed or after every visit: exactly the choice, each once.
+      expect([...Object.values(ranInBatch).flat(), ...Object.values(second).flat()].sort()).toEqual([...chosen].sort());
+      // The streamed one started before the other first-wave batch finished.
+      const firstDone = order[0]!;
+      expect(events.indexOf('start:w2:' + firstDone + ':0')).toBeLessThan(events.indexOf('end:w1:' + order[1]));
+      reference ??= second;
+      expect(second).toEqual(reference);
+    }
   });
 
   it('[BROWSER-012, LIFE-013] first-wave batches and the derived batches started beside them share the browser limit', async () => {

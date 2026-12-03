@@ -46,9 +46,10 @@ import { withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } fro
  *                           retried step repeats only unfinished work (LIFE-008)
  *   exec:<wave>:<n>         browser work per batch of scenarios, fanned out in parallel; each
  *                           holds one of the repository's browser slots (BROWSER-012). Derived
- *                           scenarios start as soon as the batch that found them has finished
- *                           when they run whatever other visits find (`exec:w2:<batch>:<n>`),
- *                           the rest once every visit has run (`exec:w2:all:<n>`)
+ *                           scenarios that run whatever other visits find run in the batch of
+ *                           the visit that found them, or start as soon as it has finished
+ *                           (`exec:w2:<batch>:<n>`); the rest once every visit has run
+ *                           (`exec:w2:all:<n>`)
  *   finish                  release what the review still holds in the ledger, drop the
  *                           prepared input, and show the final state on the check run when
  *                           the review ended without a report
@@ -91,7 +92,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       const runner = runners.get(runners.idFromName(reviewId + ':' + name));
       const r = await runner.runBatch({ reviewId, repository, installationId, selftest: Boolean(selftest), inputKey: prepared.ok ? prepared.inputKey : '', name, scenarios });
       if (!r.ok) throw new NonRetryableError(r.message, r.code);
-      return { derived: r.derived };
+      return { derived: r.derived, ranDerived: r.ranDerived };
     };
     // AUTHZ-008: a pre-capture instance captures production for the baseline cache and does nothing else.
     if (event.payload.precapture) {

@@ -79,7 +79,7 @@ import { createRedactor, sha256Hex, utf8 } from '@yomorai/security';
 import { expiryFor, readVerified } from '@yomorai/storage';
 import { noopTracer, scoreRecords, stableSpanId, type Score, type Span } from '@yomorai/telemetry';
 import { ALL_CATEGORIES, DEFAULT_EXECUTION_POOL, type EngineDeps, type ReviewInput, type RunRef, type ScenarioRuns } from './context.ts';
-import { chooseDerived, derivationPlan } from './derive.ts';
+import { chooseDerived, derivationPlan, sureDerived } from './derive.ts';
 import { blockedAuditRecords, describeNavigationFailure } from './navigation.ts';
 import { derivedIds, Semaphore } from './pool.ts';
 import { aggregateObservations } from './aggregate.ts';
@@ -108,6 +108,11 @@ export interface ReviewOutcome {
   planned?: Scenario[];
   /** With `batch`: what each visit of the batch found (SCEN-007), by visit id. */
   derived?: Record<string, Scenario[]>;
+  /**
+   * With `batch`: the derived scenarios the batch ran itself, beside its visits' production passes, because they
+   * run whatever the other visits find (SCEN-010): ids, in the order their visits found them.
+   */
+  ranDerived?: string[];
 }
 
 /**
@@ -1765,14 +1770,31 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (opts.until === 'plan_scenarios') return pause({ planned: s3.value.scenarios });
 
     // Workflow batch step (LIFE-013): run these scenarios' executions and comparisons, record them, report
-    // what visits found, and leave every stage to its own step.
+    // what visits found, and leave every stage to its own step. A visit's derived scenarios that run whatever the
+    // other visits find start as soon as its preview has found them, beside its production passes, in this batch's
+    // pool (SCEN-007, SCEN-010, BROWSER-009). Which ones depends only on that visit's own page and the limits, so a
+    // retried or replayed step runs the same ones.
     if (opts.batch) {
       generation = opts.batch.generation;
+      const planned = s3.value.scenarios;
       const found: Record<string, Scenario[]> = {};
+      const ranDerived: string[] = [];
       const follow: Promise<unknown>[] = [];
-      await together(Promise.all(opts.batch.scenarios.map((scenario) => previewAndFollow(scenario, d, { attempt: 1 }, s3.value.scenarios, (visit, kept) => void (found[visit.id] = kept), follow))));
-      await together(Promise.all(follow));
-      return pause({ derived: found });
+      const onFound = (visit: Scenario, kept: Scenario[]) => {
+        found[visit.id] = kept;
+        for (const scenario of sureDerived(planned, { [visit.id]: kept }, [visit.id], config.budgets.limits)) {
+          ranDerived.push(scenario.id);
+          follow.push(previewAndFollow(scenario, d, { attempt: 1 }, planned, onFound, follow));
+        }
+      };
+      await together(Promise.all(opts.batch.scenarios.map((scenario) => previewAndFollow(scenario, d, { attempt: 1 }, planned, onFound, follow))));
+      // A derived preview adds its own production passes to `follow` when it finishes: wait until nothing more is added.
+      for (let done = 0; done < follow.length;) {
+        const upTo = follow.length;
+        await together(Promise.all(follow.slice(done)));
+        done = upTo;
+      }
+      return pause({ derived: found, ranDerived });
     }
 
     // 4. Preview. It runs first: it shows which step changes state, so production can stop before it (SCEN-008).
@@ -1781,7 +1803,6 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       forgetFailures();
       const ctx = { attempt, span };
       const planned = s3.value.scenarios;
-      const { fitsAlways } = derivationPlan(planned, config.budgets.limits);
       const found: Record<string, Scenario[]> = {};
       const perRoute = new Map<string, Scenario[]>();
       const previews = new Map<string, Promise<ScenarioRuns>>();
@@ -1792,7 +1813,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       const onFound = (visit: Scenario, kept: Scenario[], omitted: Scenario[]) => {
         found[visit.id] = kept;
         perRoute.set(visit.id, omitted);
-        if (fitsAlways) kept.forEach(start);
+        // SCEN-010: whatever runs regardless of the visits not seen yet starts now.
+        sureDerived(planned, found, Object.keys(found), config.budgets.limits).forEach(start);
       };
       await together(Promise.all(planned.map(start)));
       // SCEN-005/010: derived scenarios that do not all fit are chosen by priority once every visit has run.
@@ -2079,7 +2101,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     throw error;
   }
 
-  async function pause(extra: Pick<ReviewOutcome, 'planned' | 'derived'> = {}): Promise<ReviewOutcome> {
+  async function pause(extra: Pick<ReviewOutcome, 'planned' | 'derived' | 'ranDerived'> = {}): Promise<ReviewOutcome> {
     if (deadlineTimer) clearTimeout(deadlineTimer);
     await Promise.allSettled([...executions.values(), ...comparisons.values(), ...productions.values()]);
     root.end({ output: { status: 'paused', until: opts.until ?? 'batch' } });

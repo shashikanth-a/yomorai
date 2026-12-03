@@ -12,10 +12,11 @@ import type { Logger } from '@yomorai/telemetry';
  *   comparison. The stage steps that follow assemble those records in plan order.
  * - Scenarios derived from what the first wave's visits found run in a second wave; which ones run is
  *   decided from the first wave's results by the same rule the engine applies (SCEN-007, SCEN-010). The
- *   second wave does not wait for the whole first wave: the derived scenarios a first-wave batch's visits
- *   found that run whatever the other visits find start as soon as that batch has finished, in steps
- *   `exec:w2:<batch>:<n>`; those that compete with scenarios not found yet start once every visit has run,
- *   in steps `exec:w2:all:<n>`. What each step runs depends only on recorded step results, never on the
+ *   second wave does not wait for the whole first wave. A visit's derived scenarios that run whatever the
+ *   other visits find run inside the visit's own batch, as soon as its preview has found them, beside its
+ *   production passes (`ranDerived`). Those that the batch's visits together make sure start as soon as the
+ *   batch has finished, in steps `exec:w2:<batch>:<n>`; those that compete with scenarios not found yet start
+ *   once every visit has run, in steps `exec:w2:all:<n>`. What each step runs depends only on recorded step results, never on the
  *   order batches finished in, so its name stays deterministic and the scenarios that run are the same.
  * - Deployments that are not ready yet are polled between steps with durable sleep: no step stays open
  *   while waiting. The readiness deadline is fixed by the first probe, a step result, so it is the same on
@@ -67,8 +68,12 @@ export interface ReviewSteps {
   runVision?(): Promise<StageRun>;
   /** The scenarios the plan stage chose (after it has run). */
   planned(): Promise<{ scenarios: Scenario[]; maxScenarios: number; maxDerivedPerRoute: number }>;
-  /** Run one batch: previews, production passes and comparisons of `scenarios`; visits report what they found. */
-  runBatch(name: string, scenarios: Scenario[]): Promise<{ derived: Record<string, Scenario[]> }>;
+  /**
+   * Run one batch: previews, production passes and comparisons of `scenarios`; visits report what they found, and
+   * `ranDerived` the derived scenarios the batch ran itself (those `sureDerived` gives for one visit alone). A result
+   * recorded before batches ran any has none.
+   */
+  runBatch(name: string, scenarios: Scenario[]): Promise<{ derived: Record<string, Scenario[]>; ranDerived?: string[] }>;
   /** The derived scenarios that run, chosen from what every visit found. */
   chooseDerived(planned: Scenario[], found: Record<string, Scenario[]>, limits: { maxScenarios: number; maxDerivedPerRoute: number }): Scenario[];
   /**
@@ -198,15 +203,20 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
   const results = await Promise.all(
     first.map(async (group, i) => {
       const result = await exec('w1:' + i, group);
-      // SCEN-007, SCEN-010: what this batch's visits found that runs whatever the other visits find starts now. It
-      // depends on this batch's recorded result alone, so the step names and their scenarios are the same on every
-      // replay, whichever batch finished first. Sized as if every first-wave batch found as many.
-      const sure = r.sureDerived(
-        plan.scenarios,
-        result.derived,
-        group.map((s) => s.id),
-        plan,
-      );
+      // SCEN-007, SCEN-010: the batch itself ran what each visit's page alone made sure, beside the visit's production
+      // passes. What the batch's visits found together makes sure as well starts now. Both depend on this batch's
+      // recorded result alone, so the step names and their scenarios are the same on every replay, whichever batch
+      // finished first. Sized as if every first-wave batch found as many.
+      const ran = new Set(result.ranDerived ?? []);
+      for (const id of ran) started.add(id);
+      const sure = r
+        .sureDerived(
+          plan.scenarios,
+          result.derived,
+          group.map((s) => s.id),
+          plan,
+        )
+        .filter((s) => !ran.has(s.id));
       for (const s of sure) started.add(s.id);
       launch('w2:' + i, sure, sure.length * first.length);
       return result;

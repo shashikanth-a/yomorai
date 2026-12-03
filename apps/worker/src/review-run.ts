@@ -482,10 +482,10 @@ export async function runPreparedBatch(
   inputKey: string,
   scenarios: Scenario[],
   generation: string,
-): Promise<{ derived: Record<string, Scenario[]>; status: ReviewOutcome['status'] }> {
+): Promise<{ derived: Record<string, Scenario[]>; ranDerived: string[]; status: ReviewOutcome['status'] }> {
   const input = withPlan(p, await loadPrepared(inputs, inputKey));
   const outcome = await runReview(await engineDeps(p, input.config), input, { batch: { scenarios, generation } });
-  return { derived: outcome.derived ?? {}, status: outcome.status };
+  return { derived: outcome.derived ?? {}, ranDerived: outcome.ranDerived ?? [], status: outcome.status };
 }
 
 /**

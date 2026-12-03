@@ -70,3 +70,4 @@
 ## 10. Derived scenarios start with the batch that found them (BROWSER-009, SCEN-010, LIFE-013)
 
 - [x] 10.1 On the Worker, a derived scenario that runs whatever the other visits find starts as soon as the batch that found it has finished; the rest start once every visit has been seen. The chosen set, the step names and what each step runs never depend on completion order (BROWSER-009, SCEN-010, LIFE-013).
+- [x] 10.2 A batch runs the derived scenarios its visit's page alone makes sure itself, as soon as the visit's preview has found them and beside its production passes, and reports them; the Workflow starts only the rest. The in-process engine starts whatever the visits seen so far make sure (BROWSER-009, SCEN-010, LIFE-013).
