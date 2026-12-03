@@ -341,6 +341,16 @@ describe('diff-scoped planning', () => {
     for (const s of plan.omitted) expect(countsAsPartial(s)).toBe(true);
   });
 
+  it('[SCEN-014] under a tight limit, a route the import graph reached outranks one only inside a global scope; a critical route stays configured', () => {
+    const all: KnownRoute[] = [{ path: '/a' }, { path: '/b' }, { path: '/z' }, { path: '/pricing', critical: true }];
+    const config = cfg({ budgets: { limits: { maxScenarios: 2, maxViewports: 1 } }, defaultViewports: ['desktop-1440'] });
+    const plan = planScenarios({ config, intent: { ...intent([{ path: '/z', impact: 'speculative' }]), changeScope: { allRoutes: 'a stylesheet changed', routes: [], global: true } }, routes: all });
+    expect(plan.scenarios.map((s) => s.route).sort()).toEqual(['/pricing', '/z']);
+    expect(plan.scenarios.find((s) => s.route === '/pricing')!.impact).toBe('configured');
+    expect(plan.omitted.map((s) => s.route).sort()).toEqual(['/a', '/b']);
+    for (const s of plan.omitted) expect(countsAsPartial(s)).toBe(true);
+  });
+
   it('[SCEN-010] at most maxDerivedPerRoute derived scenarios per route and viewport, taken in turn from each kind; the rest are listed with reason per_route_limit', () => {
     const base = planScenarios({ config: cfg(), intent: intent([{ path: '/products', impact: 'direct' }]), routes }).scenarios.find((s) => s.route === '/products' && s.steps.length === 1)!;
     const form = node({ tag: 'form', name: 'Search' });

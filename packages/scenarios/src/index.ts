@@ -160,7 +160,7 @@ export function planScenarios(input: PlanInput): Plan {
     }
   }
 
-  const visit = (route: KnownRoute, impact: Scenario['impact'], source: ScenarioSource) => {
+  const visit = (route: KnownRoute, impact: Scenario['impact'], source: ScenarioSource, bonus = 0) => {
     const path = route.visit ?? route.path;
     if (path.includes(':') || path.includes('*')) return; // a parameterised route with no concrete path cannot be visited
     for (const viewport of viewportsFor(config, route.viewports)) {
@@ -175,6 +175,7 @@ export function planScenarios(input: PlanInput): Plan {
           impact,
           requires: route.requires,
           steps: [{ action: 'navigate', path }],
+          bonus,
         }),
       );
     }
@@ -191,7 +192,8 @@ export function planScenarios(input: PlanInput): Plan {
     const inScope = new Set(scope.routes);
     for (const route of input.routes) {
       const path = route.visit ?? route.path;
-      if (scope.allRoutes !== null || inScope.has(route.path) || inScope.has(path)) visit(route, 'speculative', 'changed_route');
+      // Below a route the import graph reached, so the limit drops these first.
+      if (scope.allRoutes !== null || inScope.has(route.path) || inScope.has(path)) visit(route, 'speculative', 'changed_route', -5);
     }
   }
 

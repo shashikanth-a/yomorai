@@ -1696,6 +1696,15 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
             .slice(0, 2)
             .map((k) => ({ ...r, path: k.path }));
         }),
+        // SCEN-014: a scope entry such as /products/:id covers every known concrete route it matches.
+        ...(intent.changeScope
+          ? {
+              changeScope: {
+                ...intent.changeScope,
+                routes: concreteScopeRoutes(intent.changeScope.routes, routes),
+              },
+            }
+          : {}),
       };
       let plan = planScenarios({ config, intent: concrete, routes });
       let scenarios = plan.scenarios;
@@ -2090,4 +2099,18 @@ export function reviewScores(report: ReviewReport, spend: readonly SpendEntry[])
 /** LIFE-015: what the verdict consists of, per finding: classification and severity (and the conclusion beside it). */
 export function verdictDecisions(report: Pick<ReviewReport, 'findings'>): string[] {
   return report.findings.map((f) => f.id + ':' + f.classification + ':' + f.severity);
+}
+
+/**
+ * SCEN-014: the change scope's routes with each pattern (/products/:id, /docs/*) joined by every known route it
+ * matches, by the path a visit would use, so a concrete page inside the scope is never listed as untouched.
+ */
+export function concreteScopeRoutes(scopeRoutes: readonly string[], known: readonly { path: string; visit?: string }[]): string[] {
+  const out = new Set<string>();
+  for (const p of scopeRoutes) {
+    out.add(p);
+    if (!p.includes(':') && !p.includes('*')) continue;
+    for (const k of known) if (matchRoutePath(p, k.visit ?? k.path) >= 0) out.add(k.visit ?? k.path);
+  }
+  return [...out];
 }
