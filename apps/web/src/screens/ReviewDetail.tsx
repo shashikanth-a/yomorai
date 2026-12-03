@@ -533,7 +533,7 @@ function CostPanel({ reviewId, terminal }: { reviewId: string; terminal: boolean
     <section aria-labelledby="cost-h" className="cost-panel" id="cost" data-testid="cost-panel">
       <h2 id="cost-h" className="section-title">
         <span>Cost {terminal ? '' : 'so far'}</span>
-        {v && <Amount micros={v.totals.totalMicros} verified={v.verified} testId="cost-panel-total" />}
+        {v && <Amount micros={v.totals.totalMicros} verified={v.verified} stillWriting={v.stillWriting} testId="cost-panel-total" />}
       </h2>
       {spend.isPending && <SkeletonRows rows={3} label="Loading cost" />}
       {spend.error && <ErrorPanel error={spend.error} retry={() => void spend.refetch()} />}

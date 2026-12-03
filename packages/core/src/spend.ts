@@ -56,6 +56,7 @@ export function spendViewOf(input: {
   summary: SpendSummary;
   modelEntries: readonly SpendEntry[];
   verified: boolean;
+  stillWriting?: boolean;
   book?: Pick<PriceBook, 'version' | 'date'>;
 }): SpendView {
   const book = input.book ?? PRICE_TABLE;
@@ -70,6 +71,7 @@ export function spendViewOf(input: {
     // The entries say which table priced them; a view over several tables names them all.
     priceTable: { version: versions.length ? versions.join(', ') : book.version, date: book.date },
     verified: input.verified,
+    ...(!input.verified && input.stillWriting ? { stillWriting: true as const } : {}),
     notice: SPEND_NOTICE,
   };
 }
@@ -99,8 +101,8 @@ export async function readSpendView(
       afterSeq = page.at(-1)!.seq;
     }
   }
-  const verified = (await store.verifySpend()).ok;
-  return spendViewOf({ scope, summary, modelEntries, verified, ...(book ? { book } : {}) });
+  const check = await store.verifySpend();
+  return spendViewOf({ scope, summary, modelEntries, verified: check.ok, stillWriting: 'growing' in check, ...(book ? { book } : {}) });
 }
 
 /**

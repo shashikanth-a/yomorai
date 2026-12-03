@@ -27,6 +27,7 @@ import { Repositories } from '../screens/Repositories.tsx';
 import { Settings } from '../screens/Settings.tsx';
 import { Tests } from '../screens/Tests.tsx';
 import { Usage } from '../screens/Usage.tsx';
+import { Amount, SpendNotice } from '../components/Spend.tsx';
 import { SETTINGS_SECTIONS } from '../screens/settings/sections.ts';
 import { pick, regionsOf, supportedBy } from '../lib/evidence.ts';
 
@@ -455,4 +456,31 @@ describe('dashboard: accessibility of rendered screens', () => {
     }
     expect(failures).toEqual([]);
   }, 120_000);
+});
+
+describe('dashboard: spend checked while it is written', () => {
+  const view = {
+    scope: { kind: 'review' as const, id: 'rev_1', period: null },
+    totals: { totalMicros: 12_345, byCategory: { model: 12_345 }, byModel: {}, byStage: {}, entries: 3 },
+    byDay: {},
+    byMonth: {},
+    modelCalls: [],
+    priceTable: { version: '2026-12-01.1', date: '2026-12-01' },
+    verified: false,
+    notice: 'Estimated cost.',
+  };
+
+  it('[AUDIT-008, BUDGET-008] a ledger still being written gets a quiet note, not the red "cannot be verified" banner; a failed check keeps it', () => {
+    const writing = renderToStaticMarkup(
+      createElement('div', null, createElement(SpendNotice, { view: { ...view, stillWriting: true } }), createElement(Amount, { micros: 1, verified: false, stillWriting: true })),
+    );
+    expect(writing).toContain('data-testid="spend-still-writing"');
+    expect(writing).toContain('being written');
+    expect(writing).not.toContain('spend-unverified');
+    expect(writing).not.toContain('signal');
+    const broken = renderToStaticMarkup(createElement('div', null, createElement(SpendNotice, { view }), createElement(Amount, { micros: 1, verified: false })));
+    expect(broken).toContain('data-testid="spend-unverified"');
+    expect(broken).toContain('Totals cannot be verified');
+    expect(broken).not.toContain('spend-still-writing');
+  });
 });

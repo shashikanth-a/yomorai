@@ -1138,7 +1138,8 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
       }
     }
     const result: AuditVerifyResponse = { ...(await store.verifyAudit()), checkedAt: now() };
-    await store.putState(AUDIT_VERIFY_KEY, JSON.stringify(result));
+    // AUDIT-008: a walk cut short by a growing log says nothing for the next ten minutes; it is not reused.
+    if (!('growing' in result)) await store.putState(AUDIT_VERIFY_KEY, JSON.stringify(result));
     return c.json(result);
   });
 

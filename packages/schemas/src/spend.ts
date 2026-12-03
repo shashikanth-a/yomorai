@@ -101,6 +101,11 @@ export const SpendView = z.strictObject({
   priceTable: z.strictObject({ version: z.string(), date: z.string() }),
   /** False when audit verification of the ledger failed: the totals cannot be trusted (BUDGET-006). */
   verified: z.boolean(),
+  /**
+   * AUDIT-008: set when `verified` is false only because entries kept being appended while the ledger was
+   * checked (a review is running). Nothing is known to be wrong; it is not a failed check.
+   */
+  stillWriting: z.literal(true).optional(),
   notice: z.string(),
 });
 export type SpendView = z.infer<typeof SpendView>;

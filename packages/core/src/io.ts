@@ -4,6 +4,7 @@
  */
 import type {
   BaselineCacheEntry,
+  ChainCheck,
   MemoryEntry,
   NoiseCandidate,
   RepoSettings,
@@ -185,8 +186,8 @@ export interface MetadataStore extends StageResultStore {
   /** AUDIT-003: append-only, hash-chained. Assigns seq, prevHash and hash. */
   appendAudit(record: AuditInput): Promise<AuditRecord>;
   listAudit(filter: { repository?: string; limit?: number; beforeSeq?: number }): Promise<AuditRecord[]>;
-  /** Verify the whole chain; reports the first break. */
-  verifyAudit(): Promise<{ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }>;
+  /** Verify the whole chain; reports the first break, or that it kept growing too fast to finish (AUDIT-008). */
+  verifyAudit(): Promise<ChainCheck<'records'>>;
 
   /**
    * AUDIT-006: where a write below takes an `audit` record, the record is appended in the same transaction as
@@ -211,8 +212,8 @@ export interface MetadataStore extends StageResultStore {
   listSpend(filter: SpendFilter): Promise<SpendEntry[]>;
   /** BUDGET-010: totals over every entry the filter matches (`limit` and `afterSeq` do not apply). */
   spendSummary(filter: Omit<SpendFilter, 'limit' | 'afterSeq'>): Promise<SpendSummary>;
-  /** BUDGET-006: recompute the ledger chain; reports the first changed, removed or inserted entry. */
-  verifySpend(): Promise<{ ok: true; entries: number } | { ok: false; brokenAtSeq: number; reason: string }>;
+  /** BUDGET-006: recompute the ledger chain; reports the first changed, removed or inserted entry (AUDIT-008: or that it kept growing). */
+  verifySpend(): Promise<ChainCheck<'entries'>>;
 
   /** STORE-006: production-baseline cache metadata. */
   putBaselineCache(entry: BaselineCacheEntry): Promise<void>;

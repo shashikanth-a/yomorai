@@ -273,8 +273,15 @@ export function registerAudit(program: Command, ctx: Ctx): void {
   remoteOptions(audit.command('verify').description('Recompute the audit hash chain and report the first break')).action(async (flags: CommonFlags) => {
     const result = flags.remote ? await resolveRemote(ctx.io, flags).auditVerify() : await withLocal(ctx, flags, (s) => s.store.verifyAudit());
     if (flags.json) ctx.out.json(result);
-    else ctx.out.out(result.ok ? 'Audit log intact: ' + result.records + ' record(s) verified.' : 'Audit chain BROKEN at record ' + result.brokenAtSeq + ': ' + result.reason);
-    if (!result.ok) throw new CliExit(EXIT.findings);
+    else
+      ctx.out.out(
+        result.ok
+          ? 'Audit log intact: ' + result.records + ' record(s) verified.'
+          : 'growing' in result
+            ? 'Audit log still being written: ' + result.reason + '. Run again when it is quiet.'
+            : 'Audit chain BROKEN at record ' + result.brokenAtSeq + ': ' + result.reason,
+      );
+    if (!result.ok) throw new CliExit('growing' in result ? EXIT.incomplete : EXIT.findings);
   });
 }
 
@@ -304,7 +311,7 @@ export function registerSpend(program: Command, ctx: Ctx): void {
       }
       if (flags.json) ctx.out.json(view);
       else ctx.out.out(spendText(view));
-      if (!view.verified) throw new CliExit(EXIT.findings);
+      if (!view.verified) throw new CliExit(view.stillWriting ? EXIT.incomplete : EXIT.findings);
     });
 }
 

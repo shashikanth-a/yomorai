@@ -17,12 +17,19 @@ export const SPEND_CATEGORIES = [
 export function SpendNotice({ view }: { view: SpendView }) {
   return (
     <div className="stack">
-      {!view.verified && (
-        <div data-testid="spend-unverified">
-          <Notice tone="signal" title="Totals cannot be verified">
-            The spend ledger failed its hash-chain check: an entry was changed, removed or inserted after it was written. The amounts below are what the ledger holds now and may not be what was spent.
-          </Notice>
+      {view.stillWriting ? (
+        <div data-testid="spend-still-writing">
+          <Notice title="Still being written">Entries were being added while the ledger was checked, so the newest ones are not verified yet. They are checked again on the next refresh.</Notice>
         </div>
+      ) : (
+        !view.verified && (
+          <div data-testid="spend-unverified">
+            <Notice tone="signal" title="Totals cannot be verified">
+              The spend ledger failed its hash-chain check: an entry was changed, removed or inserted after it was written. The amounts below are what the ledger holds now and may not be what was
+              spent.
+            </Notice>
+          </div>
+        )
       )}
       <div data-testid="spend-notice">
         <Notice title="Estimated cost">
@@ -37,14 +44,14 @@ export function SpendNotice({ view }: { view: SpendView }) {
   );
 }
 
-/** An amount, marked when the ledger behind it is unverified. */
-export function Amount({ micros, verified, testId }: { micros: number; verified: boolean; testId?: string }) {
+/** An amount, marked when the ledger behind it is unverified, or not yet verified because it is being written. */
+export function Amount({ micros, verified, stillWriting, testId }: { micros: number; verified: boolean; stillWriting?: boolean; testId?: string }) {
   return (
     <span className="spend-amount">
       <span className="mono" data-testid={testId} title={num(micros) + ' micro-dollars'}>
         {usdMicros(micros)}
       </span>
-      {!verified && <span className="tag signal">unverified</span>}
+      {!verified && (stillWriting ? <span className="tag">being written</span> : <span className="tag signal">unverified</span>)}
     </span>
   );
 }
