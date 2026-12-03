@@ -376,7 +376,7 @@ Then:
 
 A change seen on several viewports is one item ("on desktop and mobile"). Its
 location reads like a path through the page, built from the DOM snapshot:
-`Home › Hero ("Find the role worth moving for.") › note "Free while in beta…"`.
+`Home › Hero ("Map your codebase.") › note "Free while in beta…"`.
 Elements are named in words ("footer", "section", "sidebar"), never by their
 ARIA role, and an application's mount point (`#root`) is not a section. A
 change to the whole page, such as its height, is placed on the page alone, and

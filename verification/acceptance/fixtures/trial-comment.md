@@ -27,14 +27,14 @@ Confidence 80% · rules `intent_ref_quote_not_found` · Selector: `body/div[1]/m
 
 ### ● As intended
 
-- ● [Home › Hero \("Find the role worth moving for."\) › note "Free while in beta — every feature, no card…"](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Free%20while%20in%20beta,no%20card) · [dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-001) — The note “Free while in beta — every feature, no card…” appears in preview and not in production. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
-- ● [Home › Hero \("Find the role worth moving for."\) › heading "Find the role worth moving for."](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [production](https://offercompass.app/#:~:text=Find%20the%20role%20worth%20moving%20for.) · [dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-002) — The heading “Find the role worth moving for.” moved down about 38 px. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
+- ● [Home › Hero \("Map your codebase."\) › note "Free while in beta — every feature, no card…"](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Free%20while%20in%20beta,no%20card) · [dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-001) — The note “Free while in beta — every feature, no card…” appears in preview and not in production. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
+- ● [Home › Hero \("Map your codebase."\) › heading "Map your codebase."](https://3f9c2a1.offer-compass.pages.dev/#:~:text=Map%20your%20codebase.) · [production](https://offercompass.app/#:~:text=Map%20your%20codebase.) · [dashboard](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-002) — The heading “Map your codebase.” moved down about 38 px. Seen on desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the hero heading”.
 
 <details>
 <summary>Evidence for each viewport</summary>
 
 - Note “Free while in beta — every…”: [desktop F-001](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-001) · [mobile F-005](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-005)
-- Heading “Find the role worth moving…”: [desktop F-002](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-002) · [mobile F-006](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-006)
+- Heading “Map your codebase.”: [desktop F-002](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-002) · [mobile F-006](https://yomorai.example.dev/maker/offer-compass/reviews/rev_trial01/findings/F-006)
 
 </details>
 

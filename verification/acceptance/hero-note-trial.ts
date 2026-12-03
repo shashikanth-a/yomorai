@@ -391,17 +391,17 @@ export function downLinker(): ModelProvider & { requests: ModelRequest[] } {
 }
 
 /**
- * The live trial on the Tidru landing page (INTENT-010, INTENT-011, CLASS-021). The pull request adds the note
+ * The live trial on the the trial site landing page (INTENT-010, INTENT-011, CLASS-021). The pull request adds the note
  * (`src/scroll.tsx`, which defines `HeroZoom`, and a `.hero-note` rule in `src/index.css`), and also changes
  * package.json's build script and adds `tools/build-id.mjs`, which the title and description do not mention.
  */
-export const TIDRU_TITLE = 'Say the beta is free under the hero buttons';
-export const TIDRU_BODY = [
+export const HERO_NOTE_TITLE = 'Say the beta is free under the hero buttons';
+export const HERO_NOTE_BODY = [
   'Adds a short note under the hero\'s **Start mapping** and **How it works** buttons: "Free while in beta &middot; No credit card".',
   '',
   'The home page hero gains one small line of muted text below the buttons on desktop and mobile.',
 ].join('\n');
-export const TIDRU_CHANGED: ChangedFile[] = [
+export const HERO_NOTE_CHANGED: ChangedFile[] = [
   {
     path: 'src/scroll.tsx',
     status: 'modified',
@@ -434,23 +434,23 @@ export const TIDRU_CHANGED: ChangedFile[] = [
       "@@ -0,0 +1,4 @@\n+import { writeFileSync } from 'node:fs';\n+import { execSync } from 'node:child_process';\n+const sha = execSync('git rev-parse HEAD').toString().trim();\n+writeFileSync('dist/build-id.txt', sha);",
   },
 ];
-export const TIDRU_FILES: Record<string, string> = {
+export const HERO_NOTE_FILES: Record<string, string> = {
   'src/main.tsx': "import './index.css';\nimport { HeroZoom } from './scroll';\nexport const root = HeroZoom;\n",
   'src/scroll.tsx':
     'export function HeroZoom() {\n  return (\n    <section className="hero">\n      <div className="hero-content">\n        <div>\n          <a href="/map">Start mapping</a>\n          <a href="#how">How it works</a>\n        </div>\n        <p className="hero-note">Free while in beta &middot; No credit card</p>\n      </div>\n    </section>\n  );\n}\n',
   'src/index.css': '.hero-content {\n  display: flex;\n}\n.hero-note {\n  margin-top: 16px;\n  font-size: 14px;\n  color: var(--muted);\n}\n',
   'tools/build-id.mjs':
     "import { writeFileSync } from 'node:fs';\nimport { execSync } from 'node:child_process';\nconst sha = execSync('git rev-parse HEAD').toString().trim();\nwriteFileSync('dist/build-id.txt', sha);\n",
-  'package.json': '{ "name": "tidru-landing", "type": "module", "scripts": { "dev": "vite", "build": "tsc -b && vite build && node tools/build-id.mjs", "preview": "vite preview" } }',
+  'package.json': '{ "name": "atlas", "type": "module", "scripts": { "dev": "vite", "build": "tsc -b && vite build && node tools/build-id.mjs", "preview": "vite preview" } }',
 };
 
-/** The Tidru review: visual and DOM analyses, no production drift on the page. */
-export function tidruReview(opts: { linker?: ModelProvider | null; noModels?: boolean; stray?: boolean; body?: string; invent?: boolean } = {}) {
+/** The the trial site review: visual and DOM analyses, no production drift on the page. */
+export function heroNoteReview(opts: { linker?: ModelProvider | null; noModels?: boolean; stray?: boolean; body?: string; invent?: boolean } = {}) {
   return trialReview({
-    body: opts.body ?? TIDRU_BODY,
-    title: TIDRU_TITLE,
-    changed: TIDRU_CHANGED,
-    files: TIDRU_FILES,
+    body: opts.body ?? HERO_NOTE_BODY,
+    title: HERO_NOTE_TITLE,
+    changed: HERO_NOTE_CHANGED,
+    files: HERO_NOTE_FILES,
     categories: ['visual', 'dom'],
     drift: false,
     // The live trial's model asked both: one about Yomorai's own analysis, one only the author can answer.

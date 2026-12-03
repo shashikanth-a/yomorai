@@ -21,8 +21,8 @@ const HEAD = '3f9c2a1' + '0'.repeat(33);
 const BASE = '9e8d7c6' + '0'.repeat(33);
 const MODEL = '@cf/google/gemma-3-12b-it';
 // As the analysis words it: the note's text (50 characters) is shortened at a word.
-const NOTE = 'Home › Hero ("Find the role worth moving for.") › note "Free while in beta — every feature, no card…"';
-const HEADING = 'Home › Hero ("Find the role worth moving for.") › heading "Find the role worth moving for."';
+const NOTE = 'Home › Hero ("Map your codebase.") › note "Free while in beta — every feature, no card…"';
+const HEADING = 'Home › Hero ("Map your codebase.") › heading "Map your codebase."';
 const STEPS = 'Home › Section ("How it works") › list "Paste a role Compare offers Decide"';
 const GENERIC = 'Check whether this change was meant; if so, describe it in the pull request.';
 
@@ -105,11 +105,11 @@ const noteFinding = (id: string, viewport: string) =>
 const shiftFinding = (id: string, viewport: string) =>
   finding(id, viewport, {
     kind: 'layout_shift',
-    summary: 'heading "Find the role worth moving for." moved 37.69px down',
+    summary: 'heading "Map your codebase." moved 37.69px down',
     location: HEADING,
     selector: 'body/div[1]/main/section[1]/h1',
-    anchors: { production: { text: 'Find the role worth moving for.', textEnd: null, id: 'hero' }, preview: { text: 'Find the role worth moving for.', textEnd: null, id: 'hero' } },
-    assessment: { explanation: 'heading "Find the role worth moving for." moved 37.69px down', model: MODEL, promptVersion: 'classify-v4', visualDescription: null },
+    anchors: { production: { text: 'Map your codebase.', textEnd: null, id: 'hero' }, preview: { text: 'Map your codebase.', textEnd: null, id: 'hero' } },
+    assessment: { explanation: 'heading "Map your codebase." moved 37.69px down', model: MODEL, promptVersion: 'classify-v4', visualDescription: null },
   });
 const marginFinding = (id: string, viewport: string) =>
   finding(id, viewport, {

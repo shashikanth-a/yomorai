@@ -2,11 +2,11 @@
  * GH-011: every comment and check Yomorai writes reads cleanly to the person it is for. One checker,
  * `commentProblems`, is run over the comment, the check run's title, summary and text, and the other check and
  * status texts, for: the live 0.0.4 trial on a real pull request, both as 0.0.4 recorded it (an older report,
- * reconstructed in `tidru-trial.ts`) and as the engine reviews it now (`tidruReview` in `hero-note-trial.ts`,
+ * reconstructed in `hero-note-legacy.ts`) and as the engine reviews it now (`heroNoteReview` in `hero-note-trial.ts`,
  * with undescribed changes, diagnostics with their audience and aggregate DOM counts); the landing site's
  * showcase; and synthetic reviews covering each shape a review can take.
  *
- * The checker itself is tested against the comment 0.0.4 actually posted (`fixtures/tidru-comment-0.0.4.md`):
+ * The checker itself is tested against the comment 0.0.4 actually posted (`fixtures/hero-note-comment-0.0.4.md`):
  * it must find every problem a reader reported there.
  */
 import { readFileSync } from 'node:fs';
@@ -29,8 +29,8 @@ import type { Finding, ReviewReport, ReviewState } from '@yomorai/schemas';
 import { publishConfigCheck, publishConfigResolved } from '../../apps/worker/src/checks.ts';
 import { markdownToHtml } from '../../apps/landing/src/lib/markdown.ts';
 import { commentProblems, HEAD_SHA, sampleFinding, sampleReport, sampleScenario, stringsOf } from '../../packages/reporting/src/testing.ts';
-import { tidruReport, TIDRU_DASHBOARD } from './tidru-trial.ts';
-import { tidruReview } from './hero-note-trial.ts';
+import { heroNoteLegacyReport, HERO_NOTE_DASHBOARD } from './hero-note-legacy.ts';
+import { heroNoteReview } from './hero-note-trial.ts';
 
 const DASHBOARD = 'https://yomorai.example.com';
 const LANDING = join(import.meta.dirname, '..', '..', 'apps', 'landing', 'src', 'data');
@@ -190,7 +190,7 @@ const SYNTHETIC: Record<string, () => { report: ReviewReport; opts: CommentOptio
 
 describe('comment hygiene (GH-011)', () => {
   it('[GH-011] the checker finds every problem a reader reported in the comment 0.0.4 posted', () => {
-    const posted = readFileSync(join(import.meta.dirname, 'fixtures', 'tidru-comment-0.0.4.md'), 'utf8');
+    const posted = readFileSync(join(import.meta.dirname, 'fixtures', 'hero-note-comment-0.0.4.md'), 'utf8');
     const found = commentProblems(posted, { dashboard: true }).join('\n');
     for (const problem of [
       /character reference shown literally: .*&amp;&amp;/,
@@ -236,14 +236,14 @@ describe('comment hygiene (GH-011)', () => {
   });
 
   it('[GH-011] the live trial reads cleanly: comment and check, with and without a dashboard', () => {
-    const report = tidruReport();
+    const report = heroNoteLegacyReport();
     const sources = stringsOf(report);
-    expectClean(surfaces(report, { dashboardUrl: TIDRU_DASHBOARD }), { dashboard: true, sources });
+    expectClean(surfaces(report, { dashboardUrl: HERO_NOTE_DASHBOARD }), { dashboard: true, sources });
     expectClean(surfaces(report, {}), { dashboard: false, sources });
   });
 
   it('[GH-011] the live trial says each thing once and in words: routes not checked, the verdict, informational differences', () => {
-    const body = renderComment(tidruReport(), { dashboardUrl: TIDRU_DASHBOARD });
+    const body = renderComment(heroNoteLegacyReport(), { dashboardUrl: HERO_NOTE_DASHBOARD });
     const notChecked = body.split('\n').filter((l) => l.includes('/privacy'));
     expect(notChecked).toEqual(["- **Not checked, because this pull request doesn't touch them and they aren't marked critical**: `/privacy`, `/terms`, `/support`"]);
     const verdict = body.split('\n').find((l) => l.startsWith('**✅'))!;
@@ -258,22 +258,22 @@ describe('comment hygiene (GH-011)', () => {
     expect(body).toContain('tsc \\-b \\&\\& vite build');
     // An older report records no audience: every question is treated as the author's.
     expect(body).toContain("What Yomorai couldn't determine from the pull request, for its author to answer:\n\n- Which routes render the changed modules?");
-    expect(body).toContain(`- Text “Free while in beta · No…”: [desktop F-002](${TIDRU_DASHBOARD}/maker/tidru-landing/reviews/rev_1m8w99201y6zpw06ad2/findings/F-002) · [mobile F-005](`);
+    expect(body).toContain(`- Text “Free while in beta · No…”: [desktop F-002](${HERO_NOTE_DASHBOARD}/acme/atlas/reviews/rev_1m8w99201y6zpw06ad2/findings/F-002) · [mobile F-005](`);
   });
 
   describe('the live trial as the engine reviews it now', () => {
-    const FIXTURE = join(import.meta.dirname, 'fixtures', 'tidru-engine-comment.md');
+    const FIXTURE = join(import.meta.dirname, 'fixtures', 'hero-note-engine-comment.md');
     let report: ReviewReport;
     let body: string;
     beforeAll(async () => {
-      const { outcome } = await tidruReview();
+      const { outcome } = await heroNoteReview();
       report = outcome.report!;
-      body = renderComment(report, { dashboardUrl: TIDRU_DASHBOARD });
+      body = renderComment(report, { dashboardUrl: HERO_NOTE_DASHBOARD });
     });
 
     it('[GH-011, INTENT-010, INTENT-011, CLASS-021] reads cleanly: comment and check, with and without a dashboard', () => {
       const sources = stringsOf(report);
-      expectClean(surfaces(report, { dashboardUrl: TIDRU_DASHBOARD }), { dashboard: true, sources });
+      expectClean(surfaces(report, { dashboardUrl: HERO_NOTE_DASHBOARD }), { dashboard: true, sources });
       expectClean(surfaces(report, {}), { dashboard: false, sources });
     });
 
@@ -302,7 +302,7 @@ describe('comment hygiene (GH-011)', () => {
       const counts = report.findings.filter((f) => f.observation.kind === 'structure_change');
       expect(counts.map((f) => f.intentLink?.method)).toEqual(['aggregate', 'aggregate']);
       const refs = body.split('\n').find((l) => l.startsWith('- Text “Free while in beta'))!;
-      for (const f of counts) expect(refs).toContain(`[${f.viewport.split('-')[0]} ${f.id}](${TIDRU_DASHBOARD}/acme/atlas/reviews/${report.reviewId}/findings/${f.id})`);
+      for (const f of counts) expect(refs).toContain(`[${f.viewport.split('-')[0]} ${f.id}](${HERO_NOTE_DASHBOARD}/acme/atlas/reviews/${report.reviewId}/findings/${f.id})`);
       expect(refs).toContain('; DOM count: ');
       for (const f of report.findings) expect(body).toContain(f.id);
     });

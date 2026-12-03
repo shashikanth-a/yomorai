@@ -2,13 +2,13 @@
 
 Commit `3b4218b` compared with production (base `49b6659`)
 
-**✅ Looks as intended:** 2 changes that the pull request describes (Home › Section \("Find the role worth moving for."\) › element; Home › Section \("Find the role worth moving for."\) › text "Free while in beta · No credit card"), and nothing else changed visibly. Minor differences are listed under Details.
+**✅ Looks as intended:** 2 changes that the pull request describes (Home › Section \("Map your codebase."\) › element; Home › Section \("Map your codebase."\) › text "Free while in beta · No credit card"), and nothing else changed visibly. Minor differences are listed under Details.
 
 ### ● As intended
 
-- ● [Home › Section \("Find the role worth moving for."\) › element](https://preview.tidru-landing.pages.dev/#main) · [production](https://gotidru.com/#main) · [dashboard](https://yomorai.example.workers.dev/maker/tidru-landing/reviews/rev_1m8w99201y6zpw06ad2/findings/F-001) — Div element moved about 38 px up. Seen on desktop and mobile. Described in the PR: “Adds a short note under the hero's \*\*Start mapping\*\* and \*\*How it works\*\*…”. It moved by exactly the height of an intended addition, so it follows from it.
+- ● [Home › Section \("Map your codebase."\) › element](https://preview.example.com/#main) · [production](https://app.example.com/#main) · [dashboard](https://yomorai.example.workers.dev/acme/atlas/reviews/rev_1m8w99201y6zpw06ad2/findings/F-001) — Div element moved about 38 px up. Seen on desktop and mobile. Described in the PR: “Adds a short note under the hero's \*\*Start mapping\*\* and \*\*How it works\*\*…”. It moved by exactly the height of an intended addition, so it follows from it.
   - **AI assessment:** The hero content container shifted up and grew by the height of the new note, consistent with adding the beta note below the hero buttons. This matches the expected visual change on the home page hero.
-- ● [Home › Section \("Find the role worth moving for."\) › text "Free while in beta · No credit card"](https://preview.tidru-landing.pages.dev/#:~:text=Free%20while%20in%20beta%20%C2%B7%20No%20credit%20card) · [dashboard](https://yomorai.example.workers.dev/maker/tidru-landing/reviews/rev_1m8w99201y6zpw06ad2/findings/F-002) — P "Free while in beta · No credit card" is visible in preview and absent in production. Seen on desktop and mobile. Described in the PR: “Adds a short note under the hero's \*\*Start mapping\*\* and \*\*How it works\*\*…”.
+- ● [Home › Section \("Map your codebase."\) › text "Free while in beta · No credit card"](https://preview.example.com/#:~:text=Free%20while%20in%20beta%20%C2%B7%20No%20credit%20card) · [dashboard](https://yomorai.example.workers.dev/acme/atlas/reviews/rev_1m8w99201y6zpw06ad2/findings/F-002) — P "Free while in beta · No credit card" is visible in preview and absent in production. Seen on desktop and mobile. Described in the PR: “Adds a short note under the hero's \*\*Start mapping\*\* and \*\*How it works\*\*…”.
   - **AI assessment:** The added paragraph 'Free while in beta · No credit card' under the hero buttons is exactly the note the PR intends to add on the home page.
 
 <details>
@@ -69,6 +69,6 @@ This PR adds a small muted note reading "Free while in beta · No credit card" b
 
 </details>
 
-[Open the review and its evidence in the dashboard](https://yomorai.example.workers.dev/maker/tidru-landing/reviews/rev_1m8w99201y6zpw06ad2) · Review `rev_1m8w99201y6zpw06ad2` · generated 2026\-12\-02T21:08:48.229Z
+[Open the review and its evidence in the dashboard](https://yomorai.example.workers.dev/acme/atlas/reviews/rev_1m8w99201y6zpw06ad2) · Review `rev_1m8w99201y6zpw06ad2` · generated 2026\-12\-02T21:08:48.229Z
 
 <!-- yomorai:review -->

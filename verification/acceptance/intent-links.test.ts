@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Finding, ReviewReport } from '@yomorai/schemas';
 import { renderComment } from '@yomorai/reporting';
 import { quoteOrigin } from '@yomorai/core';
-import { BODY_QUOTING_NOTE, BODY_WITHOUT_NOTE, downLinker, INVENTED_STATEMENT, NOTE, scriptedLinker, SHIFT, TIDRU_BODY, TIDRU_TITLE, tidruReview, trialReview } from './hero-note-trial.ts';
+import { BODY_QUOTING_NOTE, BODY_WITHOUT_NOTE, downLinker, INVENTED_STATEMENT, NOTE, scriptedLinker, SHIFT, HERO_NOTE_BODY, HERO_NOTE_TITLE, heroNoteReview, trialReview } from './hero-note-trial.ts';
 
 /**
  * The hosted trial's review, end to end through the engine (CLASS-017, CLASS-018, CLASS-019, CLASS-020):
@@ -265,16 +265,16 @@ describe('model links under prompt injection (CLASS-020)', () => {
 });
 
 /**
- * The live trial on the Tidru landing page (INTENT-010, INTENT-011, CLASS-021), through the engine with the visual
+ * The live trial on the the trial site landing page (INTENT-010, INTENT-011, CLASS-021), through the engine with the visual
  * and DOM analyses: the note, the hero moving by its height, and the DOM count of the one element added, plus a
  * build-script change the pull request does not describe.
  */
-describe('the Tidru trial', () => {
+describe('the hero-note trial', () => {
   const counts = (r: ReviewReport) => byKind(r, 'structure_change');
   const CONTENT = '/html[1]/body[1]/main[1]/section[1]/div[1]';
 
   it('[INTENT-010] the undescribed changes are the build script and the tools file, not the described stylesheet; the stylesheet item stays an intent item', async () => {
-    const { outcome } = await tidruReview();
+    const { outcome } = await heroNoteReview();
     expect(outcome.status, outcome.reason).toBe('succeeded');
     const intent = outcome.report!.intent!;
     expect(intent.undescribedChanges).toEqual([
@@ -288,7 +288,7 @@ describe('the Tidru trial', () => {
   });
 
   it("[CLASS-021] the DOM count of the one element added is the note's aggregate: intended, and nothing is left unintended", async () => {
-    const { outcome } = await tidruReview();
+    const { outcome } = await heroNoteReview();
     const report = outcome.report!;
     const found = counts(report);
     expect(found.map((f) => f.viewport).sort()).toEqual(['desktop-1440', 'mobile-390']);
@@ -306,34 +306,34 @@ describe('the Tidru trial', () => {
 
   it('[CLASS-021] a count with an element the intent does not explain, or seeded only by a model link, is classified as before', async () => {
     // A hidden element outside the hero is counted too.
-    const stray = (await tidruReview({ stray: true })).outcome.report!;
+    const stray = (await heroNoteReview({ stray: true })).outcome.report!;
     for (const f of counts(stray)) {
       expect(f.observation.facts).toMatchObject({ added: 2 });
       expect(f.classification).toBe('unintended_change');
       expect(f.intentLink ?? null).toBeNull();
     }
     // The note intended only through a model's link: a model link never makes another difference intended.
-    const body = TIDRU_BODY.replace(/: "Free while in beta &middot; No credit card"/, '');
+    const body = HERO_NOTE_BODY.replace(/: "Free while in beta &middot; No credit card"/, '');
     // The model's item for the description's first sentence: I-3, after the title's item and the stylesheet's.
     const linker = scriptedLinker((_req, text) => {
       const note = [...text.matchAll(/"findingId": "(F-\d+)",\n\s*"category": "[a-z]+",\n\s*"kind": "added_element"/g)].map((m) => m[1]!);
       return { links: note.map((id) => ({ findingId: id, intentItemId: 'I-3', quote: "Adds a short note under the hero's", elementRef: NOTE })) };
     });
-    const viaModel = (await tidruReview({ body, linker })).outcome.report!;
+    const viaModel = (await heroNoteReview({ body, linker })).outcome.report!;
     expect(noteFindings(viaModel).every((f) => f.intentLink?.method === 'model')).toBe(true);
     for (const f of counts(viaModel)) expect(f.classification).not.toBe('intended_change');
   });
 
   it("[INTENT-007] the trial's model states only what the description says; an item it invents is recorded and shown as not the author's", async () => {
-    const faithful = (await tidruReview()).outcome.report!;
+    const faithful = (await heroNoteReview()).outcome.report!;
     const model = faithful.intent!.items.filter((i) => i.source === 'model');
     expect(model.map((i) => i.statement)).not.toContain(INVENTED_STATEMENT);
     for (const i of model) {
       expect(i.basis).toBe('description');
-      expect(quoteOrigin(i.quote!, { title: TIDRU_TITLE, body: TIDRU_BODY, files: [] })).toBe('author');
+      expect(quoteOrigin(i.quote!, { title: HERO_NOTE_TITLE, body: HERO_NOTE_BODY, files: [] })).toBe('author');
     }
     // A model that claims the description says scrolling becomes smooth: no such sentence, so not the author's.
-    const invented = (await tidruReview({ invent: true })).outcome.report!;
+    const invented = (await heroNoteReview({ invent: true })).outcome.report!;
     const item = invented.intent!.items.find((i) => i.statement === INVENTED_STATEMENT)!;
     expect(item).toMatchObject({ source: 'model', basis: 'inferred' });
     const comment = renderComment(invented);
@@ -344,7 +344,7 @@ describe('the Tidru trial', () => {
   });
 
   it('[INTENT-011] the uncertainty diagnostics are sentences with an audience: questions about the analysis are internal, the build-script question is for the author', async () => {
-    const { outcome } = await tidruReview();
+    const { outcome } = await heroNoteReview();
     const u = outcome.report!.intent!.uncertainty;
     const d = u.diagnostics!;
     expect(d.filter((x) => x.kind === 'reason').map((x) => x.text)).toEqual(u.reasons);

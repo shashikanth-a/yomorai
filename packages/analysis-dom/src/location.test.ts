@@ -25,7 +25,7 @@ function page(): DomSnapshot {
   const body = node({ tag: 'body', path: 'body' });
   const main = node({ tag: 'main', parent: body.id, depth: 1, path: 'body/main' });
   const hero = node({ tag: 'section', parent: main.id, depth: 2, attrs: { id: 'hero' }, path: 'body/main/section[1]', box: { x: 0, y: 0, width: 1000, height: 400 } });
-  const h1 = node({ tag: 'h1', parent: hero.id, depth: 3, text: 'Find the role worth moving for.', role: 'heading', path: 'body/main/section[1]/h1', box: { x: 100, y: 100, width: 600, height: 60 } });
+  const h1 = node({ tag: 'h1', parent: hero.id, depth: 3, text: 'Map your codebase.', role: 'heading', path: 'body/main/section[1]/h1', box: { x: 100, y: 100, width: 600, height: 60 } });
   const note = node({
     tag: 'p',
     parent: hero.id,
@@ -52,7 +52,7 @@ function page(): DomSnapshot {
 describe('element location', () => {
   it('[GH-009] names the page, the section by its id or heading and the element by role and text', () => {
     const dom = page();
-    expect(locationOf(dom, '/', { selector: 'body/main/section[1]/p[2]' })).toBe('Home › Hero ("Find the role worth moving for.") › note "Free while in beta — every feature, no…"');
+    expect(locationOf(dom, '/', { selector: 'body/main/section[1]/p[2]' })).toBe('Home › Hero ("Map your codebase.") › note "Free while in beta — every feature, no…"');
     expect(locationOf(dom, '/pricing', { selector: 'body/main/section[2]/a[1]' })).toBe('/pricing › Section ("How it works") › link "Learn more"');
     // Without a selector, the smallest element that holds the region.
     expect(locationOf(dom, '/', { region: { x: 110, y: 185, width: 50, height: 10 } })).toContain('note "Free while in beta');
@@ -61,7 +61,7 @@ describe('element location', () => {
 
   it('[GH-009] anchors by unique text, by the nearest id when the text repeats, and by nothing otherwise', () => {
     const dom = page();
-    expect(anchorOf(dom, { selector: 'body/main/section[1]/h1' })).toEqual({ text: 'Find the role worth moving for.', textEnd: null, id: 'hero' });
+    expect(anchorOf(dom, { selector: 'body/main/section[1]/h1' })).toEqual({ text: 'Map your codebase.', textEnd: null, id: 'hero' });
     // "Learn more" occurs twice: no text fragment, and no id on the way up.
     expect(anchorOf(dom, { selector: 'body/main/section[2]/a[2]' })).toEqual({ text: null, textEnd: null, id: null });
     expect(anchorOf(dom, { selector: 'body/main/section[1]/p[2]' })).toMatchObject({ text: 'Free while in beta — every feature, no card', id: 'hero' });
@@ -80,7 +80,7 @@ describe('element location', () => {
     // Without a location: location, anchors and names.
     const fresh = placeObservation(sampleObservation({ selector: 'body/main/section[1]/p[2]', facts: {} }), '/', dom, null, null);
     expect(fresh).toMatchObject({
-      location: 'Home › Hero ("Find the role worth moving for.") › note "Free while in beta — every feature, no…"',
+      location: 'Home › Hero ("Map your codebase.") › note "Free while in beta — every feature, no…"',
       anchors: { preview: { id: 'hero' } },
       facts: { elementNames: names },
     });

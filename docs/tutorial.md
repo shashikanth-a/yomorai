@@ -280,12 +280,12 @@ review of a Cloudflare Pages site whose pull request added a "Free while in beta
 >
 > **● As intended**
 >
-> - ● <u>Home › Hero ("Find the role worth moving for.") › note "Free while in beta — every feature, no card…"</u> —
+> - ● <u>Home › Hero ("Map your codebase.") › note "Free while in beta — every feature, no card…"</u> —
 >   The note “Free while in beta — every feature, no card” appears in preview and not in production. Seen on
 >   desktop and mobile. Described in the PR: “Add a "Free while in beta — every feature, no card" note under the
 >   hero heading.”
-> - ● <u>Home › Hero ("Find the role worth moving for.") › heading "Find the role worth moving for."</u> — The
->   heading “Find the role worth moving for.” moved down about 38 px. Seen on desktop and mobile. It moved by
+> - ● <u>Home › Hero ("Map your codebase.") › heading "Map your codebase."</u> — The
+>   heading “Map your codebase.” moved down about 38 px. Seen on desktop and mobile. It moved by
 >   exactly the height of an intended addition, so it follows from it.
 >
 > ▸ Evidence for each viewport

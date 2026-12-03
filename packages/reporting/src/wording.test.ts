@@ -68,7 +68,7 @@ describe('author text as it reads (GH-011)', () => {
 });
 
 describe('observations in words (GH-011)', () => {
-  const HERO = 'Home › Section ("Find the role worth moving for.")';
+  const HERO = 'Home › Section ("Map your codebase.")';
   it('[GH-011] names a moved element by its breadcrumb or its text, never by its tag', () => {
     expect(describeObservation('<div> moved 37.69px up', 'layout_shift', HERO + ' › content block (hero__content)')).toBe('The content block (hero__content) moved up about 38 px');
     expect(describeObservation('heading "Pricing" moved 24px down and 3px left', 'layout_shift', null)).toBe('The heading “Pricing” moved down 24 px and left 3 px');

@@ -4,7 +4,7 @@ import { clip as clipText } from './observation.ts';
 /**
  * GH-009: where on the page an observation is, in words a person recognises:
  *
- *   Home › Hero ("Find the role worth moving for.") › note "Free while in beta…"
+ *   Home › Hero ("Map your codebase.") › note "Free while in beta…"
  *
  * page › the nearest section or landmark, named by its accessible name, its id or its first heading › the
  * element by role (or kind) and text. Computed from the DOM snapshot alone, deterministically. Null when the

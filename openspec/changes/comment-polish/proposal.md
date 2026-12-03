@@ -6,7 +6,7 @@ A maintainer read the comment a live deployment (0.0.4) posted on a real pull re
 
 - **Author text shown as markup.** The description's quote read `\*\*Start mapping\*\*`: the author's Markdown bold, escaped and shown literally. An intent question quoting the build script read `&amp;&amp;`: a character reference escaped a second time.
 - **Ids no one can use.** "Technical details: Findings, in order: `F-001`, `F-004` · `F-002`, `F-005`" listed ids the comment never shows anywhere else. The intent list started every line with `I-1` … `I-5`.
-- **Vague locations.** "Home › Section ("Find the role worth moving for.") › element": the last part names nothing.
+- **Vague locations.** "Home › Section ("Map your codebase.") › element": the last part names nothing.
 - **Tag names as words.** "Div element moved about 38 px up"; "P "Free while in beta · No credit card" is visible in preview and absent in production".
 - **A crammed verdict that contradicts the page.** The verdict packed both breadcrumbs into parentheses and said "nothing else changed visibly", above "Also in this PR, not in the description" listing a change.
 - **Two words for one thing.** "Minor differences are listed under Details" pointed to an entry labelled "▲ Unintended change · Info", and the counts said "2 unintended changes" under a ✅.

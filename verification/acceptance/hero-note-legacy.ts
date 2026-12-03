@@ -11,13 +11,13 @@
  */
 import { ReviewReport, type Finding, type Scenario } from '@yomorai/schemas';
 
-export const TIDRU_DASHBOARD = 'https://yomorai.example.workers.dev';
+export const HERO_NOTE_DASHBOARD = 'https://yomorai.example.workers.dev';
 const HEAD = '3b4218b' + '1'.repeat(33);
 const BASE = '49b6659' + '2'.repeat(33);
-const PREVIEW = 'https://preview.tidru-landing.pages.dev';
-const PRODUCTION = 'https://gotidru.com';
+const PREVIEW = 'https://preview.example.com';
+const PRODUCTION = 'https://app.example.com';
 const MODEL = '@cf/zai-org/glm-5.3';
-const HERO = 'Home › Section ("Find the role worth moving for.")';
+const HERO = 'Home › Section ("Map your codebase.")';
 const NOTE = 'Free while in beta · No credit card';
 const DESCRIPTION = "Adds a short note under the hero's **Start mapping** and **How it works** buttons.";
 
@@ -135,10 +135,10 @@ const scenario = (route: string, viewport: string, status: Scenario['status']): 
   notes: status === 'not_affected' ? ['not planned: the pull request does not affect this route and it is not configured as critical'] : [],
 });
 
-export function tidruReport(): ReviewReport {
+export function heroNoteLegacyReport(): ReviewReport {
   return ReviewReport.parse({
     reviewId: 'rev_1m8w99201y6zpw06ad2',
-    target: { repository: 'maker/tidru-landing', prNumber: 4, baseSha: BASE, headSha: HEAD },
+    target: { repository: 'acme/atlas', prNumber: 4, baseSha: BASE, headSha: HEAD },
     generatedAt: '2026-12-02T21:08:48.229Z',
     deployments: [
       { environment: 'production', url: PRODUCTION + '/', provider: 'static', deploymentId: 'prod', sha: null, source: 'static', readyAt: null },
