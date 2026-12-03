@@ -360,6 +360,8 @@ function clauses(line: string): string[] {
  * - ARIA roles used as nouns ("contentinfo", "› region", "› banner") and a mount point's "Root" in a breadcrumb;
  * - ISO timestamps (`2026-12-02T21:00:00.000Z`) and pixel coordinates ("area at 774, 643") in prose;
  * - grammar left by templates: "(s)", "steps 6 activate", a doubled full stop;
+ * - a rewrite spliced into a clause ("list of no route is"), an approximation said twice ("~about 38 px"), and a
+ *   backslash shown before "~" (an escaped escape, or an approximation sign escaped instead of said in words);
  * - empty sections, and a reason said twice on one line.
  */
 export function commentProblems(markdown: string, opts: CommentHygieneOptions = {}): string[] {
@@ -394,6 +396,12 @@ export function commentProblems(markdown: string, opts: CommentHygieneOptions = 
   for (const m of all.matchAll(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?\b/g)) add('ISO timestamp in prose', m[0]);
   for (const m of all.matchAll(/\barea at \d+,\s?\d+|\bdiffer at \d+,\s?\d+|\bat \(?x\s?=\s?\d+/gi)) add('pixel coordinates in prose', m[0]);
   for (const m of all.matchAll(/\b[A-Za-z]+\(s\)|\bsteps \d+ (?!and\b|to\b)[a-z]+|[A-Za-z)”"]\.\.(?!\.)/g)) add('template grammar', m[0]);
+  // A rewrite spliced into the middle of a clause: "The computed list of no route is reached …".
+  for (const m of all.matchAll(/\b(?:of|the|a|an|list|set) no [a-z]+ (?:is|are|was|were)\b/gi)) add('rewrite spliced into a clause', m[0]);
+  // An approximation said twice ("~about 38 px", "about approximately 38 px").
+  for (const m of all.matchAll(/(?:[~≈]|\b(?:about|approximately|roughly|around|nearly)\b)\s*(?:[~≈]|\b(?:about|approximately|roughly|around|nearly)\b)\s*\d/gi)) add('approximation said twice', m[0]);
+  // A backslash a reader sees before "~": an escaped escape ("\\~"), or an approximation sign kept as a sign.
+  for (const m of withoutCode(markdown).matchAll(/\\\\~|\\~\s?\d/g)) add('backslash shown before ~', around(m.index));
 
   if (opts.sources) {
     const words = new Set<string>();

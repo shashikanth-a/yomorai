@@ -94,15 +94,25 @@ export function viewportWord(id: string): string {
 
 const andList = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? '') : items.slice(0, -1).join(', ') + ' and ' + items.at(-1));
 
+/** Words that already say a number is approximate; a rounded number after one gets no second "about". */
+const HEDGE = String.raw`(?:about|approximately|approx\.?|roughly|around|nearly|almost|circa|some)`;
+/** GH-011: "~38", "≈ 38", "about ~38" → "about 38"; an approximation is said once, in words (no `~` to escape). */
+const TILDE_NUMBER = new RegExp(String.raw`(\b${HEDGE}\s+)?[~≈]\s?(?=[-+]?\d)`, 'gi');
+/** A fractional pixel value, with the hedge word before it when there is one. */
+const FRACTIONAL_PX = new RegExp(String.raw`(\b${HEDGE}\s+)?(-?\d+\.\d+)\s?px\b`, 'gi');
+
 /**
- * Text produced by analysis, made readable before escaping (GH-009): fractional pixels rounded ("37.69px" →
- * "about 38 px"), bare tag names named in words ("<div>" → "div element"), and DOM paths ("body/div[2]/p")
- * replaced, since the breadcrumb says where the element is. Deterministic.
+ * Text produced by analysis, made readable before escaping (GH-009): an approximation sign before a number said
+ * in words ("~37.69px" → "about 38 px"), fractional pixels rounded ("37.69px" → "about 38 px", but "roughly
+ * 37.69px" → "roughly 38 px": never a second hedge), bare tag names named in words ("<div>" → "a block"), and DOM
+ * paths ("body/div[2]/p") replaced, since the breadcrumb says where the element is. Each rewrite replaces a whole
+ * phrase with its article, never part of one. Deterministic.
  */
 export function humanize(text: string): string {
   return (
     text
-      .replace(/(-?\d+\.\d+)\s?px\b/g, (_, n: string) => `about ${Math.round(Number(n))} px`)
+      .replace(TILDE_NUMBER, (_, hedge?: string) => hedge ?? 'about ')
+      .replace(FRACTIONAL_PX, (_, hedge: string | undefined, n: string) => `${hedge ?? 'about '}${Math.round(Number(n))} px`)
       .replace(/(\d+)px\b/g, '$1 px')
       .replace(/\b(\d+) ([a-z]+)\(s\)(?: (were|are|have)\b)?/g, (_, n: string, noun: string, verb?: string) => {
         const one = n === '1';
@@ -116,8 +126,12 @@ export function humanize(text: string): string {
           ? `step ${n[0]} would activate a destructive control, so it was not run in production`
           : `steps ${andList(n)} would activate a destructive control, so they were not run in production`;
       })
-      .replace(/<\/?([a-z][a-z0-9-]{0,20})>/gi, (_, tag: string) => TAG_WORDS[tag.toLowerCase()] ?? 'an element')
-      .replace(/\b(?:html|body)(?:\/[a-z][a-z0-9-]*(?:\[\d+\])?)+/gi, 'the element')
+      // The article before a tag or a path is part of the phrase replaced ("the <div> element" → "the block").
+      .replace(/(\b(?:the|a|an)\s+)?<\/?([a-z][a-z0-9-]{0,20})>(\s+(?:element|tag)\b)?/gi, (_, article: string | undefined, tag: string) => {
+        const words = TAG_WORDS[tag.toLowerCase()] ?? 'an element';
+        return /^the\s/i.test(article ?? '') ? article!.slice(0, 3) + words.replace(/^(?:a|an|the) /, ' ') : article && /^[A-Z]/.test(article) ? capital(words) : words;
+      })
+      .replace(/(\b(?:the|a|an)\s+)?\b(?:html|body)(?:\/[a-z][a-z0-9-]*(?:\[\d+\])?)+/gi, (_, article?: string) => (article && /^[A-Z]/.test(article) ? 'The element' : 'the element'))
   );
 }
 /** A bare tag in analysis text, in words (GH-011): "a block", never "div element". */
@@ -683,8 +697,19 @@ function undeclaredSection(report: ReviewReport, caps: Caps, rows: number): stri
 
 /* --------------------------------------------------------------- details */
 
-/** Known diagnostic phrasings, said plainly. */
-const PLAIN: [RegExp, string][] = [[/\broutes reached by the changed files (is|are) empty\b/gi, 'no route is reached by the changed files']];
+/**
+ * Known diagnostic phrasings, said plainly (GH-011). Each pattern is a whole leading clause, its subject included
+ * ("The computed list of routes reached by the changed files is empty"), anchored at the start of the sentence and
+ * ending at the end of the sentence or at a comma, a semicolon or a dash; what follows that boundary is kept as
+ * written. A sentence whose clause is phrased any other way ("Because the routes … are empty, …") is left as
+ * written: a rewrite never splices words into the middle of a clause.
+ */
+const PLAIN: [RegExp, string][] = [
+  [
+    /^(?:the\s+)?(?:(?:computed|resulting|derived|returned)\s+)?(?:(?:list|set)\s+of\s+)?routes\s+reached\s+by\s+the\s+changed\s+files\s+(?:is|are|was|were)\s+empty(?=$|\s*[,;—–]|\s+-\s)/i,
+    'No route is reached by the changed files',
+  ],
+];
 
 /** Reasons as separate plain sentences: joined reasons ("….; …") are split, known phrasings rewritten. */
 export function diagnostics(reasons: readonly string[]): string[] {
@@ -693,7 +718,11 @@ export function diagnostics(reasons: readonly string[]): string[] {
     for (const part of r.split(/\.?;\s+|\.\s*;\s*/)) {
       const t = part.trim().replace(/[.;]+$/, '');
       if (!t) continue;
-      const said = PLAIN.reduce((x, [re, words]) => x.replace(re, words), t);
+      // Sentence by sentence, so a known clause is recognised where a sentence starts and nowhere else.
+      const said = t
+        .split(/(?<=[.!?])\s+(?=[A-Z])/)
+        .map((sentence) => PLAIN.reduce((x, [re, words]) => x.replace(re, words), sentence))
+        .join(' ');
       const plain = said[0]!.toUpperCase() + said.slice(1);
       if (!out.some((x) => x.toLowerCase() === plain.toLowerCase())) out.push(plain);
     }
@@ -788,11 +817,24 @@ function gapsLines(report: ReviewReport, caps: Caps): string[] {
 const AUTHOR_BASIS = new Set<IntentItem['basis']>(['title', 'description', 'labels', 'configuration']);
 const isConstraint = (item: IntentItem): boolean => item.kind === 'must_remain_unchanged' || item.kind === 'invariant';
 
-/** Whether a text names a file: by its path, or by its file name when that is distinctive (has an extension). */
+/** A path as prose writes it: lowercased, forward slashes, no leading "./" or "/". */
+const normalPath = (path: string): string =>
+  path
+    .toLowerCase()
+    .replace(/\\/g, '/')
+    .replace(/(?<![\w.-])\.?\/(?=[\w.-])/g, '');
+
+/**
+ * Whether a text names a file, in a code span or in plain prose: by its path (with or without "./", either kind
+ * of slash, with or without its extension), or by its file name when that is distinctive (has an extension).
+ */
 function namesFile(text: string, file: string): boolean {
-  const base = file.split('/').at(-1) ?? file;
-  const has = (needle: string) => new RegExp(`(?<![\\w/.-])${escapeRegExp(needle.toLowerCase())}(?![\\w/-]|\\.\\w)`).test(text.toLowerCase());
-  return has(file) || (base.includes('.') && has(base));
+  const t = normalPath(plainAuthorText(text));
+  const path = normalPath(file);
+  const base = path.split('/').at(-1) ?? path;
+  const stem = path.replace(/\.[a-z0-9]+$/, '');
+  const has = (needle: string) => new RegExp(`(?<![\\w/.-])${escapeRegExp(needle)}(?![\\w/-]|\\.\\w)`).test(t);
+  return has(path) || (base.includes('.') && has(base)) || (stem !== path && stem.includes('/') && has(stem));
 }
 
 /**
@@ -877,13 +919,65 @@ export function duplicatesQuestion(question: string, asked: string, changes: rea
   );
 }
 
+/** Saying that the description leaves something out: what "Also in this PR, not in the description" says. */
+const NOT_DESCRIBED =
+  /\b(?:(?:does|do|did|is|are|was|were)(?: not|n't)|never|neither|nor|without|no)\b[^.?!]{0,40}?\b(?:mention\w*|describ\w*|explain\w*|stat(?:e|es|ed)|discuss\w*|cover\w*|refer\w*|say|says|said)\b|\bnot (?:in|part of|covered by|mentioned in|described in) the (?:pr |pull request )?(?:description|title)\b|\b(?:undescribed|unmentioned|unexplained|undocumented)\b|\bonly (?:from|in|by) the diff\b|\binferred (?:only )?from the diff\b/i;
+
+/** Words that say no more than that a change is in the diff and not in the description, or ask whether it belongs. */
+const SCOPE_WORDS = new Set(
+  (
+    'description descriptions title mention mentions mentioned describe describes described explain explains explained state states stated discuss discussed cover covered refer refers say says said ' +
+    'undescribed unmentioned unexplained undocumented diff change changes changed new add adds added file files modification modifications update updates updated ' +
+    'intent intended intention intentional meant purpose inferred infer only so therefore thus their its they them both also either neither nor without part belong belongs leftover accident accidental deliberate deliberately ' +
+    'pr pull request unclear clear whether why if just here'
+  ).split(' '),
+);
+
+/** What is left of "doesn't", "isn't" … once the apostrophe splits them. */
+const CONTRACTED = new Set(['doesn', 'isn', 'aren', 'wasn', 'weren', 'don', 'didn', 't']);
+
+/**
+ * What a text says beyond naming `files` and saying they are not described: its words, file paths and quoted text
+ * (any other path too) left out, hyphenated words in parts, function words and `SCOPE_WORDS` dropped.
+ */
+function wordsBeyondScope(text: string, files: readonly string[]): string[] {
+  let t = normalPath(plainAuthorText(text)).replace(/"[^"]*"|“[^”]*”/g, ' ');
+  for (const f of [...files].map(normalPath).sort((a, b) => b.length - a.length)) {
+    t = t.split(f).join(' ');
+    const base = f.split('/').at(-1) ?? f;
+    if (base.includes('.')) t = t.split(base).join(' ');
+  }
+  return (t.replace(/\S*\w[./]\w\S*/g, ' ').match(/[a-z0-9]+/g) ?? []).filter((w) => !FUNCTION_WORDS.has(w) && !SCOPE_WORDS.has(w) && !CONTRACTED.has(w));
+}
+
+/** Whether `text` only says (or only asks) that `change`'s files are in the pull request and not in the description. */
+function onlyRestates(text: string, change: UndescribedChange): boolean {
+  if (!change.files.some((f) => namesFile(text, f))) return false;
+  const summary = new Set(wordsBeyondScope(change.summary, change.files));
+  return wordsBeyondScope(text, change.files).every((w) => summary.has(w) || summary.has(w.replace(/s$/, '')) || summary.has(w + 's'));
+}
+
 /**
  * GH-011, INTENT-010: a model's reason that only restates an entry of "Also in this PR": it names that entry's
- * files and shares as much of its words as a repeated question does.
+ * files (in a code span or in prose) and either shares as much of its words as a repeated question does, or says
+ * that the description does not mention them and nothing else (every other word is the entry's own, or a word
+ * that only says the change is undescribed). A reason that adds a concern ("… which production may not do") is
+ * kept.
  */
 export function repeatsUndescribed(reason: string, changes: readonly UndescribedChange[]): boolean {
   const r = plainAuthorText(reason);
-  return changes.some((c) => c.files.some((f) => namesFile(r, f)) && overlap(r, plainAuthorText(c.summary), c.files) >= QUESTION_OVERLAP);
+  return changes.some((c) => c.files.some((f) => namesFile(r, f)) && (overlap(r, plainAuthorText(c.summary), c.files) >= QUESTION_OVERLAP || (NOT_DESCRIBED.test(r) && onlyRestates(r, c))));
+}
+
+/**
+ * GH-011, INTENT-011: a model's question that only asks whether an entry of "Also in this PR" belongs in the pull
+ * request ("Is tools/build-id.mjs meant to be part of this PR?"): it asks about scope (`questionIntent`), names
+ * that entry's files and says nothing beyond the entry. A question that adds a concern ("… and does it affect
+ * deployment?") is kept.
+ */
+export function asksOnlyWhetherUndescribedBelongs(question: string, changes: readonly UndescribedChange[]): boolean {
+  const q = plainAuthorText(question);
+  return questionIntent(q) === 'scope' && changes.some((c) => onlyRestates(q, c));
 }
 
 /**
@@ -900,7 +994,9 @@ export function authorDiagnostics(intent: NonNullable<ReviewReport['intent']>): 
   const changes = intent.undescribedChanges ?? [];
   return {
     reasons: forAuthor.filter((d) => d.kind === 'reason' && (d.source === 'deterministic' || !repeatsUndescribed(d.text, changes))).map((d) => d.text),
-    questions: forAuthor.filter((d) => d.kind === 'question' && (d.source === 'deterministic' || !asked.some((a) => duplicatesQuestion(d.text, a, changes)))).map((d) => d.text),
+    questions: forAuthor
+      .filter((d) => d.kind === 'question' && (d.source === 'deterministic' || (!asked.some((a) => duplicatesQuestion(d.text, a, changes)) && !asksOnlyWhetherUndescribedBelongs(d.text, changes))))
+      .map((d) => d.text),
     hidden: all.filter((d) => d.audience === 'internal').length,
   };
 }

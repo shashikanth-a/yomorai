@@ -3,7 +3,9 @@ import { FakeGitHub } from '@yomorai/github';
 import { ReviewReport, type ReviewState } from '@yomorai/schemas';
 import {
   approvalCheckboxLine,
+  asksOnlyWhetherUndescribedBelongs,
   authorDiagnostics,
+  diagnostics,
   duplicatesQuestion,
   hasStatusComment,
   QUESTION_OVERLAP,
@@ -1155,5 +1157,108 @@ describe('intent inferred by a model (GH-011)', () => {
     expect(body).not.toMatch(/(Intended change|From the diff): The checkout gets a new theme/);
     expect(body).not.toContain('### Also in this PR');
     expect(body).toContain('**✅ No visible change:**');
+  });
+});
+
+describe('model text rewritten only as whole phrases (GH-011)', () => {
+  // Model sentences as a live review received them, with the project's names replaced by neutral samples.
+  const EMPTY_ROUTES = 'The computed list of routes reached by the changed files is empty, so the route where the hero note appears cannot be confirmed from the provided data.';
+  const TOOLING = { area: 'tooling' as const, summary: 'Build tooling: the build script in package.json changes and tools/build-id.mjs is added.', files: ['package.json', 'tools/build-id.mjs'] };
+  const NOT_MENTIONED = 'The description does not mention the package.json build-script change or the new tools/build-id.mjs file, so their intent is inferred only from the diff.';
+
+  it('[GH-011] a known diagnostic clause is rewritten whole, its subject included, or not at all', () => {
+    expect(diagnostics([EMPTY_ROUTES])).toEqual(['No route is reached by the changed files, so the route where the hero note appears cannot be confirmed from the provided data']);
+    expect(diagnostics(['The list of routes reached by the changed files is empty.'])).toEqual(['No route is reached by the changed files']);
+    expect(diagnostics(['Routes reached by the changed files is empty.'])).toEqual(['No route is reached by the changed files']);
+    expect(diagnostics(['routes reached by the changed files are empty, so nothing could be traced'])).toEqual(['No route is reached by the changed files, so nothing could be traced']);
+    // A sentence further into a reason is recognised where it starts.
+    expect(diagnostics(['The description names no page. The list of routes reached by the changed files is empty.'])).toEqual([
+      'The description names no page. No route is reached by the changed files',
+    ]);
+    // Phrased any other way, the sentence is left as written rather than spliced.
+    const other = 'Because the routes reached by the changed files are empty, the page is unknown';
+    expect(diagnostics([other])).toEqual([other]);
+    const longer = 'The routes reached by the changed files are empty in the preview build';
+    expect(diagnostics([longer])).toEqual([longer]);
+    expect(diagnostics(['Map your codebase says the routes reached by the changed files are empty'])).toEqual(['Map your codebase says the routes reached by the changed files are empty']);
+    // Rendered: the reason reads whole, and the checker would have caught the splice.
+    const base = sampleReport({ conclusion: 'success', findings: [] });
+    const body = renderComment(sampleReport({ conclusion: 'success', findings: [], intent: { ...base.intent!, uncertainty: { level: 'medium', reasons: [EMPTY_ROUTES], openQuestions: [] } } }));
+    expect(body).toContain('- No route is reached by the changed files, so the route where the hero note appears cannot be confirmed from the provided data.');
+    expect(commentProblems(body)).toEqual([]);
+    expect(commentProblems('- The computed list of no route is reached by the changed files, so the route cannot be confirmed.')).toHaveLength(1);
+  });
+
+  it('[GH-011] tag names and DOM paths are replaced with their article, never leaving "the a block"', () => {
+    expect(humanize('The <div> element moved')).toBe('The block moved');
+    expect(humanize('the <nav> wraps')).toBe('the navigation wraps');
+    expect(humanize('a <img> shows')).toBe('an image shows');
+    expect(humanize('<span> grew')).toBe('an inline element grew');
+    expect(humanize('in the body/div[2]/p')).toBe('in the element');
+  });
+
+  it('[GH-011] an approximate number is said approximate once, in words, without a backslash', () => {
+    expect(humanize('grew by ~37.69 px')).toBe('grew by about 38 px');
+    expect(humanize('grew by ≈37.69px')).toBe('grew by about 38 px');
+    expect(humanize('grew by ~ 38px')).toBe('grew by about 38 px');
+    for (const hedge of ['about', 'approximately', 'roughly', 'around', 'nearly']) {
+      expect(humanize(`grew by ${hedge} 37.69 px`)).toBe(`grew by ${hedge} 38 px`);
+      expect(humanize(`grew by ${hedge} ~37.69px`)).toBe(`grew by ${hedge} 38 px`);
+    }
+    // A plain fractional value is rounded and said approximate; a whole one is left exact.
+    expect(humanize('grew by 37.69px')).toBe('grew by about 38 px');
+    expect(humanize('grew by 38px')).toBe('grew by 38 px');
+    // Rendered from a model's assessment: one hedge, no "\~".
+    const f = sampleFinding({ assessment: { ...sampleFinding().assessment!, explanation: 'The hero note grew by ~37.69 px in preview.' } });
+    const body = renderComment(sampleReport({ conclusion: 'failure', findings: [f] }));
+    expect(body).toContain('The hero note grew by about 38 px in preview.');
+    expect(body).not.toContain('~');
+    expect(commentProblems(body)).toEqual([]);
+    // The checker catches both defects of the live rendering.
+    expect(commentProblems('- **AI assessment:** It grew by \\~about 38 px.')).toEqual(expect.arrayContaining([expect.stringMatching(/^approximation said twice/)]));
+    expect(commentProblems('- **AI assessment:** It grew by \\\\~38 px.')).toEqual([expect.stringMatching(/^backslash shown before ~/)]);
+    expect(commentProblems('- **AI assessment:** It grew by \\~38 px.')).toEqual([expect.stringMatching(/^backslash shown before ~/)]);
+    expect(commentProblems('- **AI assessment:** It grew by about approximately 38 px.')).toHaveLength(1);
+    expect(commentProblems('- **AI assessment:** It grew by about 38 px.')).toEqual([]);
+  });
+
+  it('[GH-011, INTENT-010, INTENT-011] a model reason or question that only says the undescribed files are undescribed is not said again', () => {
+    expect(repeatsUndescribed(NOT_MENTIONED, [TOOLING])).toBe(true);
+    // Paths written in prose, with "./", without an extension or in code are the same files.
+    expect(repeatsUndescribed("The description doesn't mention ./tools/build-id.mjs, so its intent is unclear.", [TOOLING])).toBe(true);
+    expect(repeatsUndescribed('The description does not mention `tools/build-id`.', [TOOLING])).toBe(true);
+    expect(repeatsUndescribed('The new build-id.mjs file is not in the description.', [TOOLING])).toBe(true);
+    // Another file, or another concern about the same files, is kept.
+    expect(repeatsUndescribed(NOT_MENTIONED, [{ ...TOOLING, files: ['tools/other.mjs'] }])).toBe(false);
+    expect(repeatsUndescribed('The description does not mention tools/build-id.mjs, which writes the commit into the bundle.', [TOOLING])).toBe(false);
+    expect(repeatsUndescribed('tools/build-id.mjs writes the commit into the bundle, which production may not do.', [TOOLING])).toBe(false);
+    // A concern in the sentence's last word is still a concern.
+    expect(repeatsUndescribed('The description does not mention package.json or its postinstall.', [TOOLING])).toBe(false);
+    // Questions: only whether the same files belong is a repeat; a different concern is kept.
+    const belongs = 'Are the package.json build-script change and the new tools/build-id.mjs file intended to be part of this PR?';
+    const deploy = 'Does the new tools/build-id.mjs file affect deployment behavior?';
+    const both = 'Is tools/build-id.mjs meant to be here, and does it affect deployment behavior?';
+    expect(asksOnlyWhetherUndescribedBelongs(belongs, [TOOLING])).toBe(true);
+    expect(asksOnlyWhetherUndescribedBelongs(deploy, [TOOLING])).toBe(false);
+    expect(asksOnlyWhetherUndescribedBelongs(both, [TOOLING])).toBe(false);
+    expect(asksOnlyWhetherUndescribedBelongs(belongs, [])).toBe(false);
+    const model = (kind: 'reason' | 'question', text: string) => ({ kind, text, audience: 'author' as const, source: 'model' as const });
+    const base = sampleReport({ conclusion: 'success', findings: [] });
+    const intent = {
+      ...base.intent!,
+      undescribedChanges: [TOOLING],
+      uncertainty: {
+        level: 'medium' as const,
+        reasons: [NOT_MENTIONED],
+        openQuestions: [belongs, deploy],
+        diagnostics: [model('reason', NOT_MENTIONED), model('question', belongs), model('question', deploy)],
+      },
+    };
+    expect(authorDiagnostics(intent)).toEqual({ reasons: [], questions: [deploy], hidden: 0 });
+    const body = renderComment(sampleReport({ conclusion: 'success', findings: [], intent }));
+    expect(body).not.toContain('inferred only from the diff');
+    expect(body).not.toContain('intended to be part of this PR');
+    expect(body).toContain('affect deployment behavior');
+    expect(commentProblems(body)).toEqual([]);
   });
 });
