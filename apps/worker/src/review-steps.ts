@@ -4,8 +4,14 @@ import type { Logger } from '@yomorai/telemetry';
 /**
  * How one review runs as Workflow steps (LIFE-013, LIFE-014), without the Workflows runtime around it.
  *
- * - Every engine stage is its own named step, `stage:<name>`. The engine records each stage's result,
- *   so a step that is retried, or a Workflow resumed after eviction, repeats only what did not finish.
+ * - Engine stages run in named steps, `stage:<name>`. Stages that follow one another with nothing to wait for
+ *   between them share one step, named after its last stage (`STAGE_STEPS`): `stage:compare` assembles the
+ *   preview and production executions and the comparisons the batches recorded, and `stage:publish` classifies,
+ *   reports and publishes the verdict. The step runs the engine up to its last stage, which runs every earlier
+ *   stage not recorded yet; the engine records each stage's result, so a step that is retried, or a Workflow
+ *   resumed after eviction, repeats only what did not finish (LIFE-008). An instance started with one step per
+ *   stage resumes too: a recorded `stage:compare` or `stage:publish` is the same step, and an earlier stage step
+ *   recorded without its group's last one is a stage the engine has recorded, so the group step skips it.
  * - The browser work is split into steps per scenario batch, `exec:<wave>:<n>`, fanned out at once with
  *   `Promise.all`. Each batch step runs its scenarios' previews, then their production passes and their
  *   comparisons, on one browser with several contexts, and records every finished execution and
@@ -100,7 +106,13 @@ const BATCH_RETRIES: StepConfig['retries'] = { limit: 3, delay: '15 seconds', ba
 
 /** Engine stages in order; the browser stages are preceded by their batch steps. */
 const BEFORE_BROWSER: StageName[] = ['analyze_intent', 'plan_scenarios'];
-const AFTER_BROWSER: StageName[] = ['execute_preview', 'execute_production', 'compare', 'measure_performance', 'describe_visual', 'classify', 'report', 'publish', 'generate_tests'];
+/**
+ * The stages after the browser work, as steps: each group is one step, named after its last stage. Execution and
+ * comparison only assemble what the batch steps recorded; classification, report and publication follow one another
+ * with nothing between them. Performance and visual description keep steps of their own, which run beside the others
+ * (PERF-006, VISUAL-008); test candidates follow the verdict in a step of their own (TESTGEN-005).
+ */
+export const STAGE_STEPS: StageName[][] = [['execute_preview', 'execute_production', 'compare'], ['measure_performance'], ['describe_visual'], ['classify', 'report', 'publish'], ['generate_tests']];
 const VISION_RETRIES: StepConfig['retries'] = STAGE_RETRIES;
 
 export const chunk = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
@@ -232,7 +244,8 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
 
   let last: StageRun = { status: 'paused' };
   let vision: Promise<StageRun> | null = null;
-  for (const name of AFTER_BROWSER) {
+  for (const group of STAGE_STEPS) {
+    const name = group.at(-1)!;
     if (name === 'measure_performance' && perf) continue;
     if (name === 'describe_visual' && r.runVision) {
       // VISUAL-008: beside classification; awaited only after the verdict is published.

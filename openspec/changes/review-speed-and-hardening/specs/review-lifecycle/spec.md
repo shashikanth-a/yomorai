@@ -3,11 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Durable step granularity
-ID LIFE-013. On the Cloudflare deployment each engine stage SHALL run as its own named Workflow step, and browser stages SHALL be split into steps per scenario batch that run in parallel. Step names SHALL be deterministic. Waiting for deployments or for human-assisted authentication SHALL use the platform's durable sleep and event waiting, never waiting inside a step. Every step's timeout SHALL be 30 minutes or less. After a restart only unfinished steps SHALL run again (LIFE-008).
+ID LIFE-013. On Cloudflare engine stages SHALL run in named Workflow steps; consecutive stages with nothing to wait for between them MAY share one, which SHALL run only stages not yet recorded. Browser stages SHALL run as parallel per-batch steps. Step names SHALL be deterministic. Waiting for deployments or human-assisted authentication SHALL use durable sleep and events, never a waiting step. Step timeouts SHALL be 30 minutes at most. Restarts SHALL rerun only unfinished steps (LIFE-008).
 
 #### Scenario: Eviction during production execution
 - **WHEN** the Workflow is evicted after 7 of 10 production batches completed
 - **THEN** on resume only the 3 unfinished batches run again
+
+#### Scenario: Eviction inside a shared step
+- **WHEN** the Workflow is evicted inside the step shared by classification, report and publication, after classification and the report were recorded
+- **THEN** on resume that step runs again and only publication runs in it
 
 #### Scenario: Deployment not ready
 - **WHEN** the preview deployment is not yet ready

@@ -95,3 +95,7 @@
 
 - [x] 14.1 An execution stores each checkpoint's evidence at once (the execution's own items with its last checkpoint), checkpoints in order, and the sink stores a checkpoint's screenshot and DOM snapshot at once. Identifiers are allocated in the listed order before any write starts, so they and the index are what storing the items one by one gave; each object is stored under its hash before its metadata, which goes in one transaction where the store can batch; a failed write fails the execution once the rest of its checkpoint has settled, and a retry writes the same items again as no-ops (STORE-002, STORE-003, BROWSER-015).
 - [x] 14.2 The comparison reads a checkpoint's evidence, and the execution's own, at once, each read verified by hash; the first failure in reading order is the one reported (STORE-002).
+
+## 15. Fewer Workflow steps (LIFE-013, LIFE-008, LIFE-015)
+
+- [x] 15.1 On the Worker, the stages that only assemble what the batch steps recorded (`execute_preview`, `execute_production`, `compare`) run in one step, `stage:compare`, and classification, report and publication in one, `stage:publish`; performance, visual description (beside classification) and test candidates keep their own steps, and the final and enrichment publications are unchanged. A shared step runs the engine up to its last stage, which skips every stage already recorded, so a retried or replayed step, and an instance started with one step per stage, repeats none of them (LIFE-013, LIFE-008, LIFE-015).
