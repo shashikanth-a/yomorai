@@ -88,12 +88,13 @@ pnpm test e2e                           # browser end-to-end only (needs Chromiu
 ```
 
 None of these run inside the Cloudflare Workers runtime or call a live model
-provider; see [Status](status.md).
+provider; what has run on a deployment and against live models is in
+[Status](status.md).
 
 ## Requirements registry and status
 
-Every requirement in `openspec/changes/yomorai-v0-0-1/specs/` has a stable id
-(146 requirements, 57 critical). `verification/traceability/requirements.yaml`
+Every requirement in the specs under `openspec/changes/` has a stable id
+(252 requirements, 87 critical, at release 0.0.4). `verification/traceability/requirements.yaml`
 is generated from the specs and lists, per requirement, which kinds of
 evidence it **needs** (`acceptance`, `integration`, `e2e`, `model`,
 `property`, `mutation`, `adversarial`; plan in
@@ -115,9 +116,11 @@ computes it from CI output — JUnit XML, `tlc.json`, `mutations.json`:
 
 A missing input counts as no evidence, never as a pass. The release gate
 passes only when every critical requirement is verified, nothing is failing
-and no critical mutation survived. The last committed report
-(`verification/reports/verification.md`) shows the gate **BLOCKED**: many
-critical requirements are still partially verified or unverified.
+and no critical mutation survived. Reports are not committed
+(`verification/reports/` is ignored); each release attaches its report to the
+GitHub release. The report of 0.0.4 shows the gate **PASS**: all 87 critical
+requirements verified, and of the 252 requirements 215 verified, 19 partially
+verified, 18 unverified and none failing.
 
 ```sh
 pnpm traceability          # specs, registry and test tags agree

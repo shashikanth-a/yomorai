@@ -4,10 +4,10 @@ A deployment is one Worker in **your** Cloudflare account, talking to **your**
 GitHub App. Nothing is operated by Yomorai. This page lists every resource,
 permission and secret, and how to install, check, upgrade and roll back.
 
-> **Read first.** The deployment has not yet been run end to end in a
-> Cloudflare account. Its logic is tested in Node against look-alike bindings
-> (`verification/conformance/worker.integration.test.ts`); the Workers runtime
-> pieces are not. See [Status](status.md).
+> **Read first.** The deployment has reviewed a live pull request of a real
+> repository end to end on a Workers Paid account, GitHub side included. Some
+> parts have not run on a deployment yet: the Lighthouse container,
+> pre-capture and authenticated scenarios among them. See [Status](status.md).
 
 ## One-click deploy
 
@@ -539,7 +539,11 @@ A repository that configures no models uses the defaults of the account's
 plan, set with the Worker variable `YOMORAI_PLAN` (`free` or `paid`; unset:
 no default models, deterministic analysis only). They are to be confirmed or
 replaced by the model bake-off (`verification/evals/bakeoff.ts`); no bake-off
-report has confirmed them yet, because it needs live model credentials.
+report has confirmed them yet, because it needs live model credentials. The
+paid plan's defaults (with `gemma-4-26b-a4b-it` as the intent linker) have
+answered in reviews of a live pull request on a Workers Paid deployment
+([Status](status.md#verified-on-cloudflare)). The dashboard sets a
+repository's own models, not these defaults.
 
 | Call site | Free plan | Paid plan |
 |---|---|---|

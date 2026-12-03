@@ -15,11 +15,12 @@ not a model, has the final word on that classification. It is open source
 (MIT) and self-hosted: it runs on your machine or in your own Cloudflare
 account, and there is no Yomorai-operated service.
 
-> **Status: v0.0.1, early.** The local engine, the CLI and the MCP server are
-> covered by tests. The Cloudflare deployment has run reviews end to end on a
-> Workers Paid account; the GitHub side of that deployment (webhooks, check
-> runs, comments) has not. Read [Status and known limitations](docs/status.md)
-> before relying on it.
+> **Status: 0.0.4, pre-1.0.** The local engine, the CLI and the MCP server are
+> covered by tests. The Cloudflare deployment has reviewed a live pull request
+> of a real repository end to end on a Workers Paid account, GitHub side
+> included (webhooks, approval, check runs and their buttons, the comment,
+> Re-run), in about 70 s for a four-page site. Read
+> [Status and known limitations](docs/status.md) before relying on it.
 
 ## How a review works
 
@@ -175,13 +176,16 @@ troubleshooting and status.
 - Implemented and tested locally: the engine, the CLI, the MCP server, the
   coordinator and budget protocols (also checked against TLA+ models), the
   production guard, the classification gate, storage and audit chain.
-- Implemented but not yet run in the Cloudflare runtime: the Worker's
-  Workflows, Durable Objects, Browser Run, D1/R2 bindings and the Lighthouse
-  container. Their logic is tested in Node against look-alike bindings.
-- Not yet verified against live model providers: model adapters are tested
-  against recorded response shapes only.
-- Notable gaps: human-assisted sign-in is unavailable on the deployment;
-  an authenticated scenario runs in only one environment. The full list is in [docs/status.md](docs/status.md).
+- Run on Cloudflare against a live pull request: the Worker, Workflows,
+  Durable Objects, Browser Run, D1, R2 and Workers AI, with the GitHub App,
+  webhooks, approval, check runs, the comment and Re-run.
+- Live models: Workers AI (`glm-5.3`, `qwen3.8-27b`, `gemma-4-26b-a4b-it`)
+  through the deployment. DeepSeek and other OpenAI-compatible providers are
+  tested against recorded response shapes only.
+- Not yet verified on the deployment: the Lighthouse container, pre-capture
+  and authenticated scenarios. Human-assisted sign-in is unavailable there;
+  an authenticated scenario without a `counterpart` runs in only one
+  environment. The full list is in [docs/status.md](docs/status.md).
 
 ## Contributing and security
 
