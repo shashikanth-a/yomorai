@@ -4,6 +4,7 @@ import { test as base, expect, type Page } from '@playwright/test';
 import type {
   AuditRecord,
   CreateTokenResponse,
+  EvidenceView,
   Finding,
   FindingDetail,
   MeResponse,
@@ -453,6 +454,62 @@ test.describe('evidence viewer', () => {
     }
     const restored = await api<FindingDetail>('visual', '/api/reviews/' + b.reviewId + '/findings/' + fid);
     expect(restored.body.supported).toBe(true);
+  });
+
+  /** A finding of the reused backend's review whose production screenshot at its checkpoint came from the earlier review. */
+  async function reusedShot(): Promise<{ fid: string; shot: EvidenceView }> {
+    const b = be('reused');
+    const { body: findings } = await api<Finding[]>('reused', '/api/reviews/' + b.reviewId + '/findings');
+    for (const f of findings) {
+      const { body } = await api<FindingDetail>('reused', '/api/reviews/' + b.reviewId + '/findings/' + f.id);
+      const shot = body.productionEvidence.find((e) => e.kind === 'screenshot' && e.metadata.checkpoint === f.observation.checkpoint);
+      if (shot && body.previewEvidence.some((e) => e.kind === 'screenshot')) {
+        expect(shot.reviewId, 'the production capture belongs to the review that made it').not.toBe(b.reviewId);
+        return { fid: f.id, shot };
+      }
+    }
+    throw new Error('the reused review has no finding with a production screenshot at its checkpoint');
+  }
+
+  test('[STORE-010] a review that reused production shows its findings supported and the reused captures verified', async ({ page }) => {
+    const b = be('reused');
+    const { body: findings } = await api<Finding[]>('reused', '/api/reviews/' + b.reviewId + '/findings');
+    const { body: listed } = await api<EvidenceView[]>('reused', '/api/reviews/' + b.reviewId + '/evidence');
+    const status = new Map(listed.map((e) => [e.id, e.status]));
+    const cited = findings.flatMap((f) => f.productionEvidence);
+    expect(cited.length).toBeGreaterThan(0);
+    for (const id of cited) expect(status.get(id), id).toBe('verified');
+    const { fid, shot } = await reusedShot();
+
+    await open(page, 'reused', R + '/reviews/' + b.reviewId);
+    await expect(page.getByTestId('finding-row').first()).toBeVisible();
+    await expect(page.getByTestId('finding-row').filter({ hasText: 'unsupported' })).toHaveCount(0);
+
+    await open(page, 'reused', viewer(fid, 'reused'));
+    await expect(page.getByTestId('stage')).toBeVisible();
+    await expect(page.getByTestId('integrity-panel')).toHaveCount(0);
+    await expect(page.getByTestId('unsupported')).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Provenance' }).click();
+    await expect(page.getByTestId('provenance-tab')).toContainText(shot.sha256);
+  });
+
+  test('[STORE-010] a reused capture whose bytes no longer match shows the integrity failure', async ({ page }) => {
+    const b = be('reused');
+    const { fid, shot } = await reusedShot();
+    const control = manifest().control;
+    expect((await fetch(control + '/corrupt?backend=reused&sha256=' + shot.sha256, { method: 'POST' })).status).toBe(200);
+    try {
+      await open(page, 'reused', viewer(fid, 'reused'));
+      await expect(page.getByTestId('integrity-panel')).toBeVisible();
+      await expect(page.getByTestId('integrity-panel')).toContainText(shot.sha256);
+      await expect(page.getByTestId('integrity-panel')).toContainText('integrity failed');
+      await expect(page.getByTestId('unsupported')).toBeVisible();
+      await open(page, 'reused', R + '/reviews/' + b.reviewId);
+      await expect(page.locator('[data-finding="' + fid + '"]')).toContainText('unsupported');
+    } finally {
+      await fetch(control + '/restore?backend=reused&sha256=' + shot.sha256, { method: 'POST' });
+    }
+    expect((await api<FindingDetail>('reused', '/api/reviews/' + b.reviewId + '/findings/' + fid)).body.supported).toBe(true);
   });
 });
 

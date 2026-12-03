@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 253
-critical: 87
+count: 254
+critical: 88
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -1032,6 +1032,7 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[STORE-002]"
     tasks:
+      - "1.2"
       - "2.1"
       - "10.2"
       - "14.1"
@@ -1204,6 +1205,31 @@ requirements:
     tasks:
       - "1.2"
       - "1.4"
+  - id: STORE-010
+    title: Reused evidence is read with the review that reused it
+    capability: evidence-storage
+    critical: true
+    statement: A review's evidence listing, finding details and export SHALL include the production evidence of each execution it reused from another review of the same repository (STORE-006), found through the evidence its findings cite. Each such item SHALL carry the status its stored bytes support, checked as the review's own evidence is (STORE-002).
+    spec: openspec/changes/reused-evidence-listing/specs/evidence-storage/spec.md
+    acceptance:
+      - Production reused from an earlier review
+      - Reused blob tampered
+      - Evidence of another repository, or another review's preview
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[STORE-010]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[STORE-010]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "2.1"
+      - "2.2"
   - id: CLASS-001
     title: Finding structure
     capability: finding-classification

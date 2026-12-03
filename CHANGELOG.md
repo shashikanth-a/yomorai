@@ -6,6 +6,11 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- A review that reused another review's production capture (production-baseline cache) lists that capture with its
+  own evidence, in the dashboard, the API and the export. Its findings were shown unsupported, and the evidence viewer
+  reported an integrity failure, although every stored blob matched its hash. The reused evidence is still checked
+  against its hash; a mismatching or missing blob is still reported as such.
+
 ## [0.0.4]
 
 - Re-run: **Run again** on a finished review's check, **Run review** on the check of a commit no trigger reviewed,
