@@ -80,9 +80,9 @@ by `packages/engine/src/pipeline.ts`:
 | 7 | `measure_performance` | Lighthouse for routes marked `performance` |
 | 8 | `describe_visual` | Optional visual model describes visual observations |
 | 9 | `classify` | Optional reasoning model proposes; the gate decides each finding |
-| 10 | `generate_tests` | Test candidates from verified scenarios |
-| 11 | `report` | Consolidated report, conclusion, cost |
-| 12 | `publish` | Check run and comment, only if the commit is still current |
+| 10 | `report` | Consolidated report, conclusion, cost |
+| 11 | `publish` | Check run and comment, only if the commit is still current |
+| 12 | `generate_tests` | Test candidates from verified scenarios, after the verdict is published |
 
 Each stage runs through `runStage` (`packages/core/src/stage-runner.ts`):
 check the deadline, ask the coordinator to `checkpoint` (continue or stop),
@@ -90,6 +90,14 @@ record the start, run, store the result, record the finish. A stored result
 means the stage is never run again (resuming after a restart). Retryable
 errors are retried up to 3 attempts with jittered exponential backoff (1 s to
 20 s).
+
+Test candidates never change the verdict, so `generate_tests` runs after it is
+published: the check run is completed and the comment posted without waiting
+for them. The coordinator starts the stage only once the verdict is out and
+ends the review only once the stage has ended. A failure is recorded on the
+stage (the dashboard shows it), never fails the review and never touches what
+was published; the stage is not retried. The report's test candidate count is
+updated in the stored report, never by publishing again.
 
 ### Browser executions: one bounded pool
 

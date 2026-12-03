@@ -10,7 +10,10 @@ export const ReviewState = z.enum(['pending_approval', 'queued', 'running', 'awa
 export type ReviewState = z.infer<typeof ReviewState>;
 export const TERMINAL_STATES: ReviewState[] = ['succeeded', 'failed', 'cancelled', 'superseded', 'budget_exhausted'];
 
-/** The durable stages of the review pipeline, in order (design D2). */
+/**
+ * The durable stages of the review pipeline, in order (design D2). Test candidates follow the publication
+ * (TESTGEN-005): they never change the verdict, so the pull request does not wait for them.
+ */
 export const STAGES = [
   'discover_deployments',
   'analyze_intent',
@@ -21,9 +24,9 @@ export const STAGES = [
   'measure_performance',
   'describe_visual',
   'classify',
-  'generate_tests',
   'report',
   'publish',
+  'generate_tests',
 ] as const;
 export const StageName = z.enum(STAGES);
 export type StageName = z.infer<typeof StageName>;

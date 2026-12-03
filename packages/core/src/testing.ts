@@ -2,6 +2,7 @@
 import { RepoConfig, STAGES, type AuditInput, type Permission } from '@yomorai/schemas';
 import { Coordinator, emptyState, type CoordinatorState, type Policy, type PullRequestEvent, type PullRequestSnapshot } from './coordinator.ts';
 import { ManualClock, SequentialIds } from './ports.ts';
+import { afterPublication } from './lifecycle.ts';
 
 export const sha = (n: number): string => n.toString(16).padStart(2, '0').repeat(20);
 
@@ -64,7 +65,12 @@ export function harness(opts: { policy?: Policy; isOrgRepo?: boolean; state?: Co
 /** Complete every stage before `publish`, as the orchestrator would. */
 export function finishStages(c: Coordinator, reviewId: string): void {
   for (const stage of STAGES) {
-    if (stage === 'publish') continue;
+    if (stage === 'publish') break;
     if (c.stageStarted(reviewId, stage).run) c.stageFinished(reviewId, stage, { status: 'succeeded' });
   }
+}
+
+/** Complete the stages after `publish` (TESTGEN-005), once the verdict is out, as the orchestrator would. */
+export function finishAfterPublication(c: Coordinator, reviewId: string): void {
+  for (const stage of STAGES.filter(afterPublication)) if (c.stageStarted(reviewId, stage).run) c.stageFinished(reviewId, stage, { status: 'succeeded' });
 }

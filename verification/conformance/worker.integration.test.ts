@@ -20,7 +20,7 @@ import { createApi } from '@yomorai/api';
 import { chooseDerived, type LedgerPort } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
 import { CHECK_NAME, runActionIdentifier, runAgainAction } from '@yomorai/reporting';
-import { STAGES, YomoraiError, type AuditRecord, type Review, type ReviewEvent, type StartReviewResponse } from '@yomorai/schemas';
+import { STAGES, YomoraiError, type AuditRecord, type Review, type ReviewEvent, type StartReviewResponse, type TestCandidate } from '@yomorai/schemas';
 import { signWebhookBody } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
 import { noopLogger } from '@yomorai/telemetry';
@@ -966,6 +966,98 @@ describe('worker: review as Workflow steps', () => {
     const done2 = (await w.agent.getReview(review.id))!;
     expect(done2.state).toBe('succeeded');
     expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
+  });
+
+  it('[TESTGEN-005, LIFE-013, LIFE-008] the verdict step publishes before the test step generates candidates; a test step that dies mid-way runs again, stores no candidate twice and counts them all', async () => {
+    const { review, inputKey } = await approvedMany();
+    const s = stepRuntime();
+    const botComments = () => w.github.commentsOn(REPO, 7).filter((c) => c.authorIsBot).length;
+    let atFirstSave: { history: string[]; conclusion: string | null | undefined; comments: number } | null = null;
+    // The test step's isolate is evicted after the generator stored its candidates and before the stage recorded its result.
+    const dying = new Proxy(w.store, {
+      get(target, key) {
+        if (key === 'saveTestCandidates')
+          return async (candidates: TestCandidate[]) => {
+            await target.saveTestCandidates(candidates);
+            const check = checksOn(w, sha(1))[0]!;
+            atFirstSave ??= { history: check.history.map((h) => h.status), conclusion: check.conclusion, comments: botComments() };
+            setTimeout(s.evict, 0);
+            return new Promise<void>(() => {});
+          };
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    await expect(
+      runReviewSteps(
+        s.runtime,
+        steps(inputKey, (holder) => (holder === 'stage:generate_tests' ? w.ports({ store: dying }) : w.ports())),
+      ),
+    ).rejects.toBeInstanceOf(s.Evicted);
+    const names = [...s.memory.keys()];
+    expect(names.filter((n) => n.startsWith('stage:')).slice(-2)).toEqual(['stage:report', 'stage:publish']);
+    // When the candidates were stored, the check run was already completed with the verdict and the comment posted.
+    expect(atFirstSave).toEqual({ history: ['completed', 'in_progress', 'completed'], conclusion: expect.stringMatching(/success|neutral|failure/), comments: 1 });
+    const stored = await w.store.listTestCandidates({ reviewId: review.id });
+    expect(stored.length).toBeGreaterThan(0);
+    expect((await w.agent.getReview(review.id))!.state).toBe('running');
+
+    s.resume();
+    const outcome = await runReviewSteps(
+      s.runtime,
+      steps(inputKey, () => w.ports()),
+    );
+    expect(outcome.status).toBe('succeeded');
+    const after = await w.store.listTestCandidates({ reviewId: review.id });
+    expect(after.map((c) => c.scenarioId).sort()).toEqual(stored.map((c) => c.scenarioId).sort());
+    expect((await w.store.getReport(review.id))!.testCandidates).toBe(after.length);
+    const done = (await w.agent.getReview(review.id))!;
+    expect(done.state).toBe('succeeded');
+    expect(done.stages.find((st) => st.stage === 'generate_tests')).toMatchObject({ status: 'succeeded', attempts: 2 });
+    // Nothing was published again: one verdict, one comment, the check run as it was.
+    expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
+    expect(botComments()).toBe(1);
+    expect(checksOn(w, sha(1))[0]!.history).toHaveLength(3);
+  });
+
+  it('[TESTGEN-005, PERF-006, LIFE-013] when performance holds the verdict back, test candidates are generated in a step after the final publication', async () => {
+    const s = stepRuntime();
+    const order: string[] = [];
+    let measured!: () => void;
+    const perfDone = new Promise<void>((resolve) => (measured = resolve));
+    let verdict = false;
+    let tests = false;
+    const r: ReviewSteps = {
+      probeDeployments: async () => ({ ready: true }),
+      runUntil: async (stage) => {
+        order.push(stage);
+        if (stage === 'publish') {
+          // The first publish step publishes the interim results and waits; the final one publishes the verdict.
+          if (order.filter((x) => x === 'publish').length === 1) {
+            measured();
+            return { status: 'paused' };
+          }
+          verdict = true;
+          return { status: 'paused' };
+        }
+        // The engine generates candidates only once the verdict is out; then the review ends.
+        if (stage === 'generate_tests') return verdict ? ((tests = true), { status: 'succeeded' }) : { status: 'paused' };
+        return { status: 'paused' };
+      },
+      runPerformance: async () => (await perfDone, { status: 'paused' }),
+      planned: async () => ({ scenarios: [], maxScenarios: 25, maxDerivedPerRoute: 2 }),
+      runBatch: async () => ({ derived: {} }),
+      chooseDerived: () => [],
+      now: () => 0,
+    };
+    const outcome = await runReviewSteps(s.runtime, r);
+    expect(outcome.status).toBe('succeeded');
+    expect(tests).toBe(true);
+    const names = [...s.memory.keys()].filter((n) => n.startsWith('stage:'));
+    // Steps in the order they finished: the measurement, then the final publication, then the test step after it.
+    expect(names.slice(-2)).toEqual(['stage:publish:final', 'stage:generate_tests:final']);
+    expect(names.indexOf('stage:measure_performance')).toBeLessThan(names.indexOf('stage:publish:final'));
+    expect(names.indexOf('stage:publish')).toBeLessThan(names.indexOf('stage:generate_tests'));
   });
 
   it('[LIFE-013, BROWSER-012] with a batch limit, no more batch steps run at once than the limit, and every batch still runs', async () => {

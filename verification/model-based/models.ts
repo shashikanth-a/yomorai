@@ -195,13 +195,16 @@ export interface ExecutionState {
   /** LIFE-015: verdict published per SHA (0 = none yet), and the comment edits "sha:knownAtEdit:verdict". */
   verdict: Record<number, number>;
   editLog: string[];
+  /** TESTGEN-005: test generation per SHA, after the verdict; `done` whether it generated candidates or failed. */
+  tests: Record<number, 'pending' | 'done'>;
 }
 
 export type ExecutionAction =
   | { type: 'push' }
   | { type: 'deliver'; sha: number; k: 1 | 2 }
   | { type: 'start' | 'stageOk' | 'stageRetry' | 'stageFail' | 'restart' | 'cancel' | 'finish'; sha: number }
-  | { type: 'publish' | 'edit'; sha: number; v: 1 | 2 };
+  | { type: 'publish' | 'edit'; sha: number; v: 1 | 2 }
+  | { type: 'tests'; sha: number; failed: boolean };
 
 export function executionInit(k: ExecutionConstants): ExecutionState {
   const shas = Array.from({ length: k.maxSha }, (_, i) => i + 1);
@@ -219,6 +222,7 @@ export function executionInit(k: ExecutionConstants): ExecutionState {
     pubLog: [],
     verdict: rec(() => 0),
     editLog: [],
+    tests: rec<'pending' | 'done'>(() => 'pending'),
   };
 }
 
@@ -279,10 +283,14 @@ export function executionStep(k: ExecutionConstants, s: ExecutionState, a: Execu
     case 'edit':
       if (s.verdict[a.sha] === 0 || s.review[a.sha] !== 'running' || a.sha !== s.known || a.v !== s.verdict[a.sha]) return null;
       n.editLog = uniq([...s.editLog, a.sha + ':' + s.known + ':' + a.v]);
-      n.review[a.sha] = 'succeeded';
+      return n;
+    case 'tests':
+      // Generated or failed, the verdict stands and the review goes on (the model's failed branch changes nothing).
+      if (s.review[a.sha] !== 'running' || s.tests[a.sha] !== 'pending' || s.verdict[a.sha] === 0) return null;
+      n.tests[a.sha] = 'done';
       return n;
     case 'finish':
-      if (s.review[a.sha] !== 'running' || s.verdict[a.sha] === 0) return null;
+      if (s.review[a.sha] !== 'running' || s.verdict[a.sha] === 0 || s.tests[a.sha] !== 'done') return null;
       n.review[a.sha] = 'succeeded';
       return n;
   }
@@ -295,6 +303,9 @@ export const executionInvariants: Record<string, (s: ExecutionState) => boolean>
   AtMostOneLive: (s) => Object.values(s.review).filter((r) => r === 'queued' || r === 'running').length <= 1,
   EditNotStale: (s) => s.editLog.every((e) => e.split(':')[0] === e.split(':')[1]),
   EditKeepsVerdict: (s) => s.editLog.every((e) => Number(e.split(':')[2]) === s.verdict[Number(e.split(':')[0])]),
+  TestsAfterVerdict: (s) => Object.keys(s.tests).every((k) => s.tests[Number(k)] !== 'done' || s.verdict[Number(k)] !== 0),
+  VerdictStands: (s) => Object.keys(s.verdict).every((k) => s.verdict[Number(k)] === 0 || s.review[Number(k)] !== 'failed'),
+  FinishedAfterTests: (s) => Object.keys(s.review).every((k) => s.review[Number(k)] !== 'succeeded' || s.tests[Number(k)] === 'done'),
 };
 
 /* ----------------------------------------------------- formal/budget/Budget.tla */

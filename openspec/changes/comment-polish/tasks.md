@@ -66,3 +66,10 @@
 - [x] 9.1 Derived link and control scenarios are listed as not run on pages visited only for a global change (SCEN-015).
 - [x] 9.2 A spacing difference on an unchanged box needs changed pixels on it (VISUAL-009).
 - [x] 9.3 A file named with a possessive ("package.json's") is recognised as the file (GH-011).
+
+## 10. The verdict before test candidates (TESTGEN-005)
+
+- [x] 10.1 `generate_tests` follows `publish` in the stage order; the coordinator starts it only after the verdict, ends the review only after it, and does not run a failed one again (TESTGEN-005).
+- [x] 10.2 The pipeline generates candidates after the verdict; a failure is recorded on the stage and the review completes; the stored report's count is updated without publishing (TESTGEN-005, TESTGEN-001).
+- [x] 10.3 The Worker runs the stage as its own step after the verdict's, and after the final publication when performance held the verdict back (TESTGEN-005, LIFE-013).
+- [x] 10.4 `Execution.tla` and its model-based conformance cover test generation after the verdict, with two planted defects (TESTGEN-005).

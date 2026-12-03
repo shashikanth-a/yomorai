@@ -4,6 +4,7 @@ import type { Coordinator, CoordinatorState } from '../../packages/core/src/coor
 import type { Harness } from '../../packages/core/src/testing.ts';
 import { action, K, resolve, run } from '../model-based/execution-harness.ts';
 import { executionInit, executionStep, type ExecutionAction } from '../model-based/models.ts';
+import { STAGES } from '@yomorai/schemas';
 
 /**
  * VERIFY-004 as a user of the conformance suite sees it: when the coordinator
@@ -15,16 +16,19 @@ import { executionInit, executionStep, type ExecutionAction } from '../model-bas
 const sequences = fc.array(action, { maxLength: 90, size: 'max' });
 
 /**
- * The defect: publication of a review whose work had finished before a newer
- * head superseded it. Supersession itself still happens, so the coordinator
- * agrees with the model on every step until the stale result is published.
+ * The defect: publication of the verdict of a review whose work had finished
+ * before a newer head superseded it. Supersession itself still happens, so the
+ * coordinator agrees with the model on every step until the stale result is
+ * published. (The comment edit keeps its own check, so the reported sequence
+ * is the stale verdict, not a stale edit.)
  */
 const stalePublication = (h: Harness): void => {
   const c = h.c as unknown as { state: CoordinatorState; authorizePublication: Coordinator['authorizePublication'] };
   const real = c.authorizePublication.bind(c);
   c.authorizePublication = (id: string, opts?: Parameters<Coordinator['authorizePublication']>[1]) => {
     const review = c.state.reviews[id];
-    if (review?.state !== 'superseded' || review.stages.some((st) => st.stage !== 'publish' && st.status !== 'succeeded')) return real(id, opts);
+    // Its work: every stage before the publication (test candidates follow it, TESTGEN-005).
+    if (opts?.enrichment || review?.state !== 'superseded' || review.stages.some((st) => STAGES.indexOf(st.stage) < STAGES.indexOf('publish') && st.status !== 'succeeded')) return real(id, opts);
     const pr = c.state.prs[String(review.target.prNumber)]!;
     c.state.publications.push({
       reviewId: id,

@@ -1569,6 +1569,55 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     return null;
   }
 
+  /* ------------------------------------------------------- test candidates */
+
+  /**
+   * TESTGEN-001, TESTGEN-005: test candidates from the runs whose behaviour is verified, once the verdict is
+   * published. The stage runs once: a failure is recorded on it (the dashboard shows it) and never fails the
+   * review or changes what was published. A retried call finds the stored count; the generator itself does not
+   * store a second candidate for a scenario. Returns the number of candidates, or why the review stopped.
+   */
+  async function generateTestCandidates(findings: Finding[], runs: ScenarioRuns[], d: DeploymentsResult): Promise<number | { status: 'stopped'; reason: string }> {
+    const stored = await deps.store.get(reviewId, 'generate_tests');
+    if (stored) return (stored.value as { count?: number }).count ?? 0;
+    if (!deps.generateTests) {
+      await skipStage(host, reviewId, 'generate_tests', 'no test generator is configured');
+      return 0;
+    }
+    const cp = await deps.coordinator.checkpoint(reviewId);
+    if (cp.action !== 'continue') return { status: 'stopped', reason: cp.reason };
+    const started = await deps.coordinator.stageStarted(reviewId, 'generate_tests');
+    if (!started.run) {
+      if (started.reason !== 'already_completed') return { status: 'stopped', reason: started.reason };
+      // Ended before its result was stored (a failure recorded by an attempt that then died): it stays ended.
+      await deps.store.put(reviewId, 'generate_tests', { count: 0 });
+      return 0;
+    }
+    const span = root.child('stage:generate_tests', { metadata: { attempt: started.attempt, stage: 'generate_tests' } });
+    // TESTGEN-001: a test preserves verified behaviour. A route with a difference that is not
+    // intended or environmental is not verified, so nothing on it becomes a test candidate.
+    const unsettled = new Set(findings.filter((f) => f.classification !== 'intended_change' && f.classification !== 'environmental_difference').map((f) => f.route + '|' + f.viewport));
+    const eligible = runs.filter((r) => r.preview && r.production && !unsettled.has(r.scenario.route + '|' + r.scenario.viewport));
+    try {
+      const generated = await deps.generateTests({ input, runs: eligible, deployments: d });
+      // An attempt that died after storing candidates left them stored; the generator adds only the others.
+      const count = Math.max(generated, (await deps.store.listTestCandidates({ reviewId })).length);
+      await deps.store.put(reviewId, 'generate_tests', { count });
+      await deps.coordinator.stageFinished(reviewId, 'generate_tests', { status: 'succeeded' });
+      span.end({ metadata: { outcome: 'succeeded', count } });
+      return count;
+    } catch (error) {
+      const code = error instanceof YomoraiError ? error.code : 'internal';
+      const message = 'test candidates were not generated: ' + (error instanceof Error ? error.message : String(error));
+      span.end({ level: 'ERROR', statusMessage: code, metadata: { outcome: 'failed' } });
+      await deps.coordinator.stageFinished(reviewId, 'generate_tests', { status: 'failed', errorCode: code, message });
+      if (code === 'cancelled' || code === 'stale_review') return { status: 'stopped', reason: code };
+      log.warn('test_generation_failed', { errorCode: code });
+      await deps.store.put(reviewId, 'generate_tests', { count: 0, failed: code });
+      return 0;
+    }
+  }
+
   /* =============================================================== stages */
 
   try {
@@ -1972,24 +2021,9 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (opts.until === 'classify') return pause();
     const findings = s9.value.findings;
 
-    // 10. Test candidates are produced by the host's generator when one is supplied.
-    let testCandidates = 0;
-    if (!deps.generateTests) await skipStage(host, reviewId, 'generate_tests', 'no test generator is configured');
-    else {
-      const s10 = await runStage<{ count: number }>(host, reviewId, 'generate_tests', async () => {
-        // TESTGEN-001: a test preserves verified behaviour. A route with a difference that is not
-        // intended or environmental is not verified, so nothing on it becomes a test candidate.
-        const unsettled = new Set(findings.filter((f) => f.classification !== 'intended_change' && f.classification !== 'environmental_difference').map((f) => f.route + '|' + f.viewport));
-        const eligible = runs.filter((r) => r.preview && r.production && !unsettled.has(r.scenario.route + '|' + r.scenario.viewport));
-        return { count: await deps.generateTests!({ input, runs: eligible, deployments: d }) };
-      });
-      if (s10.status !== 'succeeded') return finish(s10);
-      testCandidates = s10.value.count;
-    }
-
-    if (opts.until === 'generate_tests') return pause();
-
-    // 11. Report. Visual descriptions are attached if they are ready, and marked pending otherwise (GH-005).
+    // 10. Report. Visual descriptions are attached if they are ready, and marked pending otherwise (GH-005).
+    // Test candidates come after the publication (TESTGEN-005): the count is what a retried run already
+    // generated, and is brought up to date in the stored report once they are generated.
     const reportInput = {
       d,
       intent,
@@ -2002,7 +2036,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       unassessed: s9.value.unassessed,
       linkProposals: s9.value.linkProposals ?? [],
       notes: [s2.value.note],
-      testCandidates,
+      testCandidates: ((await deps.store.get(reviewId, 'generate_tests'))?.value as { count?: number } | undefined)?.count ?? 0,
     };
     const forReport = (v: Awaited<ReturnType<typeof visionNow>>): VisionResult | 'pending' | null => (v === 'pending' ? 'pending' : v && 'stopped' in v ? null : v);
     const perfPartOf = async (p: PerfResult | null) => (p ? performanceFindings(p, findings.length, d) : null);
@@ -2010,7 +2044,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (s11.status !== 'succeeded') return finish(s11);
     if (opts.until === 'report') return pause();
 
-    // 12. Publication: only with the coordinator's permit, and only from here (LIFE-007, GH-003).
+    // 11. Publication: only with the coordinator's permit, and only from here (LIFE-007, GH-003).
     let report = s11.value;
     type VerdictRecord = { at: string; conclusion: ReviewReport['conclusion']; decisions: string[]; pending: boolean };
     let verdict = (await deps.store.getPart?.(reviewId, 'publish', 'verdict'))?.value as VerdictRecord | undefined;
@@ -2039,6 +2073,21 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       verdict = { at: new Date(deps.clock.now()).toISOString(), conclusion: report.conclusion, decisions: verdictDecisions(report), pending: report.pendingDescriptions === true };
       await deps.store.putPart?.(reviewId, 'publish', 'verdict', verdict);
     }
+
+    // 12. Test candidates, once the verdict is out (TESTGEN-005). They never change it, so the pull request does
+    // not wait for them; the check run is already completed. A host running one stage per step generates them
+    // in their own step, beside the wait for visual descriptions.
+    if (opts.until !== 'publish') {
+      const tests = await generateTestCandidates(findings, runs, d);
+      if (typeof tests !== 'number') return finish(tests);
+      if (tests !== reportInput.testCandidates) {
+        reportInput.testCandidates = tests;
+        // The stored report, not this call's copy: a host running one stage per step may have rebuilt it since.
+        const current = (await deps.store.getReport(reviewId)) ?? report;
+        report = { ...current, testCandidates: tests };
+        await deps.store.saveReport(report);
+      }
+    }
     if (verdict.pending && !(await deps.store.getPart?.(reviewId, 'publish', 'enriched'))) {
       // LIFE-015, GH-005: the one comment edit that adds the descriptions. It never touches the check run, is
       // permitted only while this review's head is current, and carries the verdict's own conclusion.
@@ -2058,6 +2107,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       report = enriched;
     }
     await deps.coordinator.stageFinished(reviewId, 'publish', { status: 'succeeded' });
+    // TESTGEN-005: the review ends once its test candidates were generated, or their failure recorded. A host
+    // running one stage per step ends it in whichever of the two steps comes last.
+    if (!(await deps.store.get(reviewId, 'generate_tests'))) return pause();
+    report = (await deps.store.getReport(reviewId)) ?? report;
     await deps.coordinator.complete(reviewId, { partial: report.partial });
     // CLASS-014: regions that keep varying by themselves are proposed as noise masks; nothing applies until
     // a maintainer accepts one.

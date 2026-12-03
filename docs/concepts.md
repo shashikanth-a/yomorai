@@ -45,9 +45,11 @@ any state that is not final -> cancelled | superseded
 
 A review runs through twelve stages, in order: `discover_deployments`,
 `analyze_intent`, `plan_scenarios`, `execute_preview`, `execute_production`,
-`compare`, `measure_performance`, `describe_visual`, `classify`,
-`generate_tests`, `report`, `publish`. A completed stage is never run again,
-also after a restart.
+`compare`, `measure_performance`, `describe_visual`, `classify`, `report`,
+`publish`, `generate_tests`. A completed stage is never run again, also after
+a restart. Test candidates come after the publication: they never change the
+verdict, so the pull request does not wait for them, and a failure to generate
+them is recorded on the stage without changing the review's result.
 
 ## Intent
 
@@ -175,7 +177,7 @@ conclusion depends on it. A description that fails or is not attempted (an
 image whose sensitive regions cannot be determined is never sent) is a note
 in the report, not a partial reason. Because of that, the verdict does not wait
 for the descriptions: the check run is completed with its conclusion as soon as
-classification, test candidates, the report and performance are done, and the
+classification, the report and performance are done, and the
 PR comment says that descriptions are being added. When they arrive, the
 comment is edited once to add them. The edit never touches the check run, is
 made only while the review is still the newest for its pull request (a push in

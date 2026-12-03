@@ -96,9 +96,9 @@ export const STAGE_LABEL: Record<string, string> = {
   measure_performance: 'Measure performance',
   describe_visual: 'Describe visual differences',
   classify: 'Classify',
-  generate_tests: 'Generate tests',
   report: 'Report',
   publish: 'Publish',
+  generate_tests: 'Generate tests',
 };
 
 export const STATE_LABEL: Record<string, string> = {

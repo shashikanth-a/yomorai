@@ -3,7 +3,7 @@ import { STAGES, TERMINAL_STATES, type ReviewState } from '@yomorai/schemas';
 import { Coordinator } from './coordinator.ts';
 import { canTransition, TRANSITIONS } from './lifecycle.ts';
 import { SequentialIds } from './ports.ts';
-import { basePolicy, finishStages, harness, sha } from './testing.ts';
+import { basePolicy, finishAfterPublication, finishStages, harness, sha } from './testing.ts';
 import { evaluateTrigger } from './triggers.ts';
 
 const running = () => {
@@ -177,6 +177,7 @@ describe('re-run and approval by request (LIFE-019, AUTHZ-010)', () => {
       if (end === 'succeeded') {
         finishStages(h.c, first);
         h.c.authorizePublication(first);
+        finishAfterPublication(h.c, first);
         h.c.complete(first);
       } else h.c.fail(first, { code: end === 'failed' ? 'internal' : 'budget_exhausted', message: end, stage: null });
     }
@@ -562,6 +563,7 @@ describe('cancellation, supersession and publication', () => {
     expect(h.c.authorizePublication(id)).toEqual({ ok: false, reason: 'stages_incomplete' });
     finishStages(h.c, id);
     expect(h.c.authorizePublication(id)).toEqual({ ok: true, sha: sha(1) });
+    finishAfterPublication(h.c, id);
     expect(h.c.complete(id)).toEqual({ ok: true });
     expect(h.c.getReview(id)!.state).toBe('succeeded');
     expect(h.c.snapshot().publications).toEqual([expect.objectContaining({ reviewId: id, sha: sha(1), headAtPublication: sha(1) })]);
@@ -569,8 +571,8 @@ describe('cancellation, supersession and publication', () => {
 
   it('[LIFE-015, VISUAL-008] the verdict may go out while visual description still runs; the one edit needs it finished, the same conclusion and the current head', () => {
     const { h, id } = running();
-    for (const stage of STAGES)
-      if (stage !== 'publish' && stage !== 'describe_visual') {
+    for (const stage of STAGES.slice(0, STAGES.indexOf('publish')))
+      if (stage !== 'describe_visual') {
         h.c.stageStarted(id, stage);
         h.c.stageFinished(id, stage, { status: 'succeeded' });
       }
@@ -586,6 +588,7 @@ describe('cancellation, supersession and publication', () => {
     expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'success' })).toEqual({ ok: false, reason: 'verdict_changed' });
     expect(h.c.authorizePublication(id, { enrichment: true })).toEqual({ ok: false, reason: 'verdict_changed' });
     expect(h.c.authorizePublication(id, { enrichment: true, conclusion: 'failure' })).toEqual({ ok: true, sha: sha(1) });
+    finishAfterPublication(h.c, id);
     expect(h.c.complete(id)).toEqual({ ok: true });
     expect(h.c.snapshot().publications.map((p) => [p.conclusion, p.enrichment ?? false])).toEqual([
       ['failure', false],
@@ -657,6 +660,7 @@ describe('cancellation, supersession and publication', () => {
     const { h, id } = running();
     finishStages(h.c, id);
     h.c.authorizePublication(id);
+    finishAfterPublication(h.c, id);
     h.c.complete(id);
     expect(h.audit.map((a) => a.action)).toEqual(['approval_granted', 'execution_started', 'result_published', 'execution_completed']);
     for (const a of h.audit) expect(a.target).toMatchObject({ repository: 'acme/shop', prNumber: 7, sha: sha(1) });

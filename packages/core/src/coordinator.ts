@@ -1,5 +1,5 @@
 import { permissionAtLeast, type Approval, type ErrorCode, type Permission, type RepoConfig, type Review, type ReviewState, type StageName } from '@yomorai/schemas';
-import { canTransition, initialStages, isTerminal, LIVE_STATES } from './lifecycle.ts';
+import { afterPublication, canTransition, initialStages, isTerminal, LIVE_STATES } from './lifecycle.ts';
 import { iso, newTraceId, type AuditSink, type Clock, type IdGenerator } from './ports.ts';
 import { evaluateTrigger } from './triggers.ts';
 
@@ -670,13 +670,19 @@ export class Coordinator {
     return { action: 'continue' };
   }
 
-  /** LIFE-003 / LIFE-008: record that a stage attempt starts. Refused once the stage has completed or the review stopped. */
+  /**
+   * LIFE-003 / LIFE-008: record that a stage attempt starts. Refused once the stage has completed or the review stopped.
+   * TESTGEN-005: a stage after the publication starts only once the verdict is published, and ends once: a recorded
+   * failure is its outcome, not a reason to run it again.
+   */
   stageStarted(reviewId: string, stage: StageName): { run: true; attempt: number } | { run: false; reason: string } {
     const review = this.state.reviews[reviewId];
     if (!review) return { run: false, reason: 'not_found' };
     if (review.state !== 'running') return { run: false, reason: 'review_' + review.state };
     const rec = review.stages.find((s) => s.stage === stage)!;
     if (rec.status === 'succeeded' || rec.status === 'skipped') return { run: false, reason: 'already_completed' };
+    if (afterPublication(stage) && rec.status === 'failed') return { run: false, reason: 'already_completed' };
+    if (afterPublication(stage) && !this.verdictPublished(reviewId)) return { run: false, reason: 'not_published' };
     rec.status = 'running';
     rec.attempts += 1;
     rec.startedAt ??= iso(this.clock.now());
@@ -824,10 +830,11 @@ export class Coordinator {
     // CLASS-007: nothing is published as a result unless every earlier stage ran or was explicitly skipped.
     // PERF-006: an interim publication may precede the end of performance measurement. VISUAL-008, LIFE-015:
     // the verdict does not depend on visual descriptions, so it may precede their end; the edit that adds them may not.
+    // TESTGEN-005: test candidates come after the publication, so nothing published waits for them.
     const unfinished = (st: Review['stages'][number]) => st.status === 'running' || st.status === 'pending';
     const waiting = (st: Review['stages'][number]) =>
       (opts.interim === true && st.stage === 'measure_performance' && unfinished(st)) || (opts.enrichment !== true && st.stage === 'describe_visual' && unfinished(st));
-    if (review.stages.some((st) => st.stage !== 'publish' && st.status !== 'succeeded' && st.status !== 'skipped' && !waiting(st))) return refuse('stages_incomplete');
+    if (review.stages.some((st) => st.stage !== 'publish' && !afterPublication(st.stage) && st.status !== 'succeeded' && st.status !== 'skipped' && !waiting(st))) return refuse('stages_incomplete');
     const pr = this.state.prs[String(review.target.prNumber)]!;
     if (pr.headSha !== review.target.headSha) {
       // Defence in depth: supersession normally got here first.
@@ -871,6 +878,8 @@ export class Coordinator {
     if (!review) return { ok: false, reason: 'not_found' };
     // An interim publication (PERF-006) does not finish a review; only the final one does.
     if (!this.state.publications.some((p) => p.reviewId === reviewId && !p.interim)) return { ok: false, reason: 'not_published' };
+    // TESTGEN-005: the review ends once the stages after the publication have ended (succeeded, skipped or failed).
+    if (review.state === 'running' && review.stages.some((st) => afterPublication(st.stage) && (st.status === 'pending' || st.status === 'running'))) return { ok: false, reason: 'stages_incomplete' };
     if (!this.transition(review, 'succeeded', 'completed')) return { ok: false, reason: 'illegal_transition' };
     review.partial = opts.partial ?? review.partial;
     this.audit({
@@ -882,6 +891,11 @@ export class Coordinator {
     });
     this.changed();
     return { ok: true };
+  }
+
+  /** LIFE-015: the review's verdict (a publication that is neither interim nor the comment edit) is out. */
+  private verdictPublished(reviewId: string): boolean {
+    return this.state.publications.some((p) => p.reviewId === reviewId && !p.interim && !p.enrichment);
   }
 
   setPartial(reviewId: string): void {
