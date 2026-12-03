@@ -13,7 +13,7 @@ Run from the repository root.
 | `pnpm --filter @yomorai/landing preview` | Serves `dist/`. |
 | `pnpm --filter @yomorai/landing evidence` | Re-runs the reviews and regenerates all data and stills (about 3 minutes, needs Playwright's Chromium). |
 | `pnpm --filter @yomorai/landing stills` | Re-renders the stills only, from the current data. |
-| `pnpm --filter @yomorai/landing test` | Builds, then runs the Playwright suite in `tests/`. |
+| `pnpm --filter @yomorai/landing test` | Builds, then runs the Playwright suite in `tests/`. `tests/videos.spec.ts` builds the site twice more (with and without `PUBLIC_MEDIA_BASE`) against small clips it records in the browser. |
 | `pnpm --filter @yomorai/landing lighthouse` | Lighthouse mobile run against `dist/`. Writes `src/data/lighthouse.json`, which the footer shows after the next build. |
 
 Development aids: `tsx scripts/shoot.ts <outDir> '<json>'` takes screenshots of the build, and `tsx scripts/fps.ts [gpu|swiftshader] [w] [h]` measures frame pacing of the scrubbed sequence.
@@ -38,6 +38,18 @@ Model proposals come from the repository's authored evaluation fixtures (`fixtur
 ### Optional inputs
 
 - `PUBLIC_REPO_URL` (build-time env) replaces the repository the GitHub and documentation links point to (default `https://github.com/shashikanth-a/yomorai`). `PUBLIC_EXAMPLE_PR_URL`: “Open this PR on GitHub” renders only when set.
+- `PUBLIC_MEDIA_BASE` (build-time env): where the two videos after the hero are hosted (LAND-010). The videos are never committed; the base is an `https://` URL (another origin, such as a public bucket) or a path from the site root (`/media/`, for a local preview with the files in the git-ignored `public/media/`). Every file comes from that one base, under these names:
+
+  | File | Used for |
+  |---|---|
+  | `yomorai-explainer-1080p.mp4`, `yomorai-explainer-720p.mp4` | The explainer, with sound: 1080p on screens 1200 px wide or more, 720p below (`<source media>`) |
+  | `yomorai-explainer-poster.webp` | The explainer's poster (the Classify frame) |
+  | `yomorai-explainer.en.vtt` | The explainer's captions, on by default |
+  | `yomorai-demo-loop-1080p.webm` (AV1), `yomorai-demo-loop-1080p.mp4`, `yomorai-demo-loop-720p.mp4` | The demo's silent loop: AV1 where the browser decodes it on wide screens, else H.264; 720p below 1200 px |
+  | `yomorai-demo-1080p.mp4`, `yomorai-demo-720p.mp4`, `yomorai-demo.en.vtt` | The demo's narrated cut (“Watch with sound”, chosen by the same width) and its captions |
+  | `yomorai-demo-poster.webp` | The demo's poster |
+
+  Unset or blank, the page has no video sections at all (never an empty player). Anything other than an http(s) URL or a site path fails the build. The page loads the media with `crossorigin="anonymous"` (a browser loads a caption track from another origin only over CORS), so a media host on another origin must send `Access-Control-Allow-Origin` (`*` or the site's origin) for every file. The production deploy (`deploy:pages`) builds with `PUBLIC_MEDIA_BASE=https://media.yomorai.com/` (an R2 bucket on a custom domain, whose CORS rule allows the site's origins) unless the variable is already set; a fork sets its own. `build` and the tests never default it. The site sends no Content-Security-Policy today; if one is added, its `media-src`, `img-src` (posters) must allow the media origin.
 - `src/data/self-review.json`. Evidence Mode (a review of this site, overlaid on the page) is rendered only when this file exists. It is absent by default and is never filled with invented findings.
 - `src/data/lighthouse.json`. The footer's “this page's own results” is shown only when present.
 - `verification/reports/verification.json` and `tlc.json`. The PROVEN chapter shows only what these files contain. Regenerate them with `bash formal/run-tlc.sh` and `tsx verification/traceability/report.ts`.
@@ -55,7 +67,7 @@ Model proposals come from the repository's authored evaluation fixtures (`fixtur
 
 ## Runtime rules
 
-Native scroll only. Pinning is `position: sticky` and the scene follows the scroll through GSAP ScrollTrigger (`scrub: 0.25`). Lighthouse runs on the real GPU on macOS (`LIGHTHOUSE_GL=swiftshader` forces software GL). There is one WebGL canvas (`#gl`) shared by all scenes; it renders only while a stage is on screen and the tab is visible. On screens under 700 px the hero scene loads after the reader's first gesture. No third-party requests, no cookies, no analytics. Fonts (Instrument Serif, Geist, Geist Mono, SIL OFL 1.1) are self-hosted and subset, and their licences are in `public/fonts/`.
+Native scroll only. Pinning is `position: sticky` and the scene follows the scroll through GSAP ScrollTrigger (`scrub: 0.25`). Lighthouse runs on the real GPU on macOS (`LIGHTHOUSE_GL=swiftshader` forces software GL). There is one WebGL canvas (`#gl`) shared by all scenes; it renders only while a stage is on screen and the tab is visible. On screens under 700 px the hero scene loads after the reader's first gesture. No third-party requests (the one exception is the media host named by `PUBLIC_MEDIA_BASE`, contacted without cookies), no cookies, no analytics. Fonts (Instrument Serif, Geist, Geist Mono, SIL OFL 1.1) are self-hosted and subset, and their licences are in `public/fonts/`.
 
 ## Deploy
 

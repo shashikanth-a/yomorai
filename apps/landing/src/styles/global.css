@@ -643,7 +643,9 @@ html[data-mode='stills'] .boundary-stage .poster { opacity: 1; }
 /* ---- Depth: a receding floor, parallax between planes, chapters rising over the one before.
    Transform and opacity only, driven by scroll timelines on the compositor (no script, no layout reads).
    Off under reduced motion (html.motion is absent, and the media query below stops all animation). */
-[data-floor] { position: relative; }
+/* The floor is wider than its chapter (it recedes past both edges); the chapter clips it, so it never widens the page. #yours is not a .cv
+   chapter (no paint containment to clip it), and its floor made the page scroll sideways by 10% of its width. */
+[data-floor] { position: relative; overflow-x: clip; }
 [data-floor] > .floor { position: absolute; left: -10%; right: -10%; bottom: 0; height: 46%; pointer-events: none; overflow: hidden; perspective: 520px; perspective-origin: 50% 0%; }
 [data-floor] > .floor::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 260%; transform-origin: 50% 0; transform: rotateX(74deg);
   background-image: linear-gradient(rgba(143, 180, 214, .16) 1px, transparent 1px), linear-gradient(90deg, rgba(143, 180, 214, .16) 1px, transparent 1px); background-size: 64px 64px;

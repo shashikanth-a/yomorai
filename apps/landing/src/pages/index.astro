@@ -3,10 +3,12 @@ import '../styles/global.css';
 import Glyph from '../components/Glyph.astro';
 import Mark from '../components/Mark.astro';
 import Still from '../components/Still.astro';
+import Videos from '../components/Videos.astro';
 import Lens from '../islands/Lens.tsx';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { markdownToHtml } from '../lib/markdown';
+import { mediaUrls } from '../lib/media';
 import rootPkg from '../../../../package.json';
 import { PHASES } from '../scripts/timeline';
 import {
@@ -28,6 +30,8 @@ const chapters = [
 const docs = { home: '/docs/', action: '/docs/github-action/', quick: '/tutorial/', cloudflare: '/docs/self-hosting/', cli: '/docs/cli/', mcp: '/docs/mcp/', threat: '/docs/security/threat-model/', verify: '/docs/verification/', security: '/docs/security/' };
 const mcpConfig = JSON.stringify({ mcpServers: { yomorai: { command: 'npx', args: ['-y', 'yomorai', 'mcp'] } } }, null, 2);
 const tone = (c: Classification) => CLASS[c].tone;
+/** The videos' files, from PUBLIC_MEDIA_BASE; null (no video sections) when it is not set (LAND-010). */
+const media = mediaUrls(import.meta.env.PUBLIC_MEDIA_BASE as string | undefined);
 
 // ---- Hero: the scan
 const heroTags = scan.tags;
@@ -358,6 +362,8 @@ const sceneCap = (k: string) => plates.find((p) => p.key === k)!;
           </figure>
         </div>
       </section>
+
+      {media && <Videos media={media} />}
 
       <!-- 1 · Intent -->
       <section class="chapter cv" id="intent" data-chapter aria-labelledby="h-intent">

@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 252
+count: 254
 critical: 87
 requirements:
   - id: AUDIT-001
@@ -2477,6 +2477,52 @@ requirements:
     tasks:
       - "1.1"
       - "1.2"
+  - id: LAND-010
+    title: Videos from one configured media host
+    capability: landing-site
+    critical: false
+    statement: The page SHALL offer two videos after the hero, a narrated explainer and a recorded review run, whose files are not in the repository. Every media URL SHALL derive from one build-time base, `PUBLIC_MEDIA_BASE`; without it the page SHALL render no video section. Nothing SHALL play before it is asked for, except the muted demo loop while on screen. The only other origin the page contacts SHALL be the media base's, without cookies.
+    spec: openspec/changes/landing-videos/specs/landing-site/spec.md
+    acceptance:
+      - A build without a media host
+      - A mistyped media base
+      - The page loads with a media host
+      - A reader watches the explainer
+      - The demo scrolls past
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LAND-010]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[LAND-010]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+  - id: LAND-011
+    title: No sideways scrolling
+    capability: landing-site
+    critical: false
+    statement: "At 1440 px and 390 px wide, with or without the video sections, the page SHALL NOT be wider than the viewport: no decoration may extend the document's scrollable width."
+    spec: openspec/changes/landing-videos/specs/landing-site/spec.md
+    acceptance:
+      - Scrolling the whole page
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LAND-011]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[LAND-011]"
+    tasks:
+      - "2.1"
   - id: MCP-001
     title: Tool set
     capability: mcp-server

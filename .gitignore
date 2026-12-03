@@ -44,3 +44,8 @@ tsconfig.tsbuildinfo
 
 # Local review data (SQLite and evidence) written by the CLI wherever it runs; never part of the repository.
 **/.yomorai/data/
+
+# Landing page videos: hosted elsewhere (PUBLIC_MEDIA_BASE), never committed
+apps/landing/public/media/
+apps/landing/**/*.mp4
+apps/landing/**/*.webm

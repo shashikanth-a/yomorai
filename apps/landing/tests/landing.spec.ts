@@ -49,6 +49,19 @@ test.describe('first viewport', () => {
   }
 });
 
+test.describe('width', () => {
+  for (const s of sizes) {
+    test(`[LAND-011] the page does not scroll sideways at ${s.width}px`, async ({ page }) => {
+      await page.setViewportSize(s);
+      await page.goto('/');
+      // Every chapter laid out and painted on the way down: a decoration wider than its chapter shows up here.
+      await scrollThrough(page);
+      const w = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+      expect(w.scroll).toBeLessThanOrEqual(w.client);
+    });
+  }
+});
+
 test('[LAND-001] the page covers the required content', async ({ page }) => {
   await page.goto('/');
   const text = (await page.evaluate(() => [...document.querySelectorAll('header, main, footer')].map((e) => e.textContent).join(' '))).replace(/\s+/g, ' ');

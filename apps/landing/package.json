@@ -13,7 +13,7 @@
     "stills": "astro build && tsx scripts/render-stills.ts && astro build",
     "test": "astro build && playwright test",
     "lighthouse": "tsx scripts/lighthouse.ts",
-    "deploy:pages": "astro build && wrangler pages deploy --branch main"
+    "deploy:pages": "PUBLIC_MEDIA_BASE=${PUBLIC_MEDIA_BASE:-https://media.yomorai.com/} astro build && wrangler pages deploy --branch main"
   },
   "dependencies": {
     "@astrojs/preact": "^6.1.6",
@@ -24,6 +24,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@babel/core": "^7.29.16",
     "@types/three": "^0.187.0"
   }
 }
