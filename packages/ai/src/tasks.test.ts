@@ -278,7 +278,10 @@ describe('intent link task', () => {
       expect(resolved.visual).toBeUndefined();
       expect(resolved.judge).toBeUndefined();
       // Without its own reasoning model, the plan's reasoning model is the linker's fallback.
-      expect(linkerFor({ visual: { provider: 'deepseek', model: 'x' } } as never, plan)).toEqual({ ...PLAN_DEFAULTS[plan].linker, fallback: { provider: 'workers-ai', model: PLAN_DEFAULTS[plan].reasoning.model } });
+      expect(linkerFor({ visual: { provider: 'deepseek', model: 'x' } } as never, plan)).toEqual({
+        ...PLAN_DEFAULTS[plan].linker,
+        fallback: { provider: 'workers-ai', model: PLAN_DEFAULTS[plan].reasoning.model },
+      });
     }
   });
 
