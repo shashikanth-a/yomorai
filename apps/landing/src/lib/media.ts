@@ -29,12 +29,14 @@ export type MediaUrls = { [K in keyof typeof MEDIA_FILES]: string } & {
 
 /**
  * The URLs of every media file under `base`, or null when no base is set (unset or blank).
- * A base is an http(s) URL or a path from the site root; anything else fails the build, so a typo
+ * A base is an https URL (http only for localhost) or a path from the site root; anything else fails the build, so a typo
  * never ships a page of broken players.
  */
 export function mediaUrls(base: string | undefined | null): MediaUrls | null {
   const raw = (base ?? '').trim();
   if (!raw) return null;
+  // A query, a fragment, a backslash or white space would corrupt every file name appended to the base.
+  if (/[?#\\\s]/.test(raw)) throw new Error(`PUBLIC_MEDIA_BASE must not contain a query, a fragment, a backslash or white space: ${JSON.stringify(raw)}`);
   let prefix: string;
   let origin: string | null = null;
   if (raw.startsWith('/') && !raw.startsWith('//')) {
@@ -46,8 +48,10 @@ export function mediaUrls(base: string | undefined | null): MediaUrls | null {
     } catch {
       throw new Error(`PUBLIC_MEDIA_BASE must be an http(s) URL or a path from the site root, not ${JSON.stringify(raw)}`);
     }
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error(`PUBLIC_MEDIA_BASE must be an http(s) URL, not ${url.protocol}`);
-    if (url.search || url.hash || url.username || url.password) throw new Error('PUBLIC_MEDIA_BASE must not carry credentials, a query or a fragment');
+    // Plain http only for a media host on this machine (a local preview or the tests); anywhere else, https.
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) throw new Error(`PUBLIC_MEDIA_BASE must be an https URL (http only for localhost), not ${JSON.stringify(raw)}`);
+    if (url.username || url.password) throw new Error('PUBLIC_MEDIA_BASE must not carry credentials');
     prefix = url.href;
     origin = url.origin;
   }

@@ -27,24 +27,31 @@ const sizes = [
 ] as const;
 
 // The clips are WebM whatever their name, and are served as what they are.
+/** HTMLMediaElement.NETWORK_EMPTY: no source chosen, nothing loading. */
+const HTMLMediaElement_NETWORK_EMPTY = 0;
 const MEDIA_TYPES: Record<string, string> = { '.mp4': 'video/webm', '.webm': 'video/webm', '.webp': 'image/webp', '.vtt': 'text/vtt; charset=utf-8' };
 
-/** A media host: the fixture files, with CORS (the page loads them with crossorigin="anonymous"). */
-function mediaHost(dir: string): Promise<{ url: string; requests: string[]; close(): Promise<void> }> {
+/**
+ * A media host: the fixture files, with CORS (the page loads them with crossorigin="anonymous").
+ * `broken` makes a file fail the way a real host can: missing (404) or served without CORS.
+ */
+function mediaHost(dir: string): Promise<{ url: string; requests: string[]; broken: Map<string, '404' | 'no-cors'>; close(): Promise<void> }> {
   const requests: string[] = [];
+  const broken = new Map<string, '404' | 'no-cors'>();
   const server: Server = createServer((req, res) => {
     const name = (req.url ?? '/').split('?')[0]!.replace(/^\/media\//, '');
     requests.push(name);
     const known = (Object.values(MEDIA_FILES) as string[]).includes(name);
-    if (!known) return void res.writeHead(404, { 'access-control-allow-origin': '*' }).end();
+    if (!known || broken.get(name) === '404') return void res.writeHead(404, { 'access-control-allow-origin': '*' }).end();
     const body = readFileSync(join(dir, name));
-    res.writeHead(200, { 'content-type': MEDIA_TYPES[extname(name)]!, 'content-length': body.length, 'access-control-allow-origin': '*' }).end(body);
+    const cors = broken.get(name) === 'no-cors' ? {} : { 'access-control-allow-origin': '*' };
+    res.writeHead(200, { 'content-type': MEDIA_TYPES[extname(name)]!, 'content-length': body.length, ...cors }).end(body);
   });
   return new Promise((resolve) =>
     server.listen(0, '127.0.0.1', () => {
       const a = server.address();
       const port = typeof a === 'object' && a ? a.port : 0;
-      resolve({ url: `http://127.0.0.1:${port}/media/`, requests, close: () => new Promise<void>((r) => server.close(() => r())) });
+      resolve({ url: `http://127.0.0.1:${port}/media/`, requests, broken, close: () => new Promise<void>((r) => server.close(() => r())) });
     }),
   );
 }
@@ -101,12 +108,34 @@ async function makeFixtures(browser: Browser, dir: string) {
   }
 }
 
-function build(outDir: string, mediaBase: string) {
-  execFileSync(join(root, 'node_modules', '.bin', 'astro'), ['build', '--outDir', outDir], {
-    cwd: root,
-    env: { ...process.env, PUBLIC_MEDIA_BASE: mediaBase },
-    stdio: 'pipe',
-  });
+/**
+ * Builds the site into `outDir`. Two builds of one project at once collide (each syncs the docs into src/ and
+ * writes Astro's caches), so builds from parallel workers (--repeat-each, a retry) take turns through a lock.
+ */
+async function build(outDir: string, mediaBase: string) {
+  const lock = join(root, 'node_modules', '.videos-spec-build.lock');
+  for (let waited = 0; ; waited += 200) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch {
+      // A lock older than two minutes is from a run that died; take it over.
+      if (waited > 120_000) {
+        rmSync(lock, { recursive: true, force: true });
+        waited = 0;
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  try {
+    execFileSync(join(root, 'node_modules', '.bin', 'astro'), ['build', '--outDir', outDir], {
+      cwd: root,
+      env: { ...process.env, PUBLIC_MEDIA_BASE: mediaBase },
+      stdio: 'pipe',
+    });
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
 }
 
 test.describe('videos', () => {
@@ -123,8 +152,8 @@ test.describe('videos', () => {
     mkdirSync(media);
     await makeFixtures(browser, media);
     host = await mediaHost(media);
-    build(join(tmp, 'with'), host.url);
-    build(join(tmp, 'without'), '');
+    await build(join(tmp, 'with'), host.url);
+    await build(join(tmp, 'without'), '');
     withMedia = await serve(0, join(tmp, 'with'));
     without = await serve(0, join(tmp, 'without'));
   });
@@ -136,12 +165,17 @@ test.describe('videos', () => {
     if (tmp) rmSync(tmp, { recursive: true, force: true });
   });
 
-  const open = async (browser: Browser, url: string, size: { width: number; height: number }, reduced = false): Promise<{ ctx: BrowserContext; page: Page }> => {
+  const open = async (browser: Browser, url: string, size: { width: number; height: number }, reduced = false, saveData = false): Promise<{ ctx: BrowserContext; page: Page }> => {
     const ctx = await browser.newContext({ viewport: size, reducedMotion: reduced ? 'reduce' : 'no-preference' });
+    // Save-Data, as a browser reports it (Chromium has no switch for it in a test).
+    if (saveData) await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'connection', { get: () => ({ saveData: true }) }));
     const page = await ctx.newPage();
     await page.goto(url + '/');
     return { ctx, page };
   };
+  /** The media files fetched since `from` (an index into host.requests). */
+  const fetched = (from: number) => host.requests.slice(from);
+  const isDemoFile = (n: string) => n.startsWith('yomorai-demo') && !n.endsWith('.webp');
   const state = (page: Page, sel: string) => page.locator(sel).evaluate((v: HTMLVideoElement) => ({ paused: v.paused, muted: v.muted, src: v.currentSrc, time: v.currentTime }));
 
   test('[LAND-010] without PUBLIC_MEDIA_BASE the page renders no video section', async ({ browser }) => {
@@ -171,27 +205,20 @@ test.describe('videos', () => {
         .locator('#explainer, #demo')
         .evaluateAll((els) => els.map((e) => e.textContent + ' ' + [...e.querySelectorAll('[aria-label]')].map((x) => x.getAttribute('aria-label')).join(' ')).join(' '));
       expect(words).not.toMatch(/film/i);
-      // Every URL is under the one base.
+      // Every URL is under the one base, and every configured file is named.
       const urls = await page
-        .locator('#explainer video, #demo video')
-        .evaluateAll((vs) =>
-          vs.flatMap((v) =>
-            [
-              v.getAttribute('poster'),
-              v.getAttribute('src'),
-              (v as HTMLElement).dataset.full,
-              (v as HTMLElement).dataset.fullNarrow,
-              (v as HTMLElement).dataset.captions,
-              ...[...v.querySelectorAll('source, track')].map((x) => x.getAttribute('src')),
-            ].filter(Boolean),
+        .locator('#explainer, #demo')
+        .evaluateAll((els) =>
+          els.flatMap((el) =>
+            [...el.querySelectorAll('video, source, track, a[data-video-error-link]')].flatMap((x) => [...x.attributes].map((a) => a.value).filter((v) => /^(https?:)?\/\//.test(v))),
           ),
         );
-      expect(urls.length).toBe(11);
+      expect(new Set(urls.map((u) => u.slice(host.url.length)))).toEqual(new Set(Object.values(MEDIA_FILES)));
       for (const u of urls) expect(u!.startsWith(host.url), u!).toBe(true);
-      // The explainer's poster is shown and decodes; captions are on by default.
+      // The explainer's poster is shown and decodes; its captions (switched on when it starts) are not fetched yet.
       const explainer = page.locator('[data-explainer-video]');
       await expect(explainer).toHaveAttribute('poster', host.url + MEDIA_FILES.explainerPoster);
-      await expect(explainer.locator('track[default]')).toHaveAttribute('kind', 'captions');
+      await expect(explainer.locator('track')).toHaveAttribute('kind', 'captions');
       expect(
         await explainer.evaluate(
           (v: HTMLVideoElement) =>
@@ -203,16 +230,19 @@ test.describe('videos', () => {
             }),
         ),
       ).toBeGreaterThan(0);
-      // Before anyone presses play, the explainer's video file is not fetched.
-      await page.waitForTimeout(500);
-      expect(host.requests.slice(before).filter((n) => n.startsWith('yomorai-explainer-') && n.endsWith('.mp4'))).toEqual([]);
+      // Before anyone presses play, and with the demo far below, only the posters are fetched: no video, no captions.
+      await page.waitForTimeout(800);
+      expect(fetched(before).filter((n) => !n.endsWith('.webp'))).toEqual([]);
       await ctx.close();
     });
 
     test(`[LAND-010] "Watch the video" plays the explainer with sound and captions, ${s.width < 1200 ? '720p' : '1080p'} at ${s.width}px`, async ({ browser }) => {
       const { ctx, page } = await open(browser, withMedia.url, s);
+      const before = host.requests.length;
       await page.locator('#explainer').scrollIntoViewIfNeeded();
-      await page.locator('[data-explainer-play]').click();
+      // From the keyboard: the play control hides, and focus moves to the player rather than falling to the page.
+      await page.locator('[data-explainer-play]').focus();
+      await page.keyboard.press('Enter');
       await expect.poll(async () => (await state(page, '[data-explainer-video]')).time, { timeout: 10_000 }).toBeGreaterThan(0);
       const v = await state(page, '[data-explainer-video]');
       expect(v.paused).toBe(false);
@@ -220,6 +250,8 @@ test.describe('videos', () => {
       expect(v.src).toBe(host.url + (s.width < 1200 ? MEDIA_FILES.explainer720 : MEDIA_FILES.explainer1080));
       expect(await page.locator('[data-explainer-video]').evaluate((el: HTMLVideoElement) => el.textTracks[0]?.mode)).toBe('showing');
       await expect(page.locator('[data-explainer-play]')).toBeHidden();
+      expect(await page.evaluate(() => document.activeElement?.hasAttribute('data-explainer-video'))).toBe(true);
+      if (s.width < 1200) expect(fetched(before).filter((n) => n.includes('1080p'))).toEqual([]);
       await ctx.close();
     });
   }
@@ -283,6 +315,148 @@ test.describe('videos', () => {
     await page.locator('[data-demo-sound]').click();
     await expect.poll(async () => (await state(page, demo)).src, { timeout: 5_000 }).toBe(host.url + MEDIA_FILES.demo720);
     await ctx.close();
+  });
+
+  test('[LAND-010] when the explainer ends, its play control returns and takes the focus back', async ({ browser }) => {
+    const { ctx, page } = await open(browser, withMedia.url, sizes[0]);
+    await page.locator('[data-explainer-play]').click();
+    await expect.poll(async () => (await state(page, '[data-explainer-video]')).time, { timeout: 10_000 }).toBeGreaterThan(0);
+    await page.locator('[data-explainer-video]').evaluate((v: HTMLVideoElement) => v.dispatchEvent(new Event('ended')));
+    await expect(page.locator('[data-explainer-play]')).toBeVisible();
+    await expect(page.locator('[data-explainer-play]')).toBeFocused();
+    await ctx.close();
+  });
+
+  test('[LAND-010] the demo files are fetched only as the demo nears the screen', async ({ browser }) => {
+    for (const s of sizes) {
+      const before = host.requests.length;
+      const { ctx, page } = await open(browser, withMedia.url, s);
+      await page.waitForTimeout(800);
+      expect(fetched(before).filter(isDemoFile), `${s.name}, at the top`).toEqual([]);
+      await page.locator('#demo .reel-frame').scrollIntoViewIfNeeded();
+      await expect.poll(() => fetched(before).filter(isDemoFile).length, { timeout: 10_000 }).toBeGreaterThan(0);
+      await ctx.close();
+    }
+  });
+
+  for (const [label, reduced, saveData] of [
+    ['reduced motion', true, false],
+    ['Save-Data', false, true],
+  ] as const) {
+    test(`[LAND-010] under ${label} nothing of the demo is fetched until the reader presses play`, async ({ browser }) => {
+      const before = host.requests.length;
+      const { ctx, page } = await open(browser, withMedia.url, sizes[0], reduced, saveData);
+      const demo = '[data-demo-video]';
+      await page.locator('#demo .reel-frame').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(1200);
+      expect(fetched(before).filter(isDemoFile)).toEqual([]);
+      expect((await state(page, demo)).paused).toBe(true);
+      // From the keyboard: the play control hides and focus moves to the pause control.
+      await page.locator('[data-demo-play]').focus();
+      await page.keyboard.press('Enter');
+      await expect.poll(async () => (await state(page, demo)).paused, { timeout: 5_000 }).toBe(false);
+      await expect(page.locator('[data-demo-play]')).toBeHidden();
+      await expect(page.locator('[data-demo-pause]')).toBeFocused();
+      await expect(page.locator('[data-demo-pause]')).toHaveText('Pause');
+      expect(fetched(before).filter(isDemoFile).length).toBeGreaterThan(0);
+      await ctx.close();
+    });
+  }
+
+  test('[LAND-010] at 390px no 1080p file is ever requested', async ({ browser }) => {
+    const before = host.requests.length;
+    const { ctx, page } = await open(browser, withMedia.url, sizes[1]);
+    await page.locator('[data-explainer-play]').click();
+    await expect.poll(async () => (await state(page, '[data-explainer-video]')).time, { timeout: 10_000 }).toBeGreaterThan(0);
+    await page.locator('#demo .reel-frame').scrollIntoViewIfNeeded();
+    await expect.poll(async () => (await state(page, '[data-demo-video]')).time, { timeout: 10_000 }).toBeGreaterThan(0);
+    await page.locator('[data-demo-sound]').click();
+    await expect.poll(async () => (await state(page, '[data-demo-video]')).src, { timeout: 5_000 }).toBe(host.url + MEDIA_FILES.demo720);
+    await page.waitForTimeout(500);
+    const files = fetched(before);
+    expect(files).toEqual(expect.arrayContaining([MEDIA_FILES.explainer720, MEDIA_FILES.demoLoop720, MEDIA_FILES.demo720]));
+    expect(files.filter((n) => n.includes('1080p'))).toEqual([]);
+    await ctx.close();
+  });
+
+  test.describe('a file the media host cannot serve', () => {
+    test.afterEach(() => host.broken.clear());
+    const errorLine = (page: Page, section: string) => page.locator(`${section} [data-video-error]`);
+
+    test('[LAND-012] a missing explainer: the poster stays, the page says so and links the file, and nothing pretends to play', async ({ browser }) => {
+      host.broken.set(MEDIA_FILES.explainer1080, '404');
+      const { ctx, page } = await open(browser, withMedia.url, sizes[0]);
+      const v = page.locator('[data-explainer-video]');
+      await page.locator('[data-explainer-play]').focus();
+      await page.keyboard.press('Enter');
+      await expect(errorLine(page, '#explainer')).toBeVisible();
+      await expect(errorLine(page, '#explainer')).toContainText('Video unavailable right now');
+      await expect(page.locator('#explainer [data-video-error-link]')).toHaveAttribute('href', host.url + MEDIA_FILES.explainer1080);
+      await expect(page.locator('#explainer [data-video-error-link]')).toBeFocused();
+      await expect(page.locator('[data-explainer-play]')).toBeHidden();
+      await expect(page.locator('#explainer .reel-frame')).toHaveAttribute('data-state', 'error');
+      await expect(v).toHaveAttribute('poster', host.url + MEDIA_FILES.explainerPoster);
+      // The file is dropped: no source, nothing loaded (so the poster shows), no controls.
+      expect(
+        await v.evaluate((el: HTMLVideoElement) => ({
+          src: el.getAttribute('src'),
+          sources: el.querySelectorAll('source').length,
+          network: el.networkState,
+          ready: el.readyState,
+          controls: el.controls,
+          paused: el.paused,
+        })),
+      ).toEqual({ src: null, sources: 0, network: HTMLMediaElement_NETWORK_EMPTY, ready: 0, controls: false, paused: true });
+      for (const b of await page.locator('[data-explainer-seek]').all()) await expect(b).toBeDisabled();
+      await ctx.close();
+    });
+
+    test('[LAND-012] a demo loop refused over CORS: the poster stays, the page says so, and the controls stand down', async ({ browser }) => {
+      host.broken.set(MEDIA_FILES.demoLoopAv1, 'no-cors');
+      host.broken.set(MEDIA_FILES.demoLoop1080, 'no-cors');
+      const { ctx, page } = await open(browser, withMedia.url, sizes[0]);
+      const v = page.locator('[data-demo-video]');
+      await page.locator('#demo .reel-frame').scrollIntoViewIfNeeded();
+      await expect(errorLine(page, '#demo')).toBeVisible({ timeout: 10_000 });
+      const href = await page.locator('#demo [data-video-error-link]').getAttribute('href');
+      expect([host.url + MEDIA_FILES.demoLoopAv1, host.url + MEDIA_FILES.demoLoop1080]).toContain(href);
+      await expect(page.locator('[data-demo-play]')).toBeHidden();
+      await expect(page.locator('[data-demo-pause]')).toBeDisabled();
+      await expect(page.locator('[data-demo-sound]')).toBeDisabled();
+      await expect(page.locator('[data-demo-sound]')).toHaveText('Watch with sound');
+      await expect(page.locator('#demo .reel-frame')).toHaveAttribute('data-state', 'error');
+      await expect(v).toHaveAttribute('poster', host.url + MEDIA_FILES.demoPoster);
+      const dropped = () =>
+        v.evaluate((el: HTMLVideoElement) => ({ src: el.getAttribute('src'), sources: el.querySelectorAll('source').length, network: el.networkState, ready: el.readyState, paused: el.paused }));
+      expect(await dropped()).toEqual({ src: null, sources: 0, network: HTMLMediaElement_NETWORK_EMPTY, ready: 0, paused: true });
+      // Scrolling away and back does not re-arm it.
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.locator('#demo .reel-frame').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(500);
+      expect(await dropped()).toEqual({ src: null, sources: 0, network: HTMLMediaElement_NETWORK_EMPTY, ready: 0, paused: true });
+      await ctx.close();
+    });
+
+    test('[LAND-012] a missing narrated cut: back to the silent loop, with the line linking the narrated file', async ({ browser }) => {
+      host.broken.set(MEDIA_FILES.demo1080, '404');
+      const { ctx, page } = await open(browser, withMedia.url, sizes[0]);
+      const demo = '[data-demo-video]';
+      await page.locator('#demo .reel-frame').scrollIntoViewIfNeeded();
+      await expect.poll(async () => (await state(page, demo)).time, { timeout: 10_000 }).toBeGreaterThan(0);
+      await page.locator('[data-demo-sound]').click();
+      await expect(errorLine(page, '#demo')).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('#demo [data-video-error-link]')).toHaveAttribute('href', host.url + MEDIA_FILES.demo1080);
+      await expect(page.locator('[data-demo-sound]')).toBeDisabled();
+      await expect(page.locator('[data-demo-sound]')).toHaveText('Watch with sound');
+      await expect(page.locator('[data-demo-mode]')).toHaveText('Silent loop · captioned');
+      await expect(page.locator(`${demo} track`)).toHaveCount(0);
+      await expect.poll(async () => (await state(page, demo)).src, { timeout: 5_000 }).toBe(host.url + MEDIA_FILES.demoLoopAv1);
+      await expect.poll(async () => (await state(page, demo)).paused, { timeout: 5_000 }).toBe(false);
+      const v = await state(page, demo);
+      expect(v.muted).toBe(true);
+      expect(await page.locator(demo).evaluate((el: HTMLVideoElement) => ({ loop: el.loop, controls: el.controls }))).toEqual({ loop: true, controls: false });
+      await ctx.close();
+    });
   });
 
   test('[LAND-010] under reduced motion the demo shows its poster and a play button, and plays only when asked', async ({ browser }) => {

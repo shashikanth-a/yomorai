@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 257
+count: 258
 critical: 88
 requirements:
   - id: AUDIT-001
@@ -2550,6 +2550,8 @@ requirements:
       - A mistyped media base
       - The page loads with a media host
       - A reader watches the explainer
+      - A reader who saves data or prefers reduced motion
+      - A narrow screen
       - The demo scrolls past
     methods:
       - acceptance
@@ -2565,6 +2567,7 @@ requirements:
       - "1.1"
       - "1.2"
       - "1.3"
+      - "1.5"
   - id: LAND-011
     title: No sideways scrolling
     capability: landing-site
@@ -2585,6 +2588,28 @@ requirements:
         ref: "[LAND-011]"
     tasks:
       - "2.1"
+  - id: LAND-012
+    title: A video that cannot be loaded
+    capability: landing-site
+    critical: false
+    statement: When a video file cannot be played (missing, refused over CORS, or undecodable), the page SHALL drop it so the poster shows again, SHALL say in visible text that the video is unavailable with a link to the file, and SHALL leave no control that appears to play it. A narrated cut that fails SHALL return the demo to its silent loop. Focus SHALL never be left on a control that was hidden or disabled.
+    spec: openspec/changes/landing-videos/specs/landing-site/spec.md
+    acceptance:
+      - The explainer's file is missing
+      - The demo loop is refused over CORS
+      - The narrated cut is missing
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[LAND-012]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[LAND-012]"
+    tasks:
+      - "1.4"
   - id: MCP-001
     title: Tool set
     capability: mcp-server

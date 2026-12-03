@@ -35,10 +35,10 @@ const demo = {
   ] as [string, string, number][],
 };
 const pct = (t: number, total: number) => ((t / total) * 100).toFixed(3) + '%';
-// Large screens get the 1080p encodes, others 720p: the browser takes the first <source> whose media query matches
-// (a browser that ignores `media` takes the first, 1080p). The narrated demo cut is chosen in script, with the same query.
+// Screens 1200 px wide or more get the 1080p encodes, others 720p. The script chooses (browsers differ on honouring
+// `media` on a video's <source>); without script the markup's one <source> is the 720p encode.
 const wide = '(min-width: 1200px)';
-// The loop's sharpest encode is AV1 in WebM; a browser that cannot decode it skips it by its type.
+// The loop's sharpest encode is AV1 in WebM, used where the browser says it can decode it.
 const av1 = 'video/webm; codecs="av01.0.08M.08"';
 ---
 <!-- The explainer -->
@@ -66,10 +66,12 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
           width="1920"
           height="1080"
           aria-label={`How Yomorai works: a ${explainer.length} video with narration`}
+          data-wide={wide}
+          data-src-wide={media.explainer1080}
+          data-src-narrow={media.explainer720}
         >
-          <source src={media.explainer1080} media={wide} />
           <source src={media.explainer720} />
-          <track kind="captions" src={media.explainerCaptions} srclang="en" label="English" default />
+          <track kind="captions" src={media.explainerCaptions} srclang="en" label="English" />
         </video>
         <button class="reel-play" type="button" data-explainer-play hidden>
           <span class="disc" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30"><path d="M8 5.2v13.6a.6.6 0 0 0 .9.5l10.7-6.8a.6.6 0 0 0 0-1L8.9 4.7a.6.6 0 0 0-.9.5Z" fill="currentColor"/></svg></span>
@@ -81,6 +83,7 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
         {explainer.scenes.map(([, t]) => <i class="tick" style={`left:${pct(t, explainer.seconds)}`}></i>)}
         <b class="fill"></b>
       </div>
+      <p class="reel-error" data-video-error hidden>Video unavailable right now. <a data-video-error-link href={media.explainer720}>Open the video file</a></p>
       <figcaption class="reel-foot">
         <nav aria-label="Video chapters">
           <ol class="scenes">
@@ -128,6 +131,10 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
             data-full={media.demo1080}
             data-full-narrow={media.demo720}
             data-wide={wide}
+            data-av1={av1}
+            data-loop-av1={media.demoLoopAv1}
+            data-loop-wide={media.demoLoop1080}
+            data-loop-narrow={media.demoLoop720}
             data-captions={media.demoCaptions}
             controls
             muted
@@ -140,8 +147,6 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
             height="1080"
             aria-label={`A Yomorai review run in the dashboard, ${demo.length}`}
           >
-            <source src={media.demoLoopAv1} type={av1} media={wide} />
-            <source src={media.demoLoop1080} media={wide} />
             <source src={media.demoLoop720} />
           </video>
           <button class="reel-play bare" type="button" data-demo-play hidden aria-label="Play the demo, silent with captions"></button>
@@ -151,10 +156,11 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
           {demo.steps.map(([, , t]) => <i class="tick" style={`left:${pct(t, demo.seconds)}`}></i>)}
           <b class="fill"></b>
         </div>
+        <p class="reel-error" data-video-error hidden>Video unavailable right now. <a data-video-error-link href={media.demoLoop720}>Open the video file</a></p>
         <figcaption class="reel-foot demo-foot">
           <div class="demo-ctl">
             <button class="btn small primary" type="button" data-demo-sound><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M11 5 6.5 8.6H3.8a.8.8 0 0 0-.8.8v5.2c0 .4.4.8.8.8h2.7L11 19c.5.4 1.2 0 1.2-.6V5.6c0-.6-.7-1-1.2-.6Z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span data-demo-sound-label>Watch with sound</span></button>
-            <button class="btn small ghost" type="button" data-demo-pause aria-pressed="false">Pause</button>
+            <button class="btn small ghost" type="button" data-demo-pause>Pause</button>
           </div>
           <p class="reel-note" data-demo-note>Recorded on the sample shop · caption cards in the picture</p>
         </figcaption>
@@ -214,6 +220,10 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
   .ruler::after { content: ''; position: absolute; bottom: 0; left: calc(var(--p) * 100%); width: 2px; height: 12px; margin-left: -1px; background: var(--signal); opacity: var(--on, 0); transition: opacity 200ms; }
 
   .reel-foot { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-top: 14px; }
+  /* When a file cannot be loaded: the poster stays, and this line says so and links the file. */
+  .reel-error { margin-top: 14px; font-size: 14px; color: var(--bone); }
+  .reel-error[hidden] { display: none; }
+  .reel-error a { color: var(--beam); text-decoration: underline; text-underline-offset: 3px; }
   .reel-foot .reel-note { font-family: var(--mono); font-size: 12px; color: var(--faint); letter-spacing: .02em; white-space: nowrap; padding-top: 3px; }
   .scenes { display: flex; flex-wrap: wrap; row-gap: 4px; font-family: var(--mono); font-size: 11.5px; letter-spacing: .07em; text-transform: uppercase; }
   .scenes li { display: inline-flex; align-items: center; }
@@ -263,7 +273,11 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
     .explainer .crop.br { display: none; }
     .crop.tl, .crop.tr { top: 8px; } .crop.bl, .crop.br { bottom: 8px; } .crop.tl, .crop.bl { left: 8px; } .crop.tr, .crop.br { right: 8px; }
     .reel-foot { flex-direction: column; gap: 10px; }
-    .reel-foot .reel-note { white-space: normal; }
+    /* When a file cannot be loaded: the poster stays, and this line says so and links the file. */
+  .reel-error { margin-top: 14px; font-size: 14px; color: var(--bone); }
+  .reel-error[hidden] { display: none; }
+  .reel-error a { color: var(--beam); text-decoration: underline; text-underline-offset: 3px; }
+  .reel-foot .reel-note { white-space: normal; }
     .scenes { font-size: 10.5px; column-gap: 14px; }
     .scenes li + li::before { content: none; }
     .run-steps { grid-template-columns: 1fr; }
@@ -275,16 +289,52 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
 
 <script>
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  /** A reader who asked to save data gets posters and play controls only: nothing buffers or plays until asked. */
+  const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
   const $ = <T extends Element = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector<T>(s);
   const $$ = <T extends Element = HTMLElement>(s: string, r: ParentNode = document) => [...r.querySelectorAll<T>(s)];
   const videos = new Set<HTMLVideoElement>();
   /** Only one video is audible at a time. */
   const hush = (except: HTMLVideoElement) => { for (const v of videos) if (v !== except && !v.muted && !v.paused) v.pause(); };
   const setRuler = (el: HTMLElement | null, v: HTMLVideoElement) => {
-    if (!el || !v.duration) return;
+    if (!el || !v.duration || !Number.isFinite(v.duration)) return;
     el.style.setProperty('--p', String(Math.min(1, v.currentTime / v.duration)));
     el.style.setProperty('--on', v.currentTime > 0 ? '1' : '0');
   };
+  /** Browsers differ on honouring `media` on a video's <source>, so the script picks the file by width. */
+  const isWide = (v: HTMLVideoElement) => matchMedia(v.dataset.wide!).matches;
+  /** Moves focus off an element about to be hidden or disabled, so it never falls back to the page. */
+  const handOff = (from: Element, to: HTMLElement) => {
+    if (from.contains(document.activeElement)) to.focus({ preventScroll: true });
+  };
+  /**
+   * The file cannot be played (missing, refused over CORS, undecodable): drop it so the poster shows again,
+   * and say so with a link to the file. The reel stays still; nothing re-arms it.
+   */
+  const unavailable = (root: Element, v: HTMLVideoElement, url: string) => {
+    v.pause();
+    v.removeAttribute('src');
+    for (const s of v.querySelectorAll('source')) s.remove();
+    v.load();
+    v.controls = false;
+    (v.parentElement as HTMLElement).dataset.state = 'error';
+    return sayUnavailable(root, url);
+  };
+  /** The visible line, with a link to the file that failed. */
+  const sayUnavailable = (root: Element, url: string) => {
+    const line = $('[data-video-error]', root);
+    const link = $<HTMLAnchorElement>('[data-video-error-link]', root);
+    if (link) link.href = url;
+    if (line) line.hidden = false;
+    return link;
+  };
+  /** play(), with its two failures told apart: a refused autoplay (offer the button) and a file that cannot play. */
+  const tryPlay = (v: HTMLVideoElement, refused: () => void, broken: () => void) =>
+    v.play().catch((e: DOMException) => {
+      if (e.name === 'NotAllowedError') refused();
+      else if (e.name === 'NotSupportedError') broken();
+      // AbortError: a new load or a pause interrupted this play; whatever caused it decides what happens next.
+    });
 
   // ---- The explainer: poster and a play control; the click is the only thing that loads it, with sound.
   {
@@ -298,15 +348,34 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
       const now = $('[data-explainer-now]', root);
       const seeks = $$<HTMLButtonElement>('[data-explainer-seek]', root);
       const marks = seeks.map((b) => Number(b.dataset.explainerSeek));
+      const file = isWide(v) ? v.dataset.srcWide! : v.dataset.srcNarrow!;
+      v.src = file;
       v.controls = false;
       play.hidden = false;
+      let failed = false;
+      let captionsSet = false;
+      const fail = () => {
+        if (failed) return;
+        failed = true;
+        const link = unavailable(root, v, file);
+        for (const b of seeks) b.disabled = true;
+        play.hidden = true;
+        if (link && (root.contains(document.activeElement) || document.activeElement === document.body)) link.focus({ preventScroll: true });
+      };
       const start = (at?: number) => {
+        if (failed) return;
+        const hadFocus = play.contains(document.activeElement);
         play.hidden = true;
         v.controls = true;
         v.muted = false;
         if (at !== undefined) v.currentTime = at;
+        // Captions on by default. The track is switched on here rather than marked `default`, which would fetch it
+        // with the page; the reader's own choice in the player's menu stands after this first start.
+        const cc = v.textTracks[0];
+        if (cc && !captionsSet) { cc.mode = 'showing'; captionsSet = true; }
         hush(v);
-        void v.play().catch(() => { play.hidden = false; });
+        void tryPlay(v, () => { play.hidden = false; if (hadFocus) play.focus({ preventScroll: true }); }, fail);
+        // The play control is gone: focus goes to the player and its controls.
         v.focus({ preventScroll: true });
       };
       play.addEventListener('click', () => start());
@@ -321,13 +390,21 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
         seeks.forEach((b, k) => b.setAttribute('aria-current', String(k === i)));
         if (now) now.textContent = `${String(i + 1).padStart(2, '0')} · ${seeks[i]?.textContent?.replace(/^\d+/, '') ?? ''}`;
       });
+      v.addEventListener('error', fail);
       v.addEventListener('play', () => { frame.dataset.state = 'playing'; hush(v); });
-      v.addEventListener('pause', () => { frame.dataset.state = 'paused'; });
-      v.addEventListener('ended', () => { frame.dataset.state = 'idle'; v.controls = false; play.hidden = false; v.load(); });
+      v.addEventListener('pause', () => { if (!failed) frame.dataset.state = 'paused'; });
+      v.addEventListener('ended', () => {
+        frame.dataset.state = 'idle';
+        const hadFocus = v === document.activeElement;
+        v.controls = false;
+        play.hidden = false;
+        v.load();
+        if (hadFocus) play.focus({ preventScroll: true });
+      });
     }
   }
 
-  // ---- The demo: the silent captioned cut loops while in view; "Watch with sound" swaps in the narrated cut.
+  // ---- The demo: the silent loop plays while in view; "Watch with sound" swaps in the narrated cut.
   {
     const root = $('[data-demo]');
     const v = $<HTMLVideoElement>('[data-demo-video]', root ?? document);
@@ -343,76 +420,116 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
       const dot = $('[data-demo-dot]', root);
       const note = $('[data-demo-note]', root);
       const steps = $$('.demo .run-steps li');
+      const stepButtons = $$<HTMLButtonElement>('[data-demo-seek]', document);
       const marks = steps.map((li) => Number(li.dataset.step));
+      // Reduced motion or Save-Data: the poster and a play control; nothing buffers or plays until asked.
+      const still = reduced.matches || saveData;
+      const wideScreen = isWide(v);
+      const loopFile = wideScreen ? (v.canPlayType(v.dataset.av1!) ? v.dataset.loopAv1! : v.dataset.loopWide!) : v.dataset.loopNarrow!;
+      const fullFile = wideScreen ? v.dataset.full! : v.dataset.fullNarrow!;
       let withSound = false;
       let userPaused = false;
       let inView = false;
+      let failed = false;
 
+      v.src = loopFile;
       v.controls = false;
       v.muted = true;
-      // The narrated cut replaces the loop's <source> list with one src; dropping the src brings the list back.
-      const attach = (src: string | null) => { if (src) v.src = src; else v.removeAttribute('src'); v.load(); };
-      const showPlay = (on: boolean) => { play.hidden = !on; };
-      const tryPlay = () => { void v.play().catch(() => showPlay(true)); };
+      const showPlay = (on: boolean) => {
+        if (!on) handOff(play, pauseBtn);
+        play.hidden = !on || failed;
+      };
       const syncPauseBtn = () => {
         pauseBtn.textContent = v.paused ? 'Play' : 'Pause';
-        pauseBtn.setAttribute('aria-pressed', String(v.paused));
         if (dot) dot.dataset.on = String(!v.paused && !withSound);
       };
-      syncPauseBtn();
-      if (reduced.matches) showPlay(true);
+      const loopUi = () => {
+        v.querySelector('track')?.remove();
+        v.loop = true; v.muted = true; v.controls = false;
+        withSound = false;
+        soundLabel.textContent = 'Watch with sound';
+        if (mode) mode.textContent = 'Silent loop · captioned';
+        if (note) note.textContent = 'Recorded on the sample shop · caption cards in the picture';
+      };
+      // A rejection that arrives after the file changed (the narrated cut swapped in or out) belongs to the old file.
+      const start = () => {
+        const file = v.src;
+        void tryPlay(v, () => showPlay(true), () => { if (v.src === file) fail(); });
+      };
 
-      // Load the loop only as it nears the viewport; play it only while at least a third of it is in view.
+      // Buffer the loop only as it nears the viewport, and only for a reader it will play for unasked;
+      // play it only while at least a third of it is in view.
       const near = new IntersectionObserver((es) => {
-        if (es.some((e) => e.isIntersecting)) { v.preload = 'auto'; near.disconnect(); }
+        if (es.some((e) => e.isIntersecting)) { if (!still) v.preload = 'auto'; near.disconnect(); }
       }, { rootMargin: '400px 0px' });
-      near.observe(root);
       const seen = new IntersectionObserver((es) => {
         for (const e of es) {
           inView = e.isIntersecting;
-          if (withSound) continue;
-          if (inView && !userPaused && !reduced.matches) { tryPlay(); }
+          if (withSound || failed) continue;
+          if (inView && !userPaused && !still) start();
           else if (!inView && !v.paused) v.pause();
         }
       }, { threshold: 0.35 });
+      function fail() {
+        if (failed) return;
+        if (withSound) {
+          // The narrated cut failed: back to the loop, which may still play, with the line linking the narrated file.
+          const hadFocus = root!.contains(document.activeElement) || document.activeElement === document.body;
+          loopUi();
+          v!.src = loopFile;
+          sound.disabled = true;
+          const link = sayUnavailable(root!, fullFile);
+          if (inView && !userPaused && !still) start(); else showPlay(true);
+          if (hadFocus) (play.hidden ? link ?? pauseBtn : play).focus({ preventScroll: true });
+          return;
+        }
+        failed = true;
+        const file = withSound ? fullFile : loopFile;
+        const hadFocus = root!.contains(document.activeElement) || document.activeElement === document.body;
+        loopUi();
+        near.disconnect();
+        seen.disconnect();
+        const link = unavailable(root!, v!, file);
+        for (const b of [pauseBtn, sound, ...stepButtons]) b.disabled = true;
+        play.hidden = true;
+        syncPauseBtn();
+        if (link && hadFocus) link.focus({ preventScroll: true });
+      }
+      syncPauseBtn();
+      if (still) showPlay(true);
+      near.observe(root);
       seen.observe(frame);
 
-      play.addEventListener('click', () => { userPaused = false; showPlay(false); tryPlay(); });
+      play.addEventListener('click', () => { userPaused = false; showPlay(false); start(); });
       pauseBtn.addEventListener('click', () => {
-        if (v.paused) { userPaused = false; showPlay(false); tryPlay(); }
+        if (v.paused) { userPaused = false; showPlay(false); start(); }
         else { userPaused = true; v.pause(); }
       });
       sound.addEventListener('click', () => {
-        withSound = !withSound;
-        if (withSound) {
-          attach(matchMedia(v.dataset.wide!).matches ? v.dataset.full! : v.dataset.fullNarrow!);
-          if (!v.querySelector('track')) {
-            const t = document.createElement('track');
-            Object.assign(t, { kind: 'captions', src: v.dataset.captions!, srclang: 'en', label: 'English', default: true });
-            v.append(t);
-            t.track.mode = 'showing';
-          }
+        if (!withSound) {
+          withSound = true;
+          v.src = fullFile;
+          const t = document.createElement('track');
+          Object.assign(t, { kind: 'captions', src: v.dataset.captions!, srclang: 'en', label: 'English', default: true });
+          v.append(t);
+          t.track.mode = 'showing';
           v.loop = false; v.muted = false; v.controls = true; userPaused = false;
           showPlay(false);
           soundLabel.textContent = 'Back to the silent loop';
           if (mode) mode.textContent = 'Narrated cut · with sound';
           if (note) note.textContent = 'Recorded on the sample shop · captions in the player';
           hush(v);
-          tryPlay();
+          start();
           v.focus({ preventScroll: true });
         } else {
-          v.querySelector('track')?.remove();
-          attach(null);
-          v.loop = true; v.muted = true; v.controls = false;
-          soundLabel.textContent = 'Watch with sound';
-          if (mode) mode.textContent = 'Silent loop · captioned';
-          if (note) note.textContent = 'Recorded on the sample shop · caption cards in the picture';
-          if (inView && !userPaused && !reduced.matches) tryPlay(); else showPlay(true);
+          loopUi();
+          v.src = loopFile;
+          if (inView && !userPaused && !still) start(); else showPlay(true);
         }
       });
-      for (const b of $$<HTMLButtonElement>('[data-demo-seek]', document)) b.addEventListener('click', () => {
+      for (const b of stepButtons) b.addEventListener('click', () => {
         v.currentTime = Number(b.dataset.demoSeek);
-        userPaused = false; showPlay(false); tryPlay();
+        userPaused = false; showPlay(false); start();
       });
       let last = -1;
       v.addEventListener('timeupdate', () => {
@@ -423,8 +540,9 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
         last = i;
         steps.forEach((li, k) => li.dataset.on = String(k === i));
       });
+      v.addEventListener('error', fail);
       v.addEventListener('play', () => { frame.dataset.state = 'playing'; showPlay(false); syncPauseBtn(); if (!v.muted) hush(v); });
-      v.addEventListener('pause', () => { frame.dataset.state = 'paused'; syncPauseBtn(); });
+      v.addEventListener('pause', () => { if (!failed) frame.dataset.state = 'paused'; syncPauseBtn(); });
       v.addEventListener('ended', () => { if (withSound) sound.click(); });
     }
   }

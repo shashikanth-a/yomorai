@@ -9,10 +9,11 @@ Two defects showed up while the videos were being previewed. The page scrolled s
 ## What changes
 
 - Two sections after the hero: “How it works, in 90 seconds.” (the explainer: poster, a play control, sound and captions on request) and “See a review run” (the demo: a silent loop that plays only while on screen, a poster and play control under reduced motion, and the narrated cut on request).
+- A video file that cannot be played leaves the poster, a visible “Video unavailable right now” line and a link to the file; a failed narrated cut returns the demo to its loop. Reduced motion and Save-Data fetch nothing of the demo until asked, and the page picks 720p or 1080p in script.
 - Every media URL derives from one build-time setting, `PUBLIC_MEDIA_BASE`. Unset or blank, the page renders neither section. The production deploy sets it to the media host.
 - The floor of every chapter that has one is clipped to the chapter's width; the page never scrolls sideways.
 - `apps/landing` declares `@babel/core` 7 so the Preact preset's peer resolves to the version it supports.
 
 ## Impact
 
-`apps/landing` only (plus the lockfile and `.gitignore`, which now keeps video files out of `apps/landing`). Adds LAND-010 and LAND-011.
+`apps/landing` only (plus the lockfile and `.gitignore`, which now keeps video files out of `apps/landing`). Adds LAND-010, LAND-011 and LAND-012.
