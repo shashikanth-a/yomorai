@@ -283,7 +283,6 @@ describe('uncertainty diagnostics', () => {
     expect(audienceOf('No route for /login enforces auth.')).toBe('author');
     expect(audienceOf('Affected routes may include the checkout flow, which the description does not mention.')).toBe('author');
     expect(audienceOf('The change removes deterministic rate limiting from the sign-up form.')).toBe('author');
-    expect(audienceOf('Which routes render the changed HeroZoom component?')).toBe('author');
     expect(audienceOf('The import graph could not be resolved for src/api/client.ts.')).toBe('author');
     // A route or identifier made of the analysis's own words is still a subject of the pull request.
     expect(audienceOf('No route could be linked to /pages/list.')).toBe('author');
@@ -292,5 +291,41 @@ describe('uncertainty diagnostics', () => {
     expect(audienceOf('Which routes render the changed modules?')).toBe('internal');
     expect(audienceOf('The import graph could not be resolved, so the affected routes are speculative.')).toBe('internal');
     expect(audienceOf('affectedRoutes is empty.')).toBe('internal');
+  });
+
+  it("[INTENT-011] a question about Yomorai's mapping of routes to components or files is internal even when it names them", () => {
+    // Which route renders a component is Yomorai's route map to work out, not a decision for the author.
+    expect(audienceOf('Which known route renders the Hero component containing hero__note (likely "/")?')).toBe('internal');
+    expect(audienceOf('Which page renders src/components/Hero.tsx?')).toBe('internal');
+    expect(audienceOf('What route is the Pricing component mounted on?')).toBe('internal');
+    expect(audienceOf('Which routes render the changed HeroZoom component?')).toBe('internal');
+    expect(audienceOf('It is unclear which pages import src/lib/format.ts.')).toBe('internal');
+    expect(audienceOf('On which page is src/widgets/Banner.tsx rendered?')).toBe('internal');
+    expect(audienceOf('Which page does the Pricing component appear on?')).toBe('internal');
+    expect(audienceOf('Which routes are reached by src/lib/format.ts?')).toBe('internal');
+    // About the product's behaviour, or about what the author wants: for the author.
+    expect(audienceOf('No route for /login enforces auth.')).toBe('author');
+    expect(audienceOf("Affected routes may include the checkout flow, which the description doesn't mention.")).toBe('author');
+    expect(audienceOf('The change removes deterministic rate limiting.')).toBe('author');
+    expect(audienceOf('Does it affect deployment behavior beyond writing the build id?')).toBe('author');
+    expect(audienceOf('Which page should show the new Banner component?')).toBe('author');
+    expect(audienceOf('Which routes are meant to render the Hero component?')).toBe('author');
+  });
+
+  it("[INTENT-011] a sentence that mixes Yomorai's mapping with a concern about the product is for the author", () => {
+    expect(audienceOf('Which route renders the checkout form, and does it still validate the card number?')).toBe('author');
+    expect(audienceOf('Which page renders the Banner component if the user is signed out?')).toBe('author');
+    expect(audienceOf('Which page renders the Banner if signed out?')).toBe('author');
+    expect(audienceOf('Which route renders the checkout form, given the card field moved?')).toBe('author');
+    expect(audienceOf('Which page is broken when the cart uses coupons?')).toBe('author');
+    expect(audienceOf('Which routes render the Hero component? Does the new copy fit on small screens?')).toBe('author');
+    expect(audienceOf('Since validation moved to the server, which route renders the form?')).toBe('author');
+  });
+
+  it('[INTENT-011] a phrasing the mapping rule does not know defaults to the author', () => {
+    expect(audienceOf('Where does the Hero component show up?')).toBe('author');
+    expect(audienceOf('Is the Pricing component on the home page?')).toBe('author');
+    expect(audienceOf('Which route is slower after this change?')).toBe('author');
+    expect(audienceOf('Please confirm the landing page still renders the Hero component.')).toBe('author');
   });
 });
