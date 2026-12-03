@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 252
+count: 253
 critical: 87
 requirements:
   - id: AUDIT-001
@@ -5647,3 +5647,20 @@ requirements:
         ref: "[VISUAL-009]"
     tasks:
       - "9.2"
+  - id: VISUAL-010
+    title: A mask covers its element's painted edge
+    capability: visual-analysis
+    critical: false
+    statement: A mask (VISUAL-002) SHALL leave out of the comparison its element's box rounded outward to whole device pixels and one device pixel beyond it on every side, so that anti-aliased ink painted just past the layout box is not compared. The masked-region report SHALL keep the element's own box.
+    spec: openspec/changes/mask-ink-edge/specs/visual-analysis/spec.md
+    acceptance:
+      - A clock digit painted past its box
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VISUAL-010]"
+    tasks:
+      - "1.1"
+      - "1.2"

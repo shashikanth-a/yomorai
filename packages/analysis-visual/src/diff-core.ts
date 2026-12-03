@@ -172,14 +172,20 @@ export function diffCore(a: RasterLike, b: RasterLike, ignore: Uint8Array | null
   return { width, height, diffPixels, maskedPixels, diffRatio: unmasked > 0 ? diffPixels / unmasked : 0, output, regions, padded };
 }
 
-/** Rasterises CSS-pixel boxes into a one-byte-per-pixel ignore mask. Self-contained, like `diffCore`. */
+/**
+ * Rasterises CSS-pixel boxes into a one-byte-per-pixel ignore mask. Self-contained, like `diffCore`.
+ * VISUAL-010: each box is rounded outward to whole device pixels and grown by one device pixel on every
+ * side, because a masked element's anti-aliased ink can reach one pixel past its layout box (a clock's
+ * last digit, when the box ends on a whole pixel).
+ */
 export function rasteriseMask(width: number, height: number, boxes: { box: Box; scale: number }[]): Uint8Array {
+  const EDGE = 1;
   const mask = new Uint8Array(width * height);
   for (const { box, scale } of boxes) {
-    const x0 = Math.max(0, Math.floor(box.x * scale));
-    const y0 = Math.max(0, Math.floor(box.y * scale));
-    const x1 = Math.min(width, Math.ceil((box.x + box.width) * scale));
-    const y1 = Math.min(height, Math.ceil((box.y + box.height) * scale));
+    const x0 = Math.max(0, Math.floor(box.x * scale) - EDGE);
+    const y0 = Math.max(0, Math.floor(box.y * scale) - EDGE);
+    const x1 = Math.min(width, Math.ceil((box.x + box.width) * scale) + EDGE);
+    const y1 = Math.min(height, Math.ceil((box.y + box.height) * scale) + EDGE);
     for (let y = y0; y < y1; y++) mask.fill(1, y * width + x0, y * width + x1);
   }
   return mask;
