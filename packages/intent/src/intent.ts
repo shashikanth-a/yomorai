@@ -270,30 +270,44 @@ const ANALYSIS_WORDS = new Set(
   ).split(' '),
 );
 /**
- * A note that is solely about Yomorai's own mapping: which route or page renders, mounts, imports or reaches a
+ * A note that is solely about Yomorai's own mapping: which route or page renders, mounts, imports or includes one
  * component, module or file. Yomorai's route map answers it, not the author, so it is internal even when it names
  * the component, file or route it asks about. It fails safe: the whole sentence must be one such question (or
- * "it is unclear which ..."), with no second clause, no condition and no wish of the author's; any other phrasing,
- * or one that mixes the mapping with a concern about the product, is for the author.
+ * "it is unclear which ..."), its verb structural, and its subject a short code-like name (at most three words
+ * whose head is a path, a file name, an identifier, or a phrase ending in "component", "module" and the like),
+ * followed by nothing but "containing <identifier>" and a guessed route such as (likely "/"). Any other word (a
+ * relative clause, a condition, a preposition, an adverb, a plain noun such as "the login form") makes the note
+ * one the author can answer.
  */
+const anyCase = (...words: string[]): string => `(?:${words.map((w) => w.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`)).join('|')})`;
+const END = String.raw`(?![\w./@~-])`;
+/** A path, a file name, or a PascalCase, camelCase, snake_case or BEM identifier. Case-sensitive on purpose. */
+const IDENTIFIER =
+  String.raw`(?:[\w.@~-]*\/[\w.@~/[\]-]*` +
+  String.raw`|[\w-]+\.[A-Za-z]{1,6}` +
+  String.raw`|[A-Z][A-Za-z0-9]*` +
+  String.raw`|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*` +
+  String.raw`|[A-Za-z][\w-]*_[\w-]*)${END}`;
+/** A kebab-case name such as hero-banner: a head only, since as a modifier it is as likely a condition (signed-out). */
+const KEBAB = String.raw`[a-z][a-z0-9]*(?:-[a-z0-9]+)+${END}`;
+const MODIFIER = String.raw`(?:${IDENTIFIER}|(?:changed|new|modified|updated|edited|existing|shared)${END})`;
+const KIND = String.raw`(?:components?|modules?|files?|templates?|layouts?|views?)${END}`;
+const SUBJECT = String.raw`(?:the\s+)?(?:(?:${MODIFIER}\s+){0,2}(?:${IDENTIFIER}|${KEBAB})|(?:${MODIFIER}\s+){1,2}${KIND})` + String.raw`(?:\s+containing\s+(?:${IDENTIFIER}|${KEBAB}))?`;
 const PLACES = String.raw`(?:routes?|pages?|urls?|screens?|views?)`;
-const ACTIVE = String.raw`(?:renders?|mounts?|imports?|uses?|includes?|contains?|loads?|reach(?:es)?)`;
-const BASE = String.raw`(?:render|mount|import|use|include|contain|load|reach|appear)`;
-const PASSIVE = String.raw`(?:rendered|mounted|imported|used|included|loaded|reached|shown)`;
-/** Words that open a second clause or a condition, or carry the author's wishes: never part of a mapped subject. */
-const CLAUSE = String.raw`(?:when|if|because|while|after|before|since|unless|and|or|but|not|still|also|whether|does|do|did|is|are|was|were|should|must|can|could|would|will|may|might|meant|intended|expected|supposed|want|wants)`;
-const TOKEN = String.raw`(?!${CLAUSE}\b)[^\s?;,()]+`;
-const SUBJECT = String.raw`${TOKEN}(?:\s+${TOKEN}){0,7}`;
-const WHICH = String.raw`(?:which|what)\s+(?:known\s+|existing\s+|specific\s+)?${PLACES}`;
+const ACTIVE = String.raw`(?:renders?|mounts?|imports?|includes?|contains?|uses?)`;
+const BASE = String.raw`(?:render|mount|import|include|contain|use|appear)`;
+const PASSIVE = String.raw`(?:rendered|mounted|imported|included|used)`;
+const WHICH = String.raw`${anyCase('which', 'what')}\s+(?:known\s+|existing\s+|specific\s+)?${PLACES}`;
+/** A guessed route, quoted or bare: (likely "/"), (probably /pricing). */
+const GUESS = String.raw`\(\s*(?:(?:likely|probably|possibly|perhaps|maybe)\s+)?(?:"\/[\w./:[\]-]*"|\/[\w./:[\]-]*)\s*\)`;
 const MAPPING_NOTE = new RegExp(
-  String.raw`^(?:(?:it\s+is\s+|it's\s+)?(?:unclear|unknown|not\s+known)\s+)?(?:` +
+  String.raw`^(?:(?:${anyCase('it')}\s+is\s+|${anyCase("it's")}\s+)?(?:${anyCase('unclear', 'unknown')}|${anyCase('not')}\s+known)\s+)?(?:` +
     String.raw`${WHICH}\s+${ACTIVE}\s+${SUBJECT}` +
-    String.raw`|${WHICH}\s+(?:is|are)\s+${SUBJECT}\s+${PASSIVE}(?:\s+(?:on|in|at|by|from|under))?` +
-    String.raw`|${WHICH}\s+(?:is|are)\s+${PASSIVE}\s+(?:by|from)\s+${SUBJECT}` +
+    String.raw`|${WHICH}\s+(?:is|are)\s+${SUBJECT}\s+${PASSIVE}(?:\s+(?:on|in|at|by))?` +
+    String.raw`|${WHICH}\s+(?:is|are)\s+${PASSIVE}\s+by\s+${SUBJECT}` +
     String.raw`|${WHICH}\s+(?:does|do)\s+${SUBJECT}\s+${BASE}(?:\s+(?:on|in|at))?` +
-    String.raw`|(?:on|in|at)\s+${WHICH}\s+(?:is|are)\s+${SUBJECT}\s+${PASSIVE})` +
-    String.raw`\s*(?:\([^()]*\))?\s*[?.]?\s*$`,
-  'i',
+    String.raw`|${anyCase('on', 'in', 'at')}\s+${WHICH}\s+(?:is|are)\s+${SUBJECT}\s+${PASSIVE})` +
+    String.raw`(?:\s*${GUESS})?\s*[?.]?$`,
 );
 
 export const audienceOf = (raw: string): IntentDiagnostic['audience'] => {
