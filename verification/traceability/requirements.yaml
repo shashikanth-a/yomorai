@@ -2852,7 +2852,7 @@ requirements:
     title: A provider that cannot answer never fails a review
     capability: model-adapters
     critical: false
-    statement: "A model call refused for a documented transient reason (out of capacity, timeout, aborted) or without a code SHALL be tried again a bounded number of times with a wait; a refused input SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model: the differences are decided by the deterministic rules and recorded as an evidence gap with the adapter's short account of the error, never the provider's text."
+    statement: A model call refused for a documented transient reason (out of capacity, timeout, aborted) or without a code SHALL be tried again a bounded number of times with a wait; other refusals SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model, the differences decided by the rules and recorded as a gap with the adapter's short account of the error, never the provider's text.
     spec: openspec/changes/comment-polish/specs/model-adapters/spec.md
     acceptance:
       - Capacity exceeded once
