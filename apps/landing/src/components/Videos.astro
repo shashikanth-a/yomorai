@@ -88,7 +88,7 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
         <nav aria-label="Video chapters">
           <ol class="scenes">
             {explainer.scenes.map(([name, t], i) => (
-              <li><button type="button" data-explainer-seek={t}><span class="vh">Play from </span><span class="n">{String(i + 1).padStart(2, '0')}</span>{name}</button></li>
+              <li><button type="button" data-explainer-seek={t} data-explainer-name={name}><span class="vh">Play from </span><span class="n">{String(i + 1).padStart(2, '0')}</span>{name}</button></li>
             ))}
           </ol>
         </nav>
@@ -388,7 +388,7 @@ const av1 = 'video/webm; codecs="av01.0.08M.08"';
         if (i === last) return;
         last = i;
         seeks.forEach((b, k) => b.setAttribute('aria-current', String(k === i)));
-        if (now) now.textContent = `${String(i + 1).padStart(2, '0')} · ${seeks[i]?.textContent?.replace(/^\d+/, '') ?? ''}`;
+        if (now) now.textContent = `${String(i + 1).padStart(2, '0')} · ${seeks[i]?.dataset.explainerName ?? ''}`;
       });
       v.addEventListener('error', fail);
       v.addEventListener('play', () => { frame.dataset.state = 'playing'; hush(v); });

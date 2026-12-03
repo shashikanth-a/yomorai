@@ -317,6 +317,16 @@ test.describe('videos', () => {
     await ctx.close();
   });
 
+  test("[LAND-010] while the explainer plays, its header names the chapter, not the chapter button's hidden label", async ({ browser }) => {
+    const { ctx, page } = await open(browser, withMedia.url, sizes[0]);
+    await page.locator('[data-explainer-play]').click();
+    await expect.poll(async () => (await state(page, '[data-explainer-video]')).time, { timeout: 10_000 }).toBeGreaterThan(0);
+    // The header starts with the right text in the markup; wait until playback has rewritten it.
+    await expect(page.locator('[data-explainer-seek]').first()).toHaveAttribute('aria-current', 'true');
+    await expect(page.locator('[data-explainer-now]')).toHaveText('01 · Promise');
+    await ctx.close();
+  });
+
   test('[LAND-010] when the explainer ends, its play control returns and takes the focus back', async ({ browser }) => {
     const { ctx, page } = await open(browser, withMedia.url, sizes[0]);
     await page.locator('[data-explainer-play]').click();
