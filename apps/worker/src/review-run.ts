@@ -416,7 +416,7 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
     secretValues: p.secretValues,
     ...(p.executionPool ? { concurrency: { executions: p.executionPool } } : {}),
     ...(p.comparePixelsInBrowser ? { comparePixelsInBrowser: true } : {}),
-    generateTests: createTestGenerator({ store: p.store, blobs: p.blobs, browser: p.browser, ids, clock: p.clock, auth }),
+    generateTests: createTestGenerator({ store: p.store, blobs: p.blobs, browser: p.browser, ids, clock: p.clock, auth, ...(p.executionPool ? { concurrency: p.executionPool } : {}) }),
   };
 }
 
