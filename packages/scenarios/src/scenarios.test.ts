@@ -313,6 +313,34 @@ describe('diff-scoped planning', () => {
     expect(countsAsPartial({ status: 'skipped_limit' })).toBe(true);
   });
 
+  it('[SCEN-014] a route inside the change scope is visited, never listed as untouched; a global change reaches every route', () => {
+    const all: KnownRoute[] = ['/', '/privacy', '/terms', '/support'].map((path): KnownRoute => ({ path }));
+    const config = cfg({ defaultViewports: ['desktop-1440'] });
+    // A stylesheet change the import graph traces to no page: the scope is every route.
+    const global = planScenarios({ config, intent: { ...intent([]), changeScope: { allRoutes: 'a stylesheet changed', routes: [], global: true } }, routes: all });
+    expect(new Set(global.scenarios.map((s) => s.route))).toEqual(new Set(['/', '/privacy', '/terms', '/support']));
+    expect(global.omitted.filter((s) => s.status === 'not_affected')).toEqual([]);
+    // A scoped change: routes in the scope are visited; only those outside it are untouched.
+    const scoped = planScenarios({ config, intent: { ...intent([]), changeScope: { allRoutes: null, routes: ['/terms'] } }, routes: all });
+    expect(scoped.scenarios.map((s) => s.route)).toEqual(['/terms']);
+    expect(
+      scoped.omitted
+        .filter((s) => s.status === 'not_affected')
+        .map((s) => s.route)
+        .sort(),
+    ).toEqual(['/', '/privacy', '/support']);
+  });
+
+  it('[SCEN-014] in-scope routes beyond the scenario limit are left out by the limit, which makes the review partial, never untouched', () => {
+    const all: KnownRoute[] = Array.from({ length: 12 }, (_, i): KnownRoute => ({ path: '/p' + i }));
+    const config = cfg({ budgets: { limits: { maxScenarios: 5, maxViewports: 1 } }, defaultViewports: ['desktop-1440'] });
+    const plan = planScenarios({ config, intent: { ...intent([]), changeScope: { allRoutes: 'the application shell changed', routes: [], global: true } }, routes: all });
+    expect(plan.scenarios).toHaveLength(5);
+    expect(plan.omitted.filter((s) => s.status === 'not_affected')).toEqual([]);
+    expect(plan.omitted).toHaveLength(7);
+    for (const s of plan.omitted) expect(countsAsPartial(s)).toBe(true);
+  });
+
   it('[SCEN-010] at most maxDerivedPerRoute derived scenarios per route and viewport, taken in turn from each kind; the rest are listed with reason per_route_limit', () => {
     const base = planScenarios({ config: cfg(), intent: intent([{ path: '/products', impact: 'direct' }]), routes }).scenarios.find((s) => s.route === '/products' && s.steps.length === 1)!;
     const form = node({ tag: 'form', name: 'Search' });

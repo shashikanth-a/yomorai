@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 245
+count: 246
 critical: 86
 requirements:
   - id: AUDIT-001
@@ -4307,6 +4307,27 @@ requirements:
     tasks:
       - "2.1"
       - "2.2"
+  - id: SCEN-014
+    title: Untouched only when outside the change's scope
+    capability: scenario-planning
+    critical: false
+    statement: The planner SHALL list a known route as `not_affected` only when it lies outside the change's scope. A route inside the scope SHALL be planned for a visit; a global change (a stylesheet, design tokens, the application shell, configuration, or files the import graph cannot place) reaches every route. In-scope routes beyond the scenario limit SHALL be omitted by the limit, which makes the review partial (CLASS-007), never listed as untouched.
+    spec: openspec/changes/comment-polish/specs/scenario-planning/spec.md
+    acceptance:
+      - A stylesheet change traced to no page
+      - A scoped change
+      - More in-scope routes than the limit
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[SCEN-014]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[SCEN-014]"
+    tasks: []
   - id: DEPLOYOPS-001
     title: No central service
     capability: self-hosted-deployment

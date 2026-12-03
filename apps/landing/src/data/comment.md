@@ -6,7 +6,7 @@ Commit `961b18a` compared with production (base `c1b843d`)
 
 ### Needs your attention
 
-**▲ Unintended change · Medium** · visual — [/checkout › Form › text "Free delivery on orders over £40."](http://127.0.0.1:49859/checkout#:~:text=Free%20delivery%20on%20orders%20over%20%C2%A340.) · [production](http://127.0.0.1:49858/checkout#:~:text=Free%20delivery%20on%20orders%20over%20%C2%A340.)
+**▲ Unintended change · Medium** · visual — [/checkout › Form › text "Free delivery on orders over £40."](http://127.0.0.1:54356/checkout#:~:text=Free%20delivery%20on%20orders%20over%20%C2%A340.) · [production](http://127.0.0.1:54355/checkout#:~:text=Free%20delivery%20on%20orders%20over%20%C2%A340.)
 
 **Observed:** The text “Free delivery on orders over £40.” \(absolute position\) overlaps 1 control in preview but not in production; also layout shift, size change. Seen on desktop and mobile.
 - **AI assessment:** The pull request says only the footer padding changes; this difference is elsewhere.
@@ -23,7 +23,7 @@ Findings `F-002`, `F-007` · confidence 80% · Selector: `body/div[1]/main[1]/di
 
 </details>
 
-**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Order summary"](http://127.0.0.1:49859/checkout#:~:text=Order%20summary) · [production](http://127.0.0.1:49858/checkout#:~:text=Order%20summary)
+**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Order summary"](http://127.0.0.1:54356/checkout#:~:text=Order%20summary) · [production](http://127.0.0.1:54355/checkout#:~:text=Order%20summary)
 
 **Observed:** The section “Order summary” moved down 40 px; also spacing change. Seen on desktop.
 - **AI assessment:** the same as for text “Free delivery on orders over…” above.
@@ -40,7 +40,7 @@ Finding `F-001` · confidence 80% · Selector: `body/div[1]/main[1]/div[1]/div[2
 
 </details>
 
-**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Delivery details"](http://127.0.0.1:49859/checkout#:~:text=Delivery%20details) · [production](http://127.0.0.1:49858/checkout#:~:text=Delivery%20details)
+**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Delivery details"](http://127.0.0.1:54356/checkout#:~:text=Delivery%20details) · [production](http://127.0.0.1:54355/checkout#:~:text=Delivery%20details)
 
 **Observed:** A 32 × 11 px area looks different, and no change in the page's structure explains it. Seen on desktop and mobile.
 - **AI assessment:** the same as for text “Free delivery on orders over…” above.
@@ -57,7 +57,7 @@ Findings `F-003`, `F-009` · confidence 80%
 
 </details>
 
-**▲ Unintended change · Low** · visual — [/checkout › Footer › inner block \(site\-footer\_\_inner\)](http://127.0.0.1:49859/checkout) · [production](http://127.0.0.1:49858/checkout)
+**▲ Unintended change · Low** · visual — [/checkout › Footer › inner block \(site\-footer\_\_inner\)](http://127.0.0.1:54356/checkout) · [production](http://127.0.0.1:54355/checkout)
 
 **Observed:** The inner block \(site\-footer\_\_inner\) moved up 8 px; also layout shift. Seen on desktop and mobile.
 - **AI assessment:** the same as for text “Free delivery on orders over…” above.
@@ -70,7 +70,7 @@ Findings `F-005`, `F-012` · confidence 80% · Selector: `body/div[1]/footer[1]/
 
 </details>
 
-**▲ Unintended change · Low** · visual — [/checkout › Form › image](http://127.0.0.1:49859/checkout) · [production](http://127.0.0.1:49858/checkout)
+**▲ Unintended change · Low** · visual — [/checkout › Form › image](http://127.0.0.1:54356/checkout) · [production](http://127.0.0.1:54355/checkout)
 
 **Observed:** The image moved up about 67 px and right 80 px. Seen on mobile.
 - **AI assessment:** the same as for text “Free delivery on orders over…” above.
@@ -83,7 +83,7 @@ Finding `F-008` · confidence 80% · Selector: `body/div[1]/main[1]/div[1]/div[2
 
 </details>
 
-**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Order summary"](http://127.0.0.1:49859/checkout#:~:text=Order%20summary) · [production](http://127.0.0.1:49858/checkout#:~:text=Order%20summary)
+**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Order summary"](http://127.0.0.1:54356/checkout#:~:text=Order%20summary) · [production](http://127.0.0.1:54355/checkout#:~:text=Order%20summary)
 
 **Observed:** The section “Order summary” moved up about 16 px; also spacing change. Seen on mobile.
 - **AI assessment:** the same as for text “Free delivery on orders over…” above.
@@ -96,7 +96,7 @@ Finding `F-010` · confidence 80% · Selector: `body/div[1]/main[1]/div[1]/div[2
 
 </details>
 
-**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Delivery details"](http://127.0.0.1:49859/checkout#:~:text=Delivery%20details) · [production](http://127.0.0.1:49858/checkout#:~:text=Delivery%20details)
+**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Delivery details"](http://127.0.0.1:54356/checkout#:~:text=Delivery%20details) · [production](http://127.0.0.1:54355/checkout#:~:text=Delivery%20details)
 
 **Observed:** A 32 × 11 px area looks different, and no change in the page's structure explains it. Seen on desktop.
 - **AI assessment:** the same as for text “Free delivery on orders over…” above.
@@ -109,7 +109,7 @@ Finding `F-014` · confidence 80%
 
 </details>
 
-**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Delivery details"](http://127.0.0.1:49859/checkout#:~:text=Delivery%20details) · [production](http://127.0.0.1:49858/checkout#:~:text=Delivery%20details)
+**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Delivery details"](http://127.0.0.1:54356/checkout#:~:text=Delivery%20details) · [production](http://127.0.0.1:54355/checkout#:~:text=Delivery%20details)
 
 **Observed:** A 32 × 11 px area looks different, and no change in the page's structure explains it. Seen on desktop and mobile.
 - **AI assessment:** the same as for text “Free delivery on orders over…” above.
@@ -122,7 +122,7 @@ Findings `F-016`, `F-018` · confidence 80%
 
 </details>
 
-**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Delivery details"](http://127.0.0.1:49859/checkout#:~:text=Delivery%20details) · [production](http://127.0.0.1:49858/checkout#:~:text=Delivery%20details)
+**▲ Unintended change · Low** · visual — [/checkout › Main content \("Checkout"\) › section "Delivery details"](http://127.0.0.1:54356/checkout#:~:text=Delivery%20details) · [production](http://127.0.0.1:54355/checkout#:~:text=Delivery%20details)
 
 **Observed:** A 24 × 12 px area looks different, and no change in the page's structure explains it. Seen on mobile.
 - **AI assessment:** the same as for text “Free delivery on orders over…” above.
@@ -137,43 +137,40 @@ Finding `F-020` · confidence 80%
 
 ### ● As intended
 
-- ● [/checkout › footer](http://127.0.0.1:49859/checkout) · [production](http://127.0.0.1:49858/checkout) — The footer moved up 16 px; also size change, spacing change. Seen on desktop and mobile. Described in the PR: “footer vertical padding goes from \-\-space\-5 \(24px\) to \-\-space\-6 \(32px\).”
+- ● [/checkout › footer](http://127.0.0.1:54356/checkout) · [production](http://127.0.0.1:54355/checkout) — The footer moved up 16 px; also size change, spacing change. Seen on desktop and mobile. Described in the PR: “footer vertical padding goes from \-\-space\-5 \(24px\) to \-\-space\-6 \(32px\).”
   - **AI assessment:** The footer padding change is the stated purpose of the pull request.
-- ● [Home](http://127.0.0.1:49859/) · [production](http://127.0.0.1:49858/) — Page size changed from 1440×1927 to 1440×1943 CSS pixels. Seen on desktop and mobile. Described in the PR: “footer vertical padding goes from \-\-space\-5 \(24px\) to \-\-space\-6 \(32px\).”
+- ● [Home](http://127.0.0.1:54356/) · [production](http://127.0.0.1:54355/) — Page size changed from 1440×1927 to 1440×1943 CSS pixels. Seen on desktop and mobile. Described in the PR: “footer vertical padding goes from \-\-space\-5 \(24px\) to \-\-space\-6 \(32px\).”
   - **AI assessment:** A taller footer makes the page taller.
-- ● [/pricing](http://127.0.0.1:49859/pricing) · [production](http://127.0.0.1:49858/pricing) — Page size changed from 1440×1636 to 1440×1652 CSS pixels. Seen on desktop and mobile. Described in the PR: “footer vertical padding goes from \-\-space\-5 \(24px\) to \-\-space\-6 \(32px\).”
+- ● [/pricing](http://127.0.0.1:54356/pricing) · [production](http://127.0.0.1:54355/pricing) — Page size changed from 1440×1636 to 1440×1652 CSS pixels. Seen on desktop and mobile. Described in the PR: “footer vertical padding goes from \-\-space\-5 \(24px\) to \-\-space\-6 \(32px\).”
   - **AI assessment:** the same as for Home above.
-- ● [/products](http://127.0.0.1:49859/products) · [production](http://127.0.0.1:49858/products) — Page size changed from 1440×1306 to 1440×1322 CSS pixels. Seen on desktop and mobile. Described in the PR: “footer vertical padding goes from \-\-space\-5 \(24px\) to \-\-space\-6 \(32px\).”
+- ● [/products](http://127.0.0.1:54356/products) · [production](http://127.0.0.1:54355/products) — Page size changed from 1440×1306 to 1440×1322 CSS pixels. Seen on desktop and mobile. Described in the PR: “footer vertical padding goes from \-\-space\-5 \(24px\) to \-\-space\-6 \(32px\).”
   - **AI assessment:** the same as for Home above.
 
 <details>
 <summary>Finding ids</summary>
 
 - Footer: `F-004`, `F-011`
-- Home: `F-022`, `F-024`
-- /pricing: `F-026`, `F-028`
-- /products: `F-029`, `F-030`
+- Home: `F-021`, `F-023`
+- /pricing: `F-025`, `F-026`
+- /products: `F-027`, `F-028`
 
 </details>
 
 <details>
 <summary>Details</summary>
 
-Counts, each viewport separately: 0 confirmed regressions · 13 unintended changes · 0 inconclusive · 8 intended changes · 9 environmental differences.
+Counts, each viewport separately: 0 confirmed regressions · 13 unintended changes · 0 inconclusive · 8 intended changes · 7 environmental differences.
 
-#### Other differences (9)
+#### Other differences (6)
 
 Environmental and informational differences; they do not affect the verdict.
 
-- ≈ Environmental difference · Info · DOM · /checkout › Footer › text "06:46:25" (on desktop) — **Observed:** The text changed from “06:46:26” to “06:46:25”. `F-006`
-- ≈ Environmental difference · Info · DOM · /checkout › Footer › text "06:46:25" (on mobile) — **Observed:** The text changed from “06:46:27” to “06:46:25”. `F-013`
-- ≈ Environmental difference · Info · DOM · /checkout › Footer › text "06:46:26" (on desktop) — **Observed:** The text changed from “06:46:31” to “06:46:26”. `F-015`
-- ≈ Environmental difference · Info · DOM · /checkout › Footer › text "06:46:27" (on desktop) — **Observed:** The text changed from “06:46:31” to “06:46:27”. `F-017`
-- ≈ Environmental difference · Info · DOM · /checkout › Footer › text "06:46:27" (on mobile) — **Observed:** The text changed from “06:46:33” to “06:46:27”. `F-019`
-- ≈ Environmental difference · Info · DOM · /checkout › Footer › text "06:46:28" (on mobile) — **Observed:** The text changed from “06:46:33” to “06:46:28”. `F-021`
-- ≈ Environmental difference · Info · DOM · Home › Footer › text "06:46:26" (on desktop) — **Observed:** The text changed from “06:46:30” to “06:46:26”. `F-023`
-- ≈ Environmental difference · Info · DOM · Home › Footer › text "06:46:28" (on mobile) — **Observed:** The text changed from “06:46:31” to “06:46:28”. `F-025`
-- ≈ Environmental difference · Info · DOM · /pricing › Footer › text "06:46:27" (on desktop) — **Observed:** The text changed from “06:46:30” to “06:46:27”. `F-027`
+- ≈ Environmental difference · Info · DOM · /checkout › Footer › text "06:53:24" (on desktop) — **Observed:** The text changed from “06:53:26” to “06:53:24”. `F-006`
+- ≈ Environmental difference · Info · DOM · /checkout › Footer › text "06:53:24" (on mobile) — **Observed:** The text changed from “06:53:25” to “06:53:24”. `F-013`
+- ≈ Environmental difference · Info · DOM · /checkout › Footer › text "06:53:26" (on desktop and mobile) — **Observed:** The text changed from “06:53:30” to “06:53:26”. `F-015`, `F-019`
+- ≈ Environmental difference · Info · DOM · /checkout › Footer › text "06:53:27" (on desktop) — **Observed:** The text changed from “06:53:31” to “06:53:27”. `F-017`
+- ≈ Environmental difference · Info · DOM · Home › Footer › text "06:53:27" (on desktop) — **Observed:** The text changed from “06:53:30” to “06:53:27”. `F-022`
+- ≈ Environmental difference · Info · DOM · Home › Footer › text "06:53:25" (on mobile) — **Observed:** The text changed from “06:53:28” to “06:53:25”. `F-024`
 
 #### Pages and scenarios
 
@@ -215,4 +212,4 @@ The footer gets more vertical padding.
 
 </details>
 
-Review `rev_1m8xaez553fmd9hzfhd` · generated 3 Dec 2026, 06:46 UTC
+Review `rev_1m8xavr8zzyd3tsb15j` · generated 3 Dec 2026, 06:53 UTC

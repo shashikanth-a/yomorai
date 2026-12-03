@@ -1,10 +1,10 @@
 {
- "reviewId": "rev_1m8xaez553fmd9hzfhd",
+ "reviewId": "rev_1m8xavr8zzyd3tsb15j",
  "variant": "visual-regression",
  "status": "succeeded",
  "conclusion": "success",
- "generatedAt": "2026-12-03T06:46:38.529Z",
- "wallMs": 13895,
+ "generatedAt": "2026-12-03T06:53:36.145Z",
+ "wallMs": 12560,
  "pr": {
   "repository": "larkspur/shop",
   "number": 102,
@@ -48,7 +48,7 @@
    "status": "completed"
   }
  },
- "costUsd": 0.000823,
+ "costUsd": 0.000792,
  "intent": {
   "summary": "The footer gets more vertical padding.",
   "items": [
@@ -843,8 +843,8 @@
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:26\" to \"06:46:25\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:26\" to \"06:46:25\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:53:26\" to \"06:53:24\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:53:26\" to \"06:53:24\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 1261.3,
@@ -1058,8 +1058,8 @@
    "scenarioId": "sc-visit-checkout-mobile-390",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:27\" to \"06:46:25\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:27\" to \"06:46:25\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:53:25\" to \"06:53:24\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:53:25\" to \"06:53:24\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 103.6,
@@ -1121,8 +1121,8 @@
    "scenarioId": "sc-form-checkout-place-order-desktop-1440",
    "checkpoint": "filled",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:26\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:26\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:53:30\" to \"06:53:26\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:53:30\" to \"06:53:26\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 1261.3,
@@ -1184,8 +1184,8 @@
    "scenarioId": "sc-form-checkout-place-order-desktop-1440",
    "checkpoint": "pre-step-5",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:27\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:27\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:53:31\" to \"06:53:27\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:53:31\" to \"06:53:27\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 1261.3,
@@ -1201,8 +1201,8 @@
    ],
    "proposed": null,
    "evidence": {
-    "production": 1,
-    "preview": 1
+    "production": 2,
+    "preview": 2
    }
   },
   {
@@ -1247,8 +1247,8 @@
    "scenarioId": "sc-form-checkout-place-order-mobile-390",
    "checkpoint": "filled",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:33\" to \"06:46:27\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:33\" to \"06:46:27\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:53:30\" to \"06:53:26\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:53:30\" to \"06:53:26\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 103.6,
@@ -1264,8 +1264,8 @@
    ],
    "proposed": null,
    "evidence": {
-    "production": 1,
-    "preview": 1
+    "production": 3,
+    "preview": 3
    }
   },
   {
@@ -1300,39 +1300,6 @@
   },
   {
    "id": "F-021",
-   "category": "dom",
-   "kind": "text_change",
-   "classification": "environmental_difference",
-   "severity": "info",
-   "confidence": 0.9,
-   "route": "/checkout",
-   "viewport": "mobile-390",
-   "scenarioId": "sc-form-checkout-place-order-mobile-390",
-   "checkpoint": "pre-step-5",
-   "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:33\" to \"06:46:28\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:33\" to \"06:46:28\"",
-   "recommendedAction": "No action needed; this difference does not come from the pull request.",
-   "region": {
-    "x": 103.6,
-    "y": 1529.3,
-    "width": 58.7,
-    "height": 21.7
-   },
-   "selector": "[data-testid=\"now\"]",
-   "environmentalCause": "masked_dynamic",
-   "rules": [
-    "no_assessment_needed",
-    "environmental_cause:masked_dynamic"
-   ],
-   "proposed": null,
-   "evidence": {
-    "production": 1,
-    "preview": 1
-   }
-  },
-  {
-   "id": "F-022",
    "category": "visual",
    "kind": "document_size_change",
    "classification": "intended_change",
@@ -1364,7 +1331,7 @@
    }
   },
   {
-   "id": "F-023",
+   "id": "F-022",
    "category": "dom",
    "kind": "text_change",
    "classification": "environmental_difference",
@@ -1375,8 +1342,8 @@
    "scenarioId": "sc-nav-checkout-desktop-1440",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:30\" to \"06:46:26\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:30\" to \"06:46:26\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:53:30\" to \"06:53:27\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:53:30\" to \"06:53:27\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 1261.3,
@@ -1397,7 +1364,7 @@
    }
   },
   {
-   "id": "F-024",
+   "id": "F-023",
    "category": "visual",
    "kind": "document_size_change",
    "classification": "intended_change",
@@ -1429,7 +1396,7 @@
    }
   },
   {
-   "id": "F-025",
+   "id": "F-024",
    "category": "dom",
    "kind": "text_change",
    "classification": "environmental_difference",
@@ -1440,8 +1407,8 @@
    "scenarioId": "sc-nav-checkout-mobile-390",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:28\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:28\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:53:28\" to \"06:53:25\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:53:28\" to \"06:53:25\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 103.6,
@@ -1457,12 +1424,12 @@
    ],
    "proposed": null,
    "evidence": {
-    "production": 3,
-    "preview": 3
+    "production": 2,
+    "preview": 2
    }
   },
   {
-   "id": "F-026",
+   "id": "F-025",
    "category": "visual",
    "kind": "document_size_change",
    "classification": "intended_change",
@@ -1494,40 +1461,7 @@
    }
   },
   {
-   "id": "F-027",
-   "category": "dom",
-   "kind": "text_change",
-   "classification": "environmental_difference",
-   "severity": "info",
-   "confidence": 0.9,
-   "route": "/checkout",
-   "viewport": "desktop-1440",
-   "scenarioId": "sc-nav-checkout-pricing-desktop-1440",
-   "checkpoint": "final",
-   "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:30\" to \"06:46:27\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:30\" to \"06:46:27\"",
-   "recommendedAction": "No action needed; this difference does not come from the pull request.",
-   "region": {
-    "x": 1261.3,
-    "y": 1586.2,
-    "width": 58.7,
-    "height": 21.7
-   },
-   "selector": "[data-testid=\"now\"]",
-   "environmentalCause": "masked_dynamic",
-   "rules": [
-    "no_assessment_needed",
-    "environmental_cause:masked_dynamic"
-   ],
-   "proposed": null,
-   "evidence": {
-    "production": 1,
-    "preview": 1
-   }
-  },
-  {
-   "id": "F-028",
+   "id": "F-026",
    "category": "visual",
    "kind": "document_size_change",
    "classification": "intended_change",
@@ -1559,7 +1493,7 @@
    }
   },
   {
-   "id": "F-029",
+   "id": "F-027",
    "category": "visual",
    "kind": "document_size_change",
    "classification": "intended_change",
@@ -1591,7 +1525,7 @@
    }
   },
   {
-   "id": "F-030",
+   "id": "F-028",
    "category": "visual",
    "kind": "document_size_change",
    "classification": "intended_change",
@@ -1624,12 +1558,12 @@
   }
  ],
  "tally": {
-  "total": 30,
+  "total": 28,
   "intended": 8,
   "unintended": 13,
   "regression": 0,
   "inconclusive": 0,
-  "environmental": 9
+  "environmental": 7
  },
  "sceneTally": {
   "total": 6,

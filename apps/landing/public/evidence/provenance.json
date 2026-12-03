@@ -1,9 +1,9 @@
 {
  "description": "Everything the landing page shows about a review was exported from these local reviews of the sample application (apps/sample-app) by the engine in this repository.",
- "generatedAt": "2026-12-03T06:46:57.800Z",
+ "generatedAt": "2026-12-03T06:53:55.024Z",
  "generator": "apps/landing/scripts/build-evidence.ts",
  "review": {
-  "id": "rev_1m8xaez553fmd9hzfhd",
+  "id": "rev_1m8xavr8zzyd3tsb15j",
   "variant": "visual-regression",
   "repository": "larkspur/shop",
   "pr": {
@@ -14,10 +14,10 @@
   "baseSha": "c1b843d9d9e588494a9c8dd285e40bb73a004c51",
   "headSha": "961b18a6c0b68790bd97d5f807f1a900c40b6ad9",
   "conclusion": "success",
-  "findings": 30,
+  "findings": 28,
   "evidenceItems": 241,
-  "reportGeneratedAt": "2026-12-03T06:46:38.529Z",
-  "costUsd": 0.000823
+  "reportGeneratedAt": "2026-12-03T06:53:36.145Z",
+  "costUsd": 0.000792
  },
  "notes": [
   "Production is the sample application baseline and the preview is the \"visual-regression\" variant, both served on the loopback interface and captured with local Chromium.",
@@ -31,35 +31,35 @@
   {
    "file": "evidence/production.png",
    "role": "pixels plate, production",
-   "evidenceId": "ev_d5jejb1ltum0d_1",
+   "evidenceId": "ev_3d9mh7n699eh8_1",
    "kind": "screenshot",
-   "sha256": "6b413ca9e9e7d8a5cc66593bda95e2c1ff1bd76a97766fb0aed1214ca4cbfad7",
-   "bytes": 116977,
+   "sha256": "3d3a8ae80ca65725294cb776f7fbccd913eca49e2b33a4178460bc116a15c81f",
+   "bytes": 117423,
    "environment": "production",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-12-03T06:46:26.789Z",
+   "capturedAt": "2026-12-03T06:53:27.070Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/preview.png",
    "role": "pixels plate, preview",
-   "evidenceId": "ev_1alfm06f7d43m_1",
+   "evidenceId": "ev_dgjhuqmfgcm89_1",
    "kind": "screenshot",
-   "sha256": "517c14b52b4b117e9d62e768a1f59069ead3bf4c4ab8e21fcbe31874ccd72b62",
-   "bytes": 114936,
+   "sha256": "f8772a71606aca544e9fb1de35ee4557b2e47c5067fda8f59c34b90404c88985",
+   "bytes": 115144,
    "environment": "preview",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-12-03T06:46:26.035Z",
+   "capturedAt": "2026-12-03T06:53:24.952Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/diff-mask.png",
    "role": "diff mask written by the visual analysis",
-   "evidenceId": "ev_e43b0je3jdrs1_1",
+   "evidenceId": "ev_dfbaubdfc8t9k_1",
    "kind": "diff_mask",
    "sha256": "1e769d90d58e10efd101454532cdcb90fd84b3a9ac81a3bf1fd85a4f500e3971",
    "bytes": 45092,
@@ -67,55 +67,55 @@
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-12-03T06:46:30.394Z",
+   "capturedAt": "2026-12-03T06:53:30.333Z",
    "browser": "engine n/a"
   },
   {
    "file": "evidence/production-dom.json",
    "role": "DOM plate, production",
-   "evidenceId": "ev_d5jejb1ltum0d_2",
+   "evidenceId": "ev_3d9mh7n699eh8_2",
    "kind": "dom_snapshot",
-   "sha256": "ac4b2141a2026ac28f7e871467131e6af7ff426e1dcf3f22dc2315121592e1d5",
+   "sha256": "52c399f81bab0c14fc98976bc231ef0bf2dcf58b235616791356cbf9ec713151",
    "bytes": 99942,
    "environment": "production",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-12-03T06:46:26.791Z",
+   "capturedAt": "2026-12-03T06:53:27.071Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/preview-dom.json",
    "role": "DOM plate, preview",
-   "evidenceId": "ev_1alfm06f7d43m_2",
+   "evidenceId": "ev_dgjhuqmfgcm89_2",
    "kind": "dom_snapshot",
-   "sha256": "5ebe5aae4d9b51f2a247487f6d454c86461d608a5a0ca9d64af7da848f13b796",
+   "sha256": "77b6197b68626149c80313909b85e6c762406727921d000c8d65f956ba1f0496",
    "bytes": 99948,
    "environment": "preview",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-12-03T06:46:26.035Z",
+   "capturedAt": "2026-12-03T06:53:24.953Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/production-ax.json",
    "role": "accessibility plate, production",
-   "evidenceId": "ev_d5jejb1ltum0d_3",
+   "evidenceId": "ev_3d9mh7n699eh8_3",
    "kind": "ax_tree",
-   "sha256": "dcb23f02ea7e7398f2a2bb17bbfdf94d66791fb0473fc0b2d620285377fe2bc7",
+   "sha256": "e0e3067f2564c560532dcfe3bf100e1e885f1fa3f46d72801903c3a507d4942d",
    "bytes": 8064,
    "environment": "production",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-12-03T06:46:26.973Z",
+   "capturedAt": "2026-12-03T06:53:27.427Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/preview-ax.json",
    "role": "accessibility plate, preview",
-   "evidenceId": "ev_1alfm06f7d43m_3",
+   "evidenceId": "ev_dgjhuqmfgcm89_3",
    "kind": "ax_tree",
    "sha256": "fa32edc38aee6b48dceed81a542df92bb0f7d5a46de77665c4c0bd4d6abf2f02",
    "bytes": 8190,
@@ -123,68 +123,68 @@
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-12-03T06:46:26.353Z",
+   "capturedAt": "2026-12-03T06:53:25.218Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/production-resources.json",
    "role": "performance plate, production",
-   "evidenceId": "ev_d5jejb1ltum0d_7",
+   "evidenceId": "ev_3d9mh7n699eh8_7",
    "kind": "resource_timing",
-   "sha256": "be72445a6efd0414fbd88dc4e47a225c3ace3719f835aa0abcca1550d3c2cf66",
-   "bytes": 1469,
+   "sha256": "1d11b6380b6d1519f2be893b5cb94e312d44944ee8e179fe2fd224ed3acd33df",
+   "bytes": 1417,
    "environment": "production",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-12-03T06:46:26.973Z",
+   "capturedAt": "2026-12-03T06:53:27.427Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/preview-resources.json",
    "role": "performance plate, preview",
-   "evidenceId": "ev_1alfm06f7d43m_7",
+   "evidenceId": "ev_dgjhuqmfgcm89_7",
    "kind": "resource_timing",
-   "sha256": "0c51518ab5147701ec4d02ed6e55ab572166434c1833293f9fb8b13821ef2560",
-   "bytes": 1489,
+   "sha256": "bf018c43c2efbbebea202f99cbb5f5982571c07df50d344bd0e63b068eb100bf",
+   "bytes": 1480,
    "environment": "preview",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-12-03T06:46:26.353Z",
+   "capturedAt": "2026-12-03T06:53:25.218Z",
    "browser": "local-chromium 159.0.8154.6"
   },
   {
    "file": "evidence/example-a11y-regression-F-001.png",
    "role": "ledger example crop (a11y-regression F-001)",
-   "evidenceId": "ev_abrk59va0eshr_1",
+   "evidenceId": "ev_a6h9lr4ec9d4t_1",
    "kind": "screenshot",
-   "sha256": "5daccbfdc2fba323474b51f412a416af8cfe7d198cea497ecc6c55a55780b663",
-   "bytes": 1005859,
+   "sha256": "ce7c00d3686c1738286bd2d2d485ef45fd6f7306492df76372ed59c2b64b64a9",
+   "bytes": 1006131,
    "environment": "preview",
    "viewport": "desktop-1440",
    "scenarioId": "sc-visit-products-desktop-1440",
    "checkpoint": "final",
-   "capturedAt": "2026-12-03T06:46:39.563Z",
+   "capturedAt": "2026-12-03T06:53:37.136Z",
    "browser": "local-chromium 159.0.8154.6"
   }
  ],
  "derived": [
   {
    "file": "evidence/delta.png",
-   "sha256": "221d9e8316132e0537d3507fbeaff609d7bf5015dca5c4b850c853ff68fd01dc",
+   "sha256": "f8bf8fb5523297ccd96f4c4494f3a24e1a9a834403b3f5a152112b01dd7004c1",
    "from": [
-    "ev_d5jejb1ltum0d_1",
-    "ev_1alfm06f7d43m_1"
+    "ev_3d9mh7n699eh8_1",
+    "ev_dgjhuqmfgcm89_1"
    ]
   },
   {
    "file": "evidence/derived/scan-lit.png",
    "sha256": "339cca3f681e88d95ab92700f31e7a36e2b4a59ea9698b7515669b2bf95f3649",
    "from": [
-    "ev_e43b0je3jdrs1_1",
-    "ev_d5jejb1ltum0d_2",
-    "ev_1alfm06f7d43m_2"
+    "ev_dfbaubdfc8t9k_1",
+    "ev_3d9mh7n699eh8_2",
+    "ev_dgjhuqmfgcm89_2"
    ],
    "note": "each finding region outlined and tinted in the colour of its classification; moved elements also outlined (dashed) where they were in production"
   },
@@ -192,17 +192,17 @@
    "file": "evidence/derived/scan-glow.png",
    "sha256": "f3b0c8d46973ab45c11e934a5b3f8a8ce6a8354c84e45bdac12fe2e33f2da565",
    "from": [
-    "ev_e43b0je3jdrs1_1",
-    "ev_d5jejb1ltum0d_2",
-    "ev_1alfm06f7d43m_2"
+    "ev_dfbaubdfc8t9k_1",
+    "ev_3d9mh7n699eh8_2",
+    "ev_dgjhuqmfgcm89_2"
    ],
    "note": "the outlines of scan-lit.png at half size, blurred: a faint halo"
   },
   {
    "file": "evidence/derived/scan-preview.png",
-   "sha256": "7e9c61707927c72fa7480cc51d5f56c8b4752574a80d6bb9580aa0138c68dbe5",
+   "sha256": "9286a87a009b87861b18ac3b584675f8c9a44fe78264a2cb765fc26f44a4759c",
    "from": [
-    "ev_1alfm06f7d43m_1"
+    "ev_dgjhuqmfgcm89_1"
    ],
    "note": "the preview screenshot, slightly dimmed and desaturated: the scanned side of the hero"
   }
@@ -210,7 +210,7 @@
  "otherReviews": [
   {
    "variant": "a11y-regression",
-   "reviewId": "rev_1m8xafcx51zqxry0x84",
+   "reviewId": "rev_1m8xaw4r8dd40za192c",
    "pr": {
     "number": 104,
     "title": "Use icon for dialog close button"
@@ -218,12 +218,12 @@
    "baseSha": "c1b843d9d9e588494a9c8dd285e40bb73a004c51",
    "headSha": "1acf6dd5b4cc8a2c2116ce1671e1404867f7e9fc",
    "conclusion": "failure",
-   "findings": 11,
-   "generatedAt": "2026-12-03T06:46:44.949Z"
+   "findings": 13,
+   "generatedAt": "2026-12-03T06:53:42.729Z"
   },
   {
    "variant": "functional-regression",
-   "reviewId": "rev_1m8xafk266kc4xa9s5v",
+   "reviewId": "rev_1m8xawb1fwbcxb4gvky",
    "pr": {
     "number": 103,
     "title": "Refactor filters dialog state"
@@ -231,12 +231,12 @@
    "baseSha": "c1b843d9d9e588494a9c8dd285e40bb73a004c51",
    "headSha": "b389adf2584ae48cb34149cc0863098ad060267f",
    "conclusion": "failure",
-   "findings": 18,
-   "generatedAt": "2026-12-03T06:46:51.458Z"
+   "findings": 17,
+   "generatedAt": "2026-12-03T06:53:49.145Z"
   },
   {
    "variant": "runtime-error",
-   "reviewId": "rev_1m8xafsbeg9c2vtzmc2",
+   "reviewId": "rev_1m8xawh8bw9yrqes2sr",
    "pr": {
     "number": 106,
     "title": "Show recently viewed products"
@@ -245,7 +245,7 @@
    "headSha": "a36771a73d8fd48173e3b1a01711ab1e78edadda",
    "conclusion": "failure",
    "findings": 12,
-   "generatedAt": "2026-12-03T06:46:57.777Z"
+   "generatedAt": "2026-12-03T06:53:55.002Z"
   }
  ]
 }

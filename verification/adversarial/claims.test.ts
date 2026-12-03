@@ -128,8 +128,10 @@ describe('no claim without execution', () => {
     const report = engineReport(scenarios);
     for (const [where, text] of Object.entries(await surfaces(report))) expect(text, where).not.toMatch(PASS);
     expect(NOT_PASSING).toContain('not_affected');
-    expect(renderComment(report)).toContain(`1 scenario compared in both environments; 1 skipped because this pull request doesn't touch its page; ${NOT_PASSING.length - 1} not fully compared.`);
-    expect(renderText(report)).toContain(String(NOT_PASSING.length));
+    const counts = `1 scenario compared in both environments; 1 skipped because this pull request doesn't touch its page; ${NOT_PASSING.length - 1} not fully compared.`;
+    expect(renderComment(report)).toContain(counts);
+    expect(renderText(report)).toContain(counts);
+    expect(renderHtml(report)).toContain(counts.replace("doesn't", 'doesn&#39;t'));
     const json = JSON.parse(renderJson(report)) as ReviewReport;
     expect(json.scenarios.filter((s) => s.status === 'compared').map((s) => s.id)).toEqual(['sc-ok']);
     expect(json.conclusion).not.toBe('success');
