@@ -1,6 +1,6 @@
 # Yomorai threat model
 
-Status: v0.0.1 pre-implementation baseline. Requirement IDs refer to `openspec/changes/yomorai-v0-0-1/specs/`. Each mitigation is a requirement with tests; this document does not claim a mitigation is effective until the release verification report shows the requirement as `verified`.
+Status: written as the baseline before implementation (v0.0.1), and amended for later changes (last in release 0.0.4, for approval by policy). Requirement IDs refer to `openspec/changes/yomorai-v0-0-1/specs/` and the later changes beside it in `openspec/changes/`. Each mitigation is a requirement with tests; this document does not claim a mitigation is effective until the release verification report shows the requirement as `verified` (the report attached to each GitHub release).
 
 ## 1. Scope and deployment
 

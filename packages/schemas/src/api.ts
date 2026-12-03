@@ -231,8 +231,7 @@ export interface UsageResponse {
   limits: RepoConfig['budgets']['limits'];
 }
 
-/** AUDIT-005: `checkedAt` is when the chain was walked; a result is reused for up to ten minutes. */
-export type AuditVerifyResponse = ({ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }) & { checkedAt?: string };
+// ChainStillGrowing, ChainBroken, ChainCheck and AuditVerifyResponse are defined in light.ts.
 export type { AuditRecord };
 
 export interface AuthProfileView {

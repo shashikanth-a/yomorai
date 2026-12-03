@@ -5,6 +5,8 @@
 //    packages/adapters-cloudflare and apps/worker.
 // 2. packages/core may depend only on schemas, security and telemetry.
 // 3. Pure analysis packages may not import adapters, apps or browser drivers.
+// 4. The dashboard (apps/web/src) may import the full `@yomorai/schemas` for types only; values come from
+//    `@yomorai/schemas/light`, loaded on demand, so zod and every schema stay out of the main bundle.
 //
 // Usage: node scripts/check-boundaries.mjs [rootDir]
 // Exits 1 and lists every violation.
@@ -50,6 +52,13 @@ for (const top of ['packages', 'apps']) {
         violations.push(`${rel}: imports "${spec}" — core may depend only on ${[...CORE_ALLOWED].join(', ')}`);
       }
       const pure = PURE.find((p) => rel.startsWith(`packages/${p}/`));
+      if (
+        rel.startsWith('apps/web/src/') &&
+        (spec === '@yomorai/schemas' || (spec.startsWith('@yomorai/schemas/') && spec !== '@yomorai/schemas/light')) &&
+        !/^(?:import|export)\s+type\s/.test(m[0])
+      ) {
+        violations.push(`${rel}: imports values from "${spec}" — the dashboard imports the schemas for types only; use "@yomorai/schemas/light"`);
+      }
       if (pure && PURE_FORBIDDEN.test(spec)) {
         violations.push(`${rel}: imports "${spec}" — ${pure} must stay free of adapters and browser drivers`);
       }

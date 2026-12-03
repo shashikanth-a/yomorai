@@ -119,6 +119,17 @@ describe('remote mode', () => {
     api.auditBrokenAt = null;
   });
 
+  it('[CLI-003, AUDIT-008] audit verify and spend --remote read the answer through its schema: a malformed one is an error, never a pass', async () => {
+    const answering = (body: unknown) =>
+      new RemoteClient({ baseUrl: 'https://deployment.test', token: TOKEN, fetch: (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch });
+    for (const bad of [{ ok: true }, { ok: false, growing: true }, { ok: 'yes', records: 3 }]) {
+      await expect(answering(bad).auditVerify(), JSON.stringify(bad)).rejects.toMatchObject({ code: 'provider_unavailable' });
+    }
+    await expect(answering({ verified: true }).reviewSpend('rev_a')).rejects.toMatchObject({ code: 'provider_unavailable' });
+    await expect(answering({ verified: true }).spend('acme/shop')).rejects.toMatchObject({ code: 'provider_unavailable' });
+    expect(await answering({ ok: true, records: 3, checkedAt: '2026-11-30T10:00:00.000Z' }).auditVerify()).toEqual({ ok: true, records: 3, checkedAt: '2026-11-30T10:00:00.000Z' });
+  });
+
   it('[CLI-003, STORE-005] evidence export --remote downloads the archive and verifies it', async () => {
     const doc = new TextEncoder().encode('{"id":"rev_a"}\n');
     const manifest = {

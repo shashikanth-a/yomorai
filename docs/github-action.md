@@ -6,11 +6,16 @@ secrets. Example workflow: [`examples/workflows/yomorai.yml`](../examples/workfl
 
 > Status: the scripts are tested (`verification/acceptance/github-action.test.ts`)
 > and were run locally in both modes with `node src/run.ts`. The composite
-> `action.yml` has not yet run on a GitHub-hosted runner.
+> `action.yml` runs in local mode on a GitHub-hosted runner in
+> `.github/workflows/action-selftest.yml`, on pull requests, on every push to
+> `main` and nightly: it must fail a change that breaks the sample shop's
+> filters dialog and pass an unchanged build. Forward mode has not run on a
+> hosted runner.
 
-Use it as `shashikanth-a/yomorai@<tag or commit>`: the `action.yml` at the
-repository root runs the scripts in `apps/github-action`. Tag `v0.0.1` also has
-it at `shashikanth-a/yomorai/apps/github-action@v0.0.1`.
+Use it as `shashikanth-a/yomorai@<tag or commit>`, for example
+`shashikanth-a/yomorai@v0.0.4`: the `action.yml` at the repository root runs
+the scripts in `apps/github-action`. It is also at
+`shashikanth-a/yomorai/apps/github-action@v0.0.4`.
 
 ## Two modes
 

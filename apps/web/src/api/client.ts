@@ -42,6 +42,27 @@ export function clearToken(): void {
   }
 }
 
+const UNREADABLE = 'unreadable_response';
+const LOAD_FAILED = 'dashboard_load_failed';
+
+/**
+ * A module loaded on first use, downloaded again after a failed download (a deploy replaced it, the network
+ * dropped): the failure is an ApiFailure that says to reload, never a raw TypeError.
+ */
+export function onDemand<T>(load: () => Promise<T>): () => Promise<T> {
+  let loading: Promise<T> | null = null;
+  return () =>
+    (loading ??= load().catch(() => {
+      loading = null;
+      throw new ApiFailure(0, {
+        code: 'internal',
+        retryable: true,
+        message: 'Part of the dashboard could not be downloaded. Reload the page if this persists.',
+        details: { reason: LOAD_FAILED },
+      });
+    }));
+}
+
 /** A failed request: the HTTP status and the API's error body. */
 export class ApiFailure extends Error {
   readonly status: number;
@@ -55,6 +76,14 @@ export class ApiFailure extends Error {
     this.code = body.code ?? (status === 0 ? 'network' : 'http_' + status);
     this.retryable = body.retryable ?? (status === 0 || status >= 500);
     this.details = body.details ?? {};
+  }
+  /** The server answered, but with a body the dashboard's schema refuses: trying again will not help. */
+  get unreadable(): boolean {
+    return this.details.reason === UNREADABLE;
+  }
+  /** Part of the dashboard itself (a code chunk) could not be downloaded: reloading the page fetches it again. */
+  get loadFailed(): boolean {
+    return this.details.reason === LOAD_FAILED;
   }
   get unauthenticated(): boolean {
     return this.status === 401;
@@ -125,6 +154,22 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
 
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await (await request(path, signal ? { signal } : {})).json()) as T;
+}
+
+/** A schema from packages/schemas, as far as reading a response needs one. */
+export interface ResponseSchema<T> {
+  safeParse(value: unknown): { success: true; data: T } | { success: false };
+}
+
+/**
+ * Typed boundary: a response read through its schema. One that does not match is a failed request, never
+ * data shown as though it were well-formed (a half-read "verified" must not turn into a pass).
+ */
+export async function getParsed<T>(schema: ResponseSchema<T>, path: string, signal?: AbortSignal): Promise<T> {
+  const parsed = schema.safeParse(await getJson<unknown>(path, signal));
+  if (!parsed.success)
+    throw new ApiFailure(0, { code: 'internal', retryable: false, message: 'The server sent a response for ' + path + ' that the dashboard cannot read.', details: { reason: UNREADABLE } });
+  return parsed.data;
 }
 
 export async function sendJson<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {

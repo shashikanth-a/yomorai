@@ -128,7 +128,9 @@ backend; keep the token out of shared files.
 
 Tested by `verification/e2e/mcp.e2e.test.ts`: an MCP client connected to the
 server over an in-memory transport, local backend, real browser. The stdio
-entry point (`bin.ts`) is not exercised by the tests.
+entry point is started from the installed npm package by
+`scripts/smoke-npm.ts` (CI's npm package job), which lists its tools over
+stdio; no test reviews through it.
 The untrusted-data shape (MCP-005) is tested by `apps/mcp/src/untrusted.test.ts`,
 `apps/mcp/src/server.test.ts` and an adversarial contract test in
 `verification/contracts/mcp.contract.test.ts`: a finding whose console message

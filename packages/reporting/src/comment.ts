@@ -1223,7 +1223,7 @@ function costFooter(spend: SpendView | null): string {
   const parts = Object.entries(spend.totals.byCategory)
     .sort((a, b) => b[1] - a[1])
     .map(([k, v]) => md(k, 30) + ' ' + usd(v));
-  return `Estimated cost ${usd(spend.totals.totalMicros)}${parts.length ? ' (' + parts.join(', ') + ')' : ''} at price table ${md(spend.priceTable.version, 60)} (${md(spend.priceTable.date, 20)})${spend.verified ? '' : ', unverified'}. ${md(spend.notice, 200)}`;
+  return `Estimated cost ${usd(spend.totals.totalMicros)}${parts.length ? ' (' + parts.join(', ') + ')' : ''} at price table ${md(spend.priceTable.version, 60)} (${md(spend.priceTable.date, 20)})${spend.verified ? '' : spend.stillWriting ? ', still being written' : ', unverified'}. ${md(spend.notice, 200)}`;
 }
 
 /** GH-007: links name the reviewed repository, so they open the review's page in the dashboard. */

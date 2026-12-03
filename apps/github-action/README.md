@@ -63,5 +63,6 @@ check for these patterns, not a general workflow audit.
 
 Covered by `verification/acceptance/github-action.test.ts` (injected `fetch`,
 no network) and run locally with `node src/run.ts` in both modes. The
-composite `action.yml` itself has **not yet been run on a GitHub-hosted
-runner**.
+composite `action.yml` runs in local mode on a GitHub-hosted runner in
+`.github/workflows/action-selftest.yml` (pull requests, pushes to `main`,
+nightly). Forward mode has not run on a hosted runner.

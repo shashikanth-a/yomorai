@@ -6,6 +6,21 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- A review that reused another review's production capture (production-baseline cache) lists that capture with its
+  own evidence, in the dashboard, the API and the export. Its findings were shown unsupported, and the evidence viewer
+  reported an integrity failure, although every stored blob matched its hash. The reused evidence is still checked
+  against its hash; a mismatching or missing blob is still reported as such. The local MCP server's
+  `get_finding_evidence` does the same, and no longer answers `supported: true` on the preview evidence alone; a
+  finding that cites evidence that is not stored (any review's) is now unsupported there too, as in the API.
+- A masked element (a clock, a timestamp) no longer causes a spurious one-pixel finding at its edge. On Linux
+  Chromium a clock's last digit can paint its anti-aliased edge one pixel past the element's box, outside the mask.
+  A mask now covers its element's box plus one device pixel on every side; a change confined to that one pixel is
+  not compared, and anything further out is.
+- While a review is writing, the spend ledger and the audit log are reported as "still being written" instead of
+  "Totals cannot be verified" or a broken chain. Nothing was wrong: the check raced the writer. A record planted
+  outside the chain is still reported as a break. **Behaviour change for scripts:** in that case
+  `yomorai audit verify` and `yomorai spend` now exit 3 (incomplete) instead of 1; a real break still exits 1.
+
 ## [0.0.4]
 
 - Re-run: **Run again** on a finished review's check, **Run review** on the check of a commit no trigger reviewed,

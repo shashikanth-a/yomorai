@@ -1,16 +1,17 @@
 # Status and known limitations
 
-Release 0.0.1 with the review-speed-and-hardening change, as of 2026-12-01. Derived from the code, the test suites under
-`verification/`, and the caveats in the applications' own READMEs. "Tested
-locally" means: run by the test suites on a developer machine (and on CI) in
-Node with real Chromium where a browser is involved. The last committed
-verification report shows the release gate **passing** (all 70 critical
-requirements verified); some non-critical requirements of the speed groups
-are partially verified ([Verification](verification.md)). The typical review
-(3 routes × 2 viewports, sample application, fixture models) takes about
-25 s locally, and the whole verification run (`pnpm verify`) about 12 minutes. On Cloudflare (Workers Paid, live models) the same review has its
-verdict in 90–100 s (a re-push 67–72 s, one route 69–76 s); see
-[Verified on Cloudflare](#verified-on-cloudflare).
+Release 0.0.4, as of 2026-12-04. Derived from the code, the test suites under
+`verification/`, the release's verification report, the runs of this
+repository's GitHub workflows, and the caveats in the applications' own
+READMEs. "Tested locally" means: run by the test suites on a developer
+machine (and on CI) in Node with real Chromium where a browser is involved.
+The verification report attached to the 0.0.4 release shows the release gate
+**passing**: 252 requirements, 215 verified, 19 partially verified, 18
+unverified, none failing, and all 87 critical requirements verified
+([Verification](verification.md)). A typical local review (3 routes × 2
+viewports, sample application, fixture models) takes about 25 s. On Cloudflare (Workers Paid, live Workers
+AI models) a review of a four-page site on a live pull request takes about
+70 s; see [Verified on Cloudflare](#verified-on-cloudflare).
 
 ## Implemented and tested locally
 
@@ -35,8 +36,33 @@ verdict in 90–100 s (a re-push 67–72 s, one route 69–76 s); see
 | Spend ledger and dated price table; spend in API, CLI, MCP, dashboard, comment footer and traces | `verification/model-based/spend.property.test.ts`, `verification/adversarial/spend-ledger.test.ts`, `verification/acceptance/spend.test.ts`, API, CLI and MCP contract tests, `apps/web/tests` |
 | Repository memory (maintainer-created, expiring, audited) | `verification/adversarial/memory.test.ts`, API contract tests, `apps/web/tests` |
 | Evaluations: adversarial set, replay set, judge calibration tooling, bake-off (recorded replies) | `verification/adversarial/adversarial-eval.test.ts`, `verification/acceptance/evals.test.ts` |
+| A provider that cannot answer never fails a review: documented transient Workers AI codes retried, other refusals not, the rules decide and the gap names the code (MODEL-016) | `packages/adapters-cloudflare/src/ai.test.ts`, `verification/acceptance/model-hardening.test.ts`; partially verified (no integration test yet) |
+| Routes inside the change's scope always visited; on a page visited only for a stylesheet change, derived interactions listed as not run (SCEN-014, SCEN-015) | `verification/acceptance/page-shown.test.ts`, `packages/engine/src/scope.test.ts`, `packages/scenarios/src/scenarios.test.ts`; partially verified (no e2e test yet) |
+| A difference recorded on the page the preview showed, and reported once (CLASS-022) | `verification/acceptance/page-shown.test.ts` |
+| Test candidates generated after the verdict is published (TESTGEN-005) | `verification/acceptance/tests-after-verdict.test.ts`, `verification/e2e/golden.e2e.test.ts`, execution conformance, Worker integration tests |
+| Production's second pass overlapping its first (BROWSER-017) | `verification/e2e/production-passes.e2e.test.ts`, `verification/model-based/execution-pool.property.test.ts`; partially verified (no acceptance test yet) |
+| Re-run and review requests from GitHub (`/yomorai review`, check buttons, GitHub's Re-run) and the dashboard (LIFE-019, GH-010) | `verification/conformance/worker.integration.test.ts`, `verification/contracts/github.contract.test.ts`, approval conformance, `apps/web/tests` |
 
 ## Verified on Cloudflare
+
+### On a live pull request (release 0.0.4)
+
+Before release 0.0.4 (December 2026) the deployment reviewed a live pull
+request of a real repository end to end on a Workers Paid account, many times,
+with the GitHub side included:
+
+| What | Result |
+|---|---|
+| Worker, `ReviewWorkflow`, Durable Objects, Browser Run, D1, R2, Workers AI | every review run end to end through them |
+| GitHub App created through the manifest flow on the setup page | the App, its webhook secret and its private key in place without manual steps |
+| Webhooks and approval | pull-request events received and verified; reviews approved and run |
+| Check runs and their buttons | the check published; **Run again** and the approval button start a review |
+| The pull-request comment | published, with its images |
+| GitHub's **Re-run** and `/yomorai review` | each starts a new review of the head commit |
+| Workers AI models `@cf/zai-org/glm-5.3`, `@cf/qwen/qwen3.8-27b`, `@cf/google/gemma-4-26b-a4b-it` | answered in reviews; their refusals handled without failing the review (MODEL-016) |
+| Review time | about 70 s for a four-page site (about 3.5 minutes before this release's speed work) |
+
+### Operator self-test (2026-12-01, release 0.0.1)
 
 Deployed on a Workers Paid account on 2026-12-01 (Smart Placement and a
 300 s CPU limit on, the Lighthouse container deployed), and exercised through
@@ -57,8 +83,8 @@ binding.
 | Workers AI default models (`glm-5.3`, `qwen3.8-27b`, `deepseek-v4.1-flash-1017`, `gemma-4-26b-a4b-it`) | every documented reasoning effort accepted, `json_schema` valid on the first try, a 32-token limit honoured; image input accepted except by `glm-5.3` |
 | CPU | at most 17 s per Workflow invocation (one or more steps), against the 300 s limit |
 
-Measured times (seconds; the targets are 20–40 s fresh and about 15 s for a
-re-push, and are **not** met):
+Measured times on 2026-12-01, before the 0.0.4 speed work (seconds; the
+targets are 20–40 s fresh and about 15 s for a re-push, and were **not** met):
 
 | Review | Wall time | Browser batches | Vision | Classification | Cost (estimate) |
 |---|---|---|---|---|---|
@@ -98,34 +124,41 @@ died could not write evidence again under the same identifiers; the
 container image could not build (`corepack` is gone from Node 25, and the
 Dockerfile-specific ignore file is not read by Wrangler).
 
-## Implemented but not yet run in the Cloudflare runtime
+## Not yet verified on Cloudflare
 
 The Worker's own logic — webhook handling, the repository agent's core, the
-ledger's core, the review run — is tested in Node over look-alikes of the
+ledger's core, the review run — is also tested in Node over look-alikes of the
 bindings (D1 on `node:sqlite`, an in-memory R2-like bucket, a map as Durable
 Object storage, a fake GitHub, a scripted browser):
-`verification/conformance/worker.integration.test.ts`. Not exercised by any
-test:
+`verification/conformance/worker.integration.test.ts`. No record shows these
+run on a deployment:
 
-- the GitHub side on Cloudflare: webhooks, check runs, comments and the
-  dashboard sign-in (the self-test reviews leave GitHub out);
-- performance measurement in the Lighthouse container (deployed; no review
-  configured a performance route yet), pre-capture, WebSocket broadcast and
-  the cron trigger;
+- performance measurement in the Lighthouse container (deployed on
+  2026-12-01; no review on a deployment is recorded with a performance route),
+  pre-capture, the WebSocket broadcast and the cron trigger;
+- authenticated scenarios (scripted sign-in with stored profiles) on the
+  deployment; human-assisted sign-in is not available there at all;
+- the dashboard's sign-in with GitHub;
 - whether `serviceWorkers: 'block'` and `routeWebSocket` take effect in
   Browser Run;
-- a clean-account installation with `yomorai init --cloudflare` (only
-  `--dry-run` has been run).
+- an installation with `yomorai init --cloudflare` (only `--dry-run` has been
+  run); the deployments above were set up through the setup page.
 
 ## Not yet verified against live model providers
 
-The Workers AI default models were called live through the deployment (see
-above); their output limits are now set from those replies (intent 1,216,
-classification 4,160, vision 3,776 tokens; Workers AI reported no reasoning
-tokens separately, so the counts include any reasoning). No test calls a
-live model, and DeepSeek's own API has not been called. Unsettled:
+Live calls so far are through the deployment's Workers AI binding: the three
+models above in reviews of a live pull request, and on 2026-12-01 the four
+paid-plan defaults (`glm-5.3`, `qwen3.8-27b`, `deepseek-v4.1-flash-1017`,
+`gemma-4-26b-a4b-it`) in the self-test. Their output limits are set from those
+replies (intent 1,216, classification 4,160, vision 3,776 tokens; Workers AI
+reported no reasoning tokens separately, so the counts include any reasoning).
+No test calls a live model: the nightly evaluations' live runs are skipped for
+want of credentials. Not verified:
 
-- the default models per plan are not yet confirmed by a bake-off report;
+- DeepSeek's own API and any other OpenAI-compatible provider;
+- Workers AI through the REST API (`CLOUDFLARE_API_TOKEN`) rather than the
+  binding;
+- the default models per plan are not confirmed by a bake-off report;
 - drafting and judging output limits are not measured;
 - the judge is uncalibrated: no human labels exist, so no judge criterion
   gates anything;
@@ -135,9 +168,6 @@ live model, and DeepSeek's own API has not been called. Unsettled:
 
 **Installation**
 
-- The D1 migration file holds every schema version, so a database migrated
-  at version 1 is not upgraded by `wrangler d1 migrations apply`; the missing
-  part is applied by hand ([self-hosting](self-hosting.md#4-database-schema)).
 - Browser Run was answered 404 for the deployment's own `workers.dev`
   hostname (the request never reached the Worker), so `GET /healthz/deep`
   takes `?url=` to open another site.
@@ -170,27 +200,58 @@ live model, and DeepSeek's own API has not been called. Unsettled:
   dated price table; it ignores free allowances, Browser Run concurrency
   charges and platform fees. It is an estimate; the provider's billing is
   authoritative.
-- A review on Cloudflare is still slower than the targets (see above).
-  Durable Objects of one class may share an isolate, so separate
+- A review on Cloudflare (about 70 s for a four-page site) is still slower
+  than the targets of 20–40 s. Durable Objects of one class may share an isolate, so separate
   `BatchRunner` objects do not guarantee separate memory; screenshot
   transfers and comparisons are therefore bounded per isolate.
 - Pre-capture has not run on Cloudflare. Browser Run throughput at 6 and 8
   contexts and Smart Placement's effect on Workflow steps are not measured.
-- The pull-request comment keeps its one-line cost in the run details
-  (GH-002); the optional cost footer (`report.costFooter`, off by default)
-  adds the breakdown, the price table date and the estimate notice.
-- CI sharding and caches have not run on GitHub-hosted runners yet.
+- The pull-request comment shows no cost unless the optional cost footer
+  (`report.costFooter`, off by default) is on; the cost is in the CLI, HTML
+  and dashboard reports.
 - `retention.auditDays` is validated but audit records are never deleted.
 - Dashboard event streams poll D1 (about two-second updates). A configuration
   saved in the dashboard is replaced by the default-branch file at the next
   webhook.
+- The models a deployment uses for a repository that configures none are the
+  defaults of `YOMORAI_PLAN`, fixed in the code; the dashboard sets a
+  repository's own models, not these defaults.
 
 **GitHub Action**
 
-- The composite `action.yml` has not run on a GitHub-hosted runner. Local mode
-  installs the pinned Yomorai workspace with `--ignore-scripts`; that install
-  path is untested on a runner.
+- Forward mode (the Action asking a deployment for a review) has not run on a
+  GitHub-hosted runner; local mode runs there on every push to `main`
+  ([CI on GitHub-hosted runners](#ci-on-github-hosted-runners)).
 
-**Distribution**
+## CI on GitHub-hosted runners
 
-- No published npm package or container image; everything runs from a clone.
+From the runs of this repository's workflows up to release 0.0.4:
+
+- `ci.yml` runs on every pull request and every push to `main`: the non-e2e
+  tests in two shards, the browser end-to-end tests in three, the Playwright
+  suites, TLC, the mutations and the verification report, with the pnpm,
+  Playwright-browser and sample-variant caches restored.
+- `action-selftest.yml` runs the composite `action.yml` itself (`uses: ./`,
+  local mode, so the pinned workspace installed with `--ignore-scripts`)
+  against the sample shop on the runner: a change that breaks the filters
+  dialog must end `failure`, an unchanged build `success`. It passes on pull
+  requests, on pushes to `main` and nightly.
+- `release.yml` for `v0.0.4` ran the browser end-to-end tests in three shards
+  and the release gate, then published the npm package, the Docker image
+  `ghcr.io/shashikanth-a/yomorai:0.0.4` and the MCP Registry entry, and
+  attached the verification report to the release.
+- `nightly.yml` runs the review latency benchmark, the mutation score and the
+  model evaluations on recorded replies; their live-model runs are skipped
+  (no credentials).
+
+## Known gaps planned for 0.0.5
+
+- When a scenario leaves its page, a difference is recorded on the page the
+  preview showed (CLASS-022), but production and preview are compared even
+  when they ended on different pages.
+- Workers AI sometimes refuses with error 8007, which Cloudflare does not
+  document. It is not retried; the review continues with
+  the rules' decision and an evidence gap naming the code (MODEL-016); the plan's
+  intent linker falls back to the reasoning model. The cause is not understood.
+- The deployment's default models cannot be configured in the dashboard
+  (see Operations).

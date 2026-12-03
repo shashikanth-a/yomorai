@@ -336,6 +336,8 @@ export async function selfTestReviewStatus(
       byStage: spend.totals.byStage,
       byModel: spend.totals.byModel,
       verified: spend.verified,
+      // AUDIT-008: unverified only because entries were still being appended, not a failed check.
+      ...(spend.stillWriting ? { stillWriting: true } : {}),
       priceTable: spend.priceTable,
       notice: spend.notice,
     },

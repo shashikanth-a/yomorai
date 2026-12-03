@@ -11,7 +11,7 @@ configuration; nothing in the code assumes a model exists.
 | Host | Provider | Notes |
 |---|---|---|
 | CLI, MCP server, GitHub Action local mode | Playwright's Chromium on the machine | Exercised by every end-to-end test (`verification/e2e/`) |
-| Cloudflare deployment | Browser Run (formerly Browser Rendering) through `@cloudflare/playwright` and the `BROWSER` binding | **Not yet run against Browser Run.** The adapter (`packages/adapters-cloudflare/src/browser.ts`) is type-checked, not executed |
+| Cloudflare deployment | Browser Run (formerly Browser Rendering) through `@cloudflare/playwright` and the `BROWSER` binding | Run in every review on a Workers Paid deployment, in the operator self-test (2026-12-01) and on a live pull request of a real repository (release 0.0.4); see [Status](status.md#verified-on-cloudflare). No test runs it: the adapter (`packages/adapters-cloudflare/src/browser.ts`) is type-checked in CI |
 
 Every execution gets a fresh browser context with service workers blocked,
 fixed locale (`en-US`) and time zone (UTC), reduced motion, and the production
@@ -43,8 +43,10 @@ key; measurements with different keys are never compared.
 
 - Version pinned by the lockfile (Lighthouse 13.x; 13.6.0 was current on
   2026-11-30). Node 22.19 or later.
-- Runs locally in `verification/e2e/perf.e2e.test.ts`. The container image and
-  the `PerfRunner` Durable Object have not been run on Cloudflare.
+- Runs locally in `verification/e2e/perf.e2e.test.ts`. The container was
+  deployed on Cloudflare on 2026-12-01, but no review on a deployment is
+  recorded as measuring performance through it and the `PerfRunner` Durable
+  Object: not verified.
 - Lighthouse against Browser Run over CDP: no evidence that it works; the
   option exists behind `CDP_PROVIDER_ENABLED = false` and a conformance check,
   and is off.
@@ -56,8 +58,8 @@ anything the gate cannot decide alone is `inconclusive`. Two roles:
 
 | Role | Does | Typical provider |
 |---|---|---|
-| `visual` | Describes visual differences from screenshots. Its output has no verdict field. | Workers AI, Gemma (`@cf/google/gemma-4-26b-a4b-it`) |
-| `reasoning` | Adds intent items and proposes classifications, which the gate checks | DeepSeek (`deepseek-flash` or `deepseek-v4-pro`) |
+| `visual` | Describes visual differences from screenshots. Its output has no verdict field. | Workers AI: `@cf/qwen/qwen3.8-27b` (Workers Paid default) or `@cf/google/gemma-4-26b-a4b-it` (Free default) |
+| `reasoning` | Adds intent items and proposes classifications, which the gate checks | Workers AI: `@cf/zai-org/glm-5.3` (Workers Paid default) or `@cf/qwen/qwen3.8-27b` (Free default); or DeepSeek (`deepseek-flash` or `deepseek-v4-pro`) |
 
 All three providers are reached through one OpenAI-compatible
 chat-completions adapter (`packages/ai/src/adapters.ts`) using plain `fetch`:
@@ -73,14 +75,20 @@ chat-completions adapter (`packages/ai/src/adapters.ts`) using plain `fetch`:
 `visual` a one-pixel image; a model that is missing or cannot do what its role
 needs is a failure, and nothing is substituted.
 
-**Not yet verified against live providers.** The adapters are tested against
-recorded response shapes (`verification/contracts/model-adapters.contract.test.ts`)
-and the pipeline against scripted fake models. No test in this repository
-calls Workers AI, DeepSeek or another live model. Open questions from the
-research: whether Gemma on Workers AI accepts `data:` image URLs and reliably
-honours JSON mode; DeepSeek's schema-constrained output (assumed unavailable;
-output is validated client-side and an invalid answer is retried
-`models.maxRetries` times, then discarded).
+**Verified live: Workers AI through the binding only.** On a Workers Paid
+deployment, `@cf/zai-org/glm-5.3`, `@cf/qwen/qwen3.8-27b` and
+`@cf/google/gemma-4-26b-a4b-it` answered in reviews of a live pull request
+(release 0.0.4), refusals included (a refusal never fails a review,
+MODEL-016); the 2026-12-01 self-test also called
+`@cf/deepseek-ai/deepseek-v4.1-flash-1017` and found image input accepted
+except by `glm-5.3` ([Status](status.md#verified-on-cloudflare)). No test in
+this repository calls a live model: the adapters are tested against recorded
+response shapes (`verification/contracts/model-adapters.contract.test.ts`) and
+the pipeline against scripted fake models. **Not verified live:** DeepSeek's
+own API, other OpenAI-compatible providers and Workers AI over REST. DeepSeek's
+schema-constrained output is assumed unavailable; output is validated
+client-side and an invalid answer is retried `models.maxRetries` times, then
+discarded.
 
 Model identifiers and prices change; the names above are those listed by the
 providers on 2026-11-30.
@@ -90,8 +98,10 @@ providers on 2026-11-30.
 The deployment uses a GitHub App with the permissions in
 [Self-hosting](self-hosting.md#permissions). The REST client and webhook
 parsing are tested against recorded payloads
-(`verification/contracts/github.contract.test.ts`) and a fake GitHub; they
-have not been run against github.com in this repository's tests.
+(`verification/contracts/github.contract.test.ts`) and a fake GitHub; no test
+calls github.com. A deployment has run against github.com (release 0.0.4): the
+App created through the manifest flow, webhooks, approval, check runs and
+their buttons, the comment with images, Re-run and `/yomorai review`.
 
 ## Deployment providers
 

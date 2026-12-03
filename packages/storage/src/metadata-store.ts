@@ -25,6 +25,8 @@ import {
   YomoraiError,
   summarizeReport,
   type AuditInput,
+  type ChainCheck,
+  type ChainStillGrowing,
   type EvidenceKind,
   type ReviewState,
   type SpendEntryInput,
@@ -173,6 +175,17 @@ const AUDIT_COLUMNS = 'seq, ts, actor_type, actor_id, action, target_json, outco
 const AUDIT_APPEND_ATTEMPTS = 12;
 const AUDIT_BACKOFF_CAP_MS = 250;
 const AUDIT_VERIFY_PAGE = 500;
+/**
+ * AUDIT-008: how many times one verification walks on to a head that moved during the walk. A chain that is
+ * still growing after that is reported as such, never as broken, and the walk always ends.
+ */
+export const CHAIN_CATCH_UP_ROUNDS = 5;
+const stillGrowing = (verifiedThroughSeq: number, what: string): ChainStillGrowing => ({
+  ok: false,
+  growing: true,
+  verifiedThroughSeq,
+  reason: `the ${what} kept growing while it was verified: everything through ${verifiedThroughSeq} is intact, newer ones were not checked yet`,
+});
 /** D1 binds at most 100 parameters per statement: the most ids or keys one read takes. */
 const MAX_SUMMARY_IDS = 100;
 
@@ -776,10 +789,24 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     });
   }
 
-  /** AUDIT-003: recompute the whole chain and report the first modified, deleted or reordered record. */
-  async verifyAudit(): Promise<{ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }> {
+  /**
+   * AUDIT-003: recompute the whole chain and report the first modified, deleted or reordered record.
+   * Records may be appended while the chain is walked. An append moves the head in the same transaction as
+   * its records, so the head is read after the walk: while it names records the walk did not reach, they were
+   * appended meanwhile and the walk resumes up to it; a record up to a head read earlier that the resumed walk
+   * cannot find was deleted. After CHAIN_CATCH_UP_ROUNDS resumptions the log is reported as still growing.
+   */
+  async verifyAudit(): Promise<ChainCheck<'records'>> {
     let expectedSeq = 1;
     let prevHash = '';
+    let head: { seq: number; hash: string } | undefined;
+    let rounds = 0;
+    // Rows the walk cannot reach: numbered below 1 (planted outside the chain). Checked before any result,
+    // so a log that is still growing never hides one.
+    const outsideChain = async (): Promise<ChainCheck<'records'> | null> => {
+      const stray = await this.db.all<{ seq: number }>('SELECT seq FROM audit_log WHERE seq < 1 ORDER BY seq LIMIT 1');
+      return stray[0] ? { ok: false, brokenAtSeq: 1, reason: `a record numbered ${Number(stray[0].seq)} is outside the chain: inserted` } : null;
+    };
     for (;;) {
       const rows = await this.db.all<AuditRow & { repository: string | null }>(`SELECT ${AUDIT_COLUMNS}, repository FROM audit_log WHERE seq >= ? ORDER BY seq LIMIT ?`, [
         expectedSeq,
@@ -807,17 +834,21 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         prevHash = hash;
         expectedSeq++;
       }
-      if (rows.length < AUDIT_VERIFY_PAGE) break;
+      if (rows.length < AUDIT_VERIFY_PAGE) {
+        if (head && Number(head.seq) > expectedSeq - 1) {
+          return { ok: false, brokenAtSeq: expectedSeq, reason: `record ${expectedSeq} is missing: deleted from the end of the log` };
+        }
+        head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM audit_head WHERE id = 1'))[0];
+        if (!head) return { ok: false, brokenAtSeq: expectedSeq, reason: 'the audit head is missing: deleted' };
+        if (Number(head.seq) > expectedSeq - 1) {
+          if (++rounds > CHAIN_CATCH_UP_ROUNDS) return (await outsideChain()) ?? stillGrowing(expectedSeq - 1, 'audit log');
+          continue;
+        }
+        break;
+      }
     }
-    // Rows the walk above cannot reach: numbered below 1 (planted outside the chain).
-    const stray = await this.db.all<{ seq: number }>('SELECT seq FROM audit_log WHERE seq < 1 ORDER BY seq LIMIT 1');
-    if (stray[0]) return { ok: false, brokenAtSeq: 1, reason: `a record numbered ${Number(stray[0].seq)} is outside the chain: inserted` };
-    const heads = await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM audit_head WHERE id = 1');
-    const head = heads[0];
-    if (!head) return { ok: false, brokenAtSeq: expectedSeq, reason: 'the audit head is missing: deleted' };
-    if (Number(head.seq) > expectedSeq - 1) {
-      return { ok: false, brokenAtSeq: expectedSeq, reason: `record ${expectedSeq} is missing: deleted from the end of the log` };
-    }
+    const stray = await outsideChain();
+    if (stray) return stray;
     if (Number(head.seq) < expectedSeq - 1 || head.hash !== prevHash) {
       const at = Math.max(1, Math.min(Number(head.seq) + 1, expectedSeq - 1));
       return { ok: false, brokenAtSeq: at, reason: 'the audit head does not match the newest record: modified' };
@@ -1110,10 +1141,21 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     return summary;
   }
 
-  /** BUDGET-006: recompute the whole chain; a changed, removed or inserted entry breaks it. */
-  async verifySpend(): Promise<{ ok: true; entries: number } | { ok: false; brokenAtSeq: number; reason: string }> {
+  /**
+   * BUDGET-006: recompute the whole chain; a changed, removed or inserted entry breaks it. Entries appended
+   * while the chain is walked are walked as well, as in `verifyAudit`.
+   */
+  async verifySpend(): Promise<ChainCheck<'entries'>> {
     let expected = 1;
     let prevHash = '';
+    let head: { seq: number; hash: string } | undefined;
+    let rounds = 0;
+    // Entries the walk cannot reach: numbered below 1 (planted outside the chain). Checked before any result,
+    // so a ledger that is still growing never hides one (AUDIT-008).
+    const outsideChain = async (): Promise<ChainCheck<'entries'> | null> => {
+      const stray = await this.db.all<{ seq: number }>('SELECT seq FROM spend_entries WHERE seq < 1 ORDER BY seq LIMIT 1');
+      return stray[0] ? { ok: false, brokenAtSeq: 1, reason: `an entry numbered ${Number(stray[0].seq)} is outside the chain: inserted` } : null;
+    };
     for (;;) {
       const rows = await this.db.all<{ seq: number; doc: string; prev_hash: string; hash: string; cost_micros: number; review_id: string | null; repository: string; op_id: string }>(
         'SELECT seq, doc, prev_hash, hash, cost_micros, review_id, repository, op_id FROM spend_entries WHERE seq >= ? ORDER BY seq LIMIT ?',
@@ -1140,10 +1182,21 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         prevHash = hash;
         expected++;
       }
-      if (rows.length < AUDIT_VERIFY_PAGE) break;
+      if (rows.length < AUDIT_VERIFY_PAGE) {
+        // Every entry up to a head read before this walk was committed before it: the walk must reach it.
+        if (head && Number(head.seq) > expected - 1) return { ok: false, brokenAtSeq: expected, reason: `entry ${expected} is missing: deleted` };
+        head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM spend_head WHERE id = 1'))[0];
+        if (!head) return { ok: false, brokenAtSeq: expected, reason: 'the spend head is missing: deleted' };
+        // Entries appended since the walk passed their place: walk on to the head, a bounded number of times.
+        if (Number(head.seq) > expected - 1) {
+          if (++rounds > CHAIN_CATCH_UP_ROUNDS) return (await outsideChain()) ?? stillGrowing(expected - 1, 'spend ledger');
+          continue;
+        }
+        break;
+      }
     }
-    const head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM spend_head WHERE id = 1'))[0];
-    if (!head) return { ok: false, brokenAtSeq: expected, reason: 'the spend head is missing: deleted' };
+    const stray = await outsideChain();
+    if (stray) return stray;
     if (Number(head.seq) !== expected - 1 || head.hash !== prevHash)
       return { ok: false, brokenAtSeq: Math.max(1, expected - 1), reason: 'the spend head does not match the newest entry: entries were removed or modified' };
     return { ok: true, entries: expected - 1 };
