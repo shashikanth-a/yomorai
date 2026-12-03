@@ -252,6 +252,15 @@ export function classifyRequest(input: { observations: Observation[]; intent: In
   };
 }
 
+/**
+ * MODEL-016: a provider error as it may appear in a report: the adapters write a short message of their own (kind,
+ * code, HTTP status), and anything else, which a custom provider might fill with request text, is replaced.
+ */
+export function providerMessage(ctx: Pick<TaskContext, 'redactor'>, error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  return /^[A-Za-z0-9 .,:;()_-]{1,160}$/.test(message) ? ctx.redactor.redact(message) : 'the model provider could not answer';
+}
+
 /** Observations are classified in batches so one reply stays within the output limit. */
 export const CLASSIFY_BATCH = 12;
 
@@ -264,10 +273,17 @@ export async function proposeClassifications(
     /** Budget hooks for one batch, so each batch is reserved and recorded under its own stable key. */
     hooksFor?: (batch: number) => CallHooks;
   } = {},
-): Promise<{ proposals: ClassificationProposal[]; io: ModelIoRecord[]; failedObservationIds: string[]; failures: Record<string, FailedReason> }> {
+): Promise<{
+  proposals: ClassificationProposal[];
+  io: ModelIoRecord[];
+  failedObservationIds: string[];
+  failures: Record<string, FailedReason>;
+  /** MODEL-016: batches the provider could not answer, with its message (no request text). */
+  providerFailures: { observationIds: string[]; message: string }[];
+}> {
   const batches: Observation[][] = [];
   for (let i = 0; i < input.observations.length; i += CLASSIFY_BATCH) batches.push(input.observations.slice(i, i + CLASSIFY_BATCH));
-  type BatchResult = { proposals: ClassificationProposal[]; io: ModelIoRecord | null; failed: string[]; reason?: FailedReason };
+  type BatchResult = { proposals: ClassificationProposal[]; io: ModelIoRecord | null; failed: string[]; reason?: FailedReason; providerMessage?: string };
   const one = async (batch: Observation[], index: number): Promise<BatchResult> => {
     try {
       const r = await completeJson({
@@ -291,6 +307,8 @@ export async function proposeClassifications(
     } catch (error) {
       const record = (error as { details?: { io?: ModelIoRecord } }).details?.io;
       const code = (error as { code?: string }).code;
+      // MODEL-016: a provider that could not answer, after its own retries, leaves the batch without an assessment.
+      if (code === 'provider_unavailable') return { proposals: [], io: record ?? null, failed: batch.map((o) => o.id), reason: code, providerMessage: providerMessage(ctx, error) };
       if (code !== 'invalid_model_output' && code !== 'model_output_truncated' && code !== 'model_refused') throw error;
       // MODEL-003, MODEL-009: no result is fabricated; these observations are decided without an assessment,
       // and the reason is recorded on them.
@@ -320,11 +338,12 @@ export async function proposeClassifications(
     io: results.flatMap((r) => (r.io ? [r.io] : [])),
     failedObservationIds: results.flatMap((r) => r.failed),
     failures: Object.fromEntries(results.flatMap((r) => r.failed.map((id) => [id, r.reason ?? 'invalid_model_output'] as const))),
+    providerFailures: results.flatMap((r) => (r.providerMessage === undefined ? [] : [{ observationIds: r.failed, message: r.providerMessage }])),
   };
 }
 
 /** Why a batch's observations were decided without an assessment. */
-export type FailedReason = 'invalid_model_output' | 'model_output_truncated' | 'model_refused';
+export type FailedReason = 'invalid_model_output' | 'model_output_truncated' | 'model_refused' | 'provider_unavailable';
 
 /* ------------------------------------------------------------ intent link */
 

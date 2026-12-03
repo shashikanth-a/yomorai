@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { YomoraiError } from '@yomorai/schemas';
+import { WORKERS_AI_RETRY_DELAYS_MS, workersAiErrorCode, workersAiProvider } from './ai.ts';
+
+const request = { system: 's', messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'q' }] }], maxOutputTokens: 10 };
+const ok = { response: '{"a":1}', usage: { prompt_tokens: 1, completion_tokens: 1 } };
+const failing = (errors: Error[]) => {
+  const calls: number[] = [];
+  return {
+    calls,
+    binding: {
+      run: async () => {
+        calls.push(calls.length);
+        const e = errors.shift();
+        if (e) throw e;
+        return ok;
+      },
+    },
+  };
+};
+const named = (message: string) => Object.assign(new Error(message), { name: 'AiError' });
+
+describe('Workers AI errors', () => {
+  it('[MODEL-016] only the numeric code of an error is kept, never the rest of its message', () => {
+    expect(workersAiErrorCode(named('3040: Capacity temporarily exceeded, please try again.'))).toBe('3040');
+    expect(workersAiErrorCode(named('AiError: 5021: The estimated number of input tokens exceeded the context window'))).toBe('5021');
+    expect(workersAiErrorCode(named('network connection lost'))).toBeNull();
+  });
+
+  it('[MODEL-016] a transient refusal is tried again after a wait, and then succeeds', async () => {
+    const waits: number[] = [];
+    const { binding, calls } = failing([named('3040: Capacity temporarily exceeded')]);
+    const r = await workersAiProvider(binding, 'm', { sleep: async (ms) => void waits.push(ms) }).complete(request);
+    expect(r.text).toBe('{"a":1}');
+    expect(calls).toHaveLength(2);
+    expect(waits).toEqual([WORKERS_AI_RETRY_DELAYS_MS[0]]);
+  });
+
+  it('[MODEL-016] a transient refusal that persists is reported with its code after a bounded number of attempts', async () => {
+    const { binding, calls } = failing(Array.from({ length: WORKERS_AI_RETRY_DELAYS_MS.length + 1 }, () => named('3040: secret request text')));
+    const error = await workersAiProvider(binding, 'm', { sleep: async () => {} })
+      .complete(request)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(YomoraiError);
+    expect((error as YomoraiError).code).toBe('provider_unavailable');
+    expect((error as YomoraiError).message).toBe('Workers AI request failed: AiError (code 3040)');
+    expect((error as YomoraiError).message).not.toContain('secret');
+    expect(calls).toHaveLength(WORKERS_AI_RETRY_DELAYS_MS.length + 1);
+  });
+
+  it('[MODEL-016] a refused input (5xxx) is not tried again', async () => {
+    const { binding, calls } = failing([named('5021: context window exceeded')]);
+    const error = (await workersAiProvider(binding, 'm', { sleep: async () => {} })
+      .complete(request)
+      .catch((e: unknown) => e)) as YomoraiError;
+    expect(error.code).toBe('provider_unavailable');
+    expect(error.retryable).toBe(false);
+    expect(error.message).toContain('code 5021');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('[MODEL-016] a programming error is not tried again', async () => {
+    const { binding, calls } = failing([new TypeError('x is not a function')]);
+    const error = (await workersAiProvider(binding, 'm', { sleep: async () => {} })
+      .complete(request)
+      .catch((e: unknown) => e)) as YomoraiError;
+    expect(error.retryable).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+});

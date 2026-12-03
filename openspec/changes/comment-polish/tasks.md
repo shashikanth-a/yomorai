@@ -48,3 +48,8 @@
 - [x] 6.1 The planner visits every known route inside the change's scope (every route for a global change), ranked below routes the import graph reached; only routes outside the scope are listed as `not_affected`; in-scope routes beyond the limit are omitted by the limit (SCEN-014).
 - [x] 6.2 The pipeline joins each scope pattern with every known route it matches (SCEN-014).
 - [x] 6.3 Every surface counts pages skipped as untouched apart from scenarios not fully compared (GH-011, CLASS-007).
+
+## 7. A provider that cannot answer (MODEL-016)
+
+- [x] 7.1 The Workers AI adapter keeps only an error's numeric code and tries a transient refusal again twice with a wait (MODEL-016).
+- [x] 7.2 Classification, intent, visual description and intent link continue without the model on `provider_unavailable`; unassessed differences are an evidence gap with the code (MODEL-016, MODEL-003).

@@ -146,7 +146,18 @@ interface ClassifyResult {
 }
 
 /** CLASS-020: why a linker call was not made or not answered; each is recorded as an evidence gap. */
-const LINK_CALL_FAILURES = new Set(['budget_exhausted', 'unpriced_operation', 'invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused', 'prompt_blocked']);
+const LINK_CALL_FAILURES = new Set([
+  'budget_exhausted',
+  'unpriced_operation',
+  'invalid_model_output',
+  'model_unavailable',
+  'model_output_truncated',
+  'model_refused',
+  'prompt_blocked',
+  'provider_unavailable',
+]);
+/** MODEL-003, MODEL-009, MODEL-016: model failures that leave an advisory step without a model's answer, never fail a review. */
+const ADVISORY_FAILURES = ['invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused', 'provider_unavailable'];
 
 const dec = new TextDecoder();
 const MAX_VISUAL_ITEMS = 8;
@@ -1199,6 +1210,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const reasons = new Map<string, NonNullable<Parameters<typeof decide>[0]['noAssessmentReason']>>();
     let source: { model: string; promptVersion: string } | null = null;
     let unassessed = 0;
+    let providerFailures: { observationIds: string[]; message: string }[] = [];
     // CLASS-014: maintainer-created memory that applies to these observations.
     const memory = await memoryMatches(list);
     // MODEL-012: observations whose outcome the gate fixes whatever a model says are not sent.
@@ -1220,6 +1232,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         for (const p of r.proposals) proposals.set(p.observationId, p);
         for (const [id, reason] of Object.entries(r.failures)) reasons.set(id, reason);
         unassessed = r.failedObservationIds.length;
+        providerFailures = r.providerFailures;
         const last = r.io.at(-1);
         source = last ? { model: last.model, promptVersion: last.promptVersion } : { model: deps.models.reasoning.model, promptVersion: PROMPT_VERSIONS.classify };
       } catch (error) {
@@ -1294,6 +1307,17 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       checkpoint: x.checkpoint,
       reason: 'intent link proposal for ' + x.differences + ' difference(s) not made (' + x.code + '): ' + x.message,
     }));
+    // MODEL-016: differences the provider could not assess are an evidence gap, with the provider's error code.
+    for (const f of providerFailures) {
+      const first = list.find((o) => o.id === f.observationIds[0]) ?? list[0]!;
+      gaps.push({
+        kind: 'model_io',
+        environment: 'preview',
+        scenarioId: first.scenarioId,
+        checkpoint: first.checkpoint,
+        reason: 'AI assessment for ' + f.observationIds.length + ' difference(s) not made (provider_unavailable): ' + f.message,
+      });
+    }
     const linkProposals: IntentLinkProposalRecord[] = linked?.proposals ?? [];
 
     const findings = list.map((observation, i) => {
@@ -1671,7 +1695,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           });
         } catch (error) {
           // MODEL-003: an unusable reply leaves the deterministic record, with its higher uncertainty.
-          if (!(error instanceof YomoraiError) || !['invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused'].includes(error.code)) throw error;
+          if (!(error instanceof YomoraiError) || !ADVISORY_FAILURES.includes(error.code)) throw error;
           note = 'intent was not assessed by a model: ' + error.code;
         }
       }
@@ -1872,7 +1896,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
                 await saveModelIo([r.io], d);
                 described[i] = r.value;
               } catch (error) {
-                if (!(error instanceof YomoraiError) || !['invalid_model_output', 'model_unavailable', 'model_output_truncated', 'model_refused'].includes(error.code)) throw error;
+                if (!(error instanceof YomoraiError) || !ADVISORY_FAILURES.includes(error.code)) throw error;
                 described[i] = error.code;
               }
             }

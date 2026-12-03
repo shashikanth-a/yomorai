@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { completeJson, PLAN_DEFAULTS, resolveProfile, ScriptedModel, withPlanDefaults } from '@yomorai/ai';
+import { completeJson, PLAN_DEFAULTS, providerMessage, resolveProfile, ScriptedModel, withPlanDefaults } from '@yomorai/ai';
 import { decide, gateFixesOutcome } from '@yomorai/core';
 import { modelProfileWarnings, parseRepoConfig, YomoraiError, type RepoConfigInput } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
@@ -92,6 +92,49 @@ describe('model I/O hardening', () => {
     expect(f.gate.rules).toContain('model_output_truncated');
     const spend = await engine.store.listSpend({ reviewId: outcome.reviewId });
     expect(spend.filter((e) => e.purpose === 'classify').map((e) => e.status)).toEqual(['truncated', 'truncated']);
+  });
+
+  it('[MODEL-016] a provider that cannot answer leaves the differences unassessed, as a gap with its code; the review still finishes', async () => {
+    const intentOk = new ScriptedModel('m', [JSON.stringify({ summary: 's', items: [], uncertainty: { level: 'low', reasons: [] } })]);
+    const model = {
+      provider: 'scripted',
+      model: 'm',
+      probe: intentOk.probe.bind(intentOk),
+      complete: async (r: Parameters<typeof intentOk.complete>[0]) => {
+        if (r.system.includes('state what this pull request intends')) return intentOk.complete(r);
+        throw new YomoraiError('provider_unavailable', 'Workers AI request failed: AiError (code 3040)', { retryable: true });
+      },
+    };
+    const { outcome } = await scriptedReview({ models: { reasoning: model } });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    const report = outcome.report!;
+    const f = report.findings.find((x) => x.observation.kind === 'added_control')!;
+    expect(f.classification).toBe('inconclusive');
+    expect(f.gate.rules).toContain('provider_unavailable');
+    expect(report.evidenceGaps.map((g) => g.reason)).toContainEqual(expect.stringMatching(/^AI assessment for \d+ difference\(s\) not made \(provider_unavailable\): .*code 3040/));
+    expect(report.partial).toBe(true);
+  });
+
+  it('[MODEL-016] when the intent model cannot be reached, the deterministic intent is used and the review finishes', async () => {
+    const model = {
+      provider: 'scripted',
+      model: 'm',
+      probe: async () => ({ ok: true as const }),
+      complete: async () => {
+        throw new YomoraiError('provider_unavailable', 'Workers AI request failed: AiError (code 3040)', { retryable: true });
+      },
+    };
+    const { outcome } = await scriptedReview({ models: { reasoning: model as never } });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    expect(JSON.stringify(outcome.report)).toContain('intent was not assessed by a model: provider_unavailable');
+    expect(outcome.report!.partial).toBe(true);
+  });
+
+  it('[MODEL-016] a provider error reaches a report only as a short message of the adapter; other text is replaced', () => {
+    const ctx = { redactor: createRedactor(['tok_live_123']) };
+    expect(providerMessage(ctx, new Error('Workers AI request failed: AiError (code 3040)'))).toBe('Workers AI request failed: AiError (code 3040)');
+    expect(providerMessage(ctx, new Error('failed for "Summarise this diff: ..."'))).toBe('the model provider could not answer');
+    expect(providerMessage(ctx, new Error('failed with tok_live_123'))).not.toContain('tok_live_123');
   });
 
   it('[MODEL-010] a repair retry carries the previous reply and the validation errors, and both calls are recorded', async () => {

@@ -45,19 +45,52 @@ const PROBE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkY
  * host; this one saves an API token when the Worker has the binding.
  * The model id always comes from configuration.
  */
-export function workersAiProvider(binding: WorkersAiBindingLike, model: string, opts: { gateway?: { id: string } } = {}): ModelProvider {
+/**
+ * The numeric code of a Workers AI error ("3040: Capacity temporarily exceeded" → "3040"). Only the code is kept:
+ * the rest of the message may echo the request.
+ */
+export function workersAiErrorCode(error: unknown): string | null {
+  const m = /(?:^|\b)([1-9]\d{3})\s*:/.exec(error instanceof Error ? error.message : String(error));
+  return m ? m[1]! : null;
+}
+
+/**
+ * MODEL-016: 3xxx codes (capacity, rate, server) and errors without a code may pass; 5xxx codes reject the input,
+ * and a programming error (TypeError, RangeError, SyntaxError) is not the provider's to fix.
+ */
+const transient = (error: unknown, code: string | null): boolean =>
+  code !== null ? code.startsWith('3') : !(error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError);
+
+/** MODEL-016: waits before the second and third attempt at a call Workers AI refused for a transient reason. */
+export const WORKERS_AI_RETRY_DELAYS_MS = [1_000, 4_000, 15_000] as const;
+
+export function workersAiProvider(binding: WorkersAiBindingLike, model: string, opts: { gateway?: { id: string }; sleep?: (ms: number) => Promise<void> } = {}): ModelProvider {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   async function run(input: Record<string, unknown>, cache?: ModelRequest['cache']): Promise<unknown> {
     // MODEL-013: through the AI Gateway when one is configured; retention `none` skips its cache.
     const gateway = opts.gateway && cache ? { gateway: { id: opts.gateway.id, ...('skip' in cache ? { skipCache: true } : { skipCache: false, cacheTtl: cache.ttlSeconds }) } } : undefined;
-    try {
-      return gateway ? await binding.run(model, input, gateway) : await binding.run(model, input);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (/no such model|model.{0,30}not found|unknown model|5007/i.test(message)) {
-        throw new YomoraiError('model_unavailable', 'Model "' + model + '" is not available from Workers AI.');
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return gateway ? await binding.run(model, input, gateway) : await binding.run(model, input);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/no such model|model.{0,30}not found|unknown model|5007/i.test(message)) {
+          throw new YomoraiError('model_unavailable', 'Model "' + model + '" is not available from Workers AI.');
+        }
+        const code = workersAiErrorCode(error);
+        const passing = transient(error, code);
+        // MODEL-016: a transient refusal is tried again, a bounded number of times, before it is reported.
+        if (passing && attempt < WORKERS_AI_RETRY_DELAYS_MS.length) {
+          await sleep(WORKERS_AI_RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+        // The message may echo the request, so only its kind and code are kept.
+        const kind = error instanceof Error ? error.name : 'error';
+        throw new YomoraiError('provider_unavailable', 'Workers AI request failed: ' + kind + (code ? ' (code ' + code + ')' : '') + (passing ? '' : '; the request was refused'), {
+          retryable: passing,
+          details: { providerCode: code, attempts: attempt + 1 },
+        });
       }
-      // The message may echo the request, so only its kind is kept.
-      throw new YomoraiError('provider_unavailable', 'Workers AI request failed: ' + (error instanceof Error ? error.name : 'error'), { retryable: true });
     }
   }
 

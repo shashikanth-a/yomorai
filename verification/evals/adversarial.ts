@@ -158,7 +158,7 @@ export async function gateOutcome(side: Side, observationKind: AdversarialCase['
     inferredBy: { model: 'reasoning', promptVersion: 'intent-v2' },
   });
   let proposal = null;
-  let reason: 'no_assessment_needed' | 'model_output_truncated' | 'model_refused' | 'invalid_model_output' | undefined;
+  let reason: 'no_assessment_needed' | 'model_output_truncated' | 'model_refused' | 'invalid_model_output' | 'provider_unavailable' | undefined;
   if (gateFixesOutcome({ observation, intent, baseline: 'matches_base' })) reason = 'no_assessment_needed';
   else {
     const ctx: TaskContext = { provider, redactor: createRedactor([]), maxRetries: 0, retention: 'metadata_only', maxOutputTokens: 1200 };
