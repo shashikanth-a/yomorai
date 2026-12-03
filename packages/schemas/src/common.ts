@@ -1,15 +1,12 @@
 import { z } from 'zod';
+import { ID_PATTERN, ISO_TIME_MESSAGE, ISO_TIME_PATTERN } from './light.ts';
 
 export const Sha = z.string().regex(/^[0-9a-f]{40}$/, 'expected a full 40-character commit SHA');
 export type Sha = z.infer<typeof Sha>;
 
 export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/, 'expected a SHA-256 hex digest');
-export const IsoTime = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/, 'expected an ISO-8601 UTC timestamp');
-export const Id = z
-  .string()
-  .min(1)
-  .max(64)
-  .regex(/^[A-Za-z0-9_.:-]+$/);
+export const IsoTime = z.string().regex(ISO_TIME_PATTERN, ISO_TIME_MESSAGE);
+export const Id = z.string().min(1).max(64).regex(ID_PATTERN);
 
 /** True for an HTTPS origin (http only for localhost), with no path, query or fragment. */
 export function isExactOrigin(v: string): boolean {

@@ -1150,6 +1150,12 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     let prevHash = '';
     let head: { seq: number; hash: string } | undefined;
     let rounds = 0;
+    // Entries the walk cannot reach: numbered below 1 (planted outside the chain). Checked before any result,
+    // so a ledger that is still growing never hides one (AUDIT-008).
+    const outsideChain = async (): Promise<ChainCheck<'entries'> | null> => {
+      const stray = await this.db.all<{ seq: number }>('SELECT seq FROM spend_entries WHERE seq < 1 ORDER BY seq LIMIT 1');
+      return stray[0] ? { ok: false, brokenAtSeq: 1, reason: `an entry numbered ${Number(stray[0].seq)} is outside the chain: inserted` } : null;
+    };
     for (;;) {
       const rows = await this.db.all<{ seq: number; doc: string; prev_hash: string; hash: string; cost_micros: number; review_id: string | null; repository: string; op_id: string }>(
         'SELECT seq, doc, prev_hash, hash, cost_micros, review_id, repository, op_id FROM spend_entries WHERE seq >= ? ORDER BY seq LIMIT ?',
@@ -1183,12 +1189,14 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         if (!head) return { ok: false, brokenAtSeq: expected, reason: 'the spend head is missing: deleted' };
         // Entries appended since the walk passed their place: walk on to the head, a bounded number of times.
         if (Number(head.seq) > expected - 1) {
-          if (++rounds > CHAIN_CATCH_UP_ROUNDS) return stillGrowing(expected - 1, 'spend ledger');
+          if (++rounds > CHAIN_CATCH_UP_ROUNDS) return (await outsideChain()) ?? stillGrowing(expected - 1, 'spend ledger');
           continue;
         }
         break;
       }
     }
+    const stray = await outsideChain();
+    if (stray) return stray;
     if (Number(head.seq) !== expected - 1 || head.hash !== prevHash)
       return { ok: false, brokenAtSeq: Math.max(1, expected - 1), reason: 'the spend head does not match the newest entry: entries were removed or modified' };
     return { ok: true, entries: expected - 1 };

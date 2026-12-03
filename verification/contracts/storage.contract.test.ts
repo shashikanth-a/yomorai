@@ -1005,6 +1005,21 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     expect(result).not.toHaveProperty('growing');
   });
 
+  it('[AUDIT-008, BUDGET-006] an entry planted outside the chain is reported as a break, whether or not the ledger is still being written', async () => {
+    const writer = await migrated();
+    await writer.appendSpend([spendInput()]);
+    // A copy of the first entry numbered 0, outside the chain the walk follows from 1.
+    await raw.run(
+      `INSERT INTO spend_entries (seq, id, review_id, repository, installation_id, op_id, category, stage, model, cost_micros, at, day, month, doc, prev_hash, hash)
+       SELECT 0, 'sp_0', review_id, repository, installation_id, op_id, category, stage, model, cost_micros, at, day, month, doc, prev_hash, hash FROM spend_entries WHERE seq = 1`,
+    );
+    expect(await writer.verifySpend()).toMatchObject({ ok: false, brokenAtSeq: 1, reason: expect.stringMatching(/outside the chain/) });
+    const raced = racedBy('spend_head', () => writer.appendSpend([spendInput({ reviewId: 'rev-busy' })]));
+    const result = await new SqlMetadataStore(raced.driver, { clock }).verifySpend();
+    expect(result).toMatchObject({ ok: false, brokenAtSeq: 1, reason: expect.stringMatching(/outside the chain/) });
+    expect(result).not.toHaveProperty('growing');
+  });
+
   it('[AUDIT-008, BUDGET-006] an entry planted past the head, or the newest entry removed, is still detected', async () => {
     const store = await migrated();
     const written = await store.appendSpend([spendInput(), spendInput(), spendInput()]);

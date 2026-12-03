@@ -3,6 +3,7 @@
   "compilerOptions": {
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "paths": {
+      "@yomorai/schemas/light": ["../../../packages/schemas/src/light.ts"],
       "@yomorai/*": ["../../../packages/*/src/index.ts"]
     }
   },

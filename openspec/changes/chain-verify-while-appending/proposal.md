@@ -12,7 +12,7 @@ The writers are not at fault. An append moves the head and inserts its entries i
 
 The catch-up is bounded at five rounds, so verification always ends. A ledger that is still growing after five rounds is reported as still being written, with the last record verified. This is a third result, distinct from a break. The dashboard shows a quiet note instead of the red banner, the audit page names the record verified so far, and the comment footer and MCP say "still being written". The CLI exits with the incomplete code (3), not the findings code. `GET /api/audit/verify` does not reuse that result for ten minutes.
 
-A still-growing result never hides a record planted outside the chain: that check runs before the walk gives up. The results cross the network as typed data: `ChainCheck`, `ChainStillGrowing` and `AuditVerifyResponse` are schemas, and the dashboard, the CLI and the API's stored result read them through those schemas, so a malformed answer is an error rather than a verdict.
+A still-growing result never hides a record or spend entry planted outside the chain: that check runs before the walk gives up. The results cross the network as typed data: `ChainCheck`, `ChainStillGrowing`, `AuditVerifyResponse` and `SpendView` are schemas, defined once with `zod/mini` in `@yomorai/schemas/light` so the dashboard loads them as a small separate chunk, and the dashboard, the CLI and the API's stored result read them through those schemas, so a malformed answer is an error rather than a verdict.
 
 D1 has no interactive transactions, so a consistent snapshot cannot come from the database. The walk relies only on the writers' atomic head-and-entries transaction, which every backend provides.
 

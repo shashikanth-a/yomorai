@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { AuditVerifyResponse, SpendView } from '@yomorai/schemas';
+import type { AuditVerifyResponse, SpendView } from '@yomorai/schemas/light';
 import type {
   ApiTokenView,
   AuditRecord,
@@ -75,8 +75,14 @@ export const useUsage = (r: string, month: string): UseQueryResult<UsageResponse
   useQuery({ queryKey: keys.usage(r, month), queryFn: ({ signal }) => getJson<UsageResponse>(repoPath(r) + '/usage' + (month ? '?month=' + enc(month) : ''), signal) });
 export const fetchAudit = (r: string, beforeSeq: number | null, signal?: AbortSignal): Promise<AuditRecord[]> =>
   getJson<AuditRecord[]>(repoPath(r) + '/audit?limit=100' + (beforeSeq ? '&beforeSeq=' + beforeSeq : ''), signal);
+/**
+ * Typed boundary: the light schemas (`zod/mini`), loaded on the first read that needs them so the code that
+ * validates does not weigh on the dashboard's first load.
+ */
+const schemas = () => import('@yomorai/schemas/light');
+
 /** AUDIT-005, AUDIT-008: read through its schema, so a malformed answer is an error, never a verdict. */
-export const fetchAuditVerify = (signal?: AbortSignal): Promise<AuditVerifyResponse> => getParsed(AuditVerifyResponse, '/api/audit/verify', signal);
+export const fetchAuditVerify = async (signal?: AbortSignal): Promise<AuditVerifyResponse> => getParsed((await schemas()).AuditVerifyResponse, '/api/audit/verify', signal);
 export const useAuditVerify = (): UseQueryResult<AuditVerifyResponse> => useQuery({ queryKey: keys.auditVerify, queryFn: ({ signal }) => fetchAuditVerify(signal) });
 export const useAuthProfiles = (r: string): UseQueryResult<AuthProfileView[]> =>
   useQuery({ queryKey: keys.authProfiles(r), queryFn: ({ signal }) => getJson<AuthProfileView[]>(repoPath(r) + '/auth-profiles', signal) });
@@ -84,9 +90,9 @@ export const useTokens = (r: string, enabled: boolean): UseQueryResult<ApiTokenV
   useQuery({ queryKey: keys.tokens(r), queryFn: ({ signal }) => getJson<ApiTokenView[]>(repoPath(r) + '/tokens', signal), enabled });
 
 /** BUDGET-008: spend from the ledger, per review and per repository or installation, read through its schema. */
-export const fetchReviewSpend = (id: string, signal?: AbortSignal): Promise<SpendView> => getParsed(SpendView, '/api/reviews/' + enc(id) + '/spend', signal);
-export const fetchSpend = (r: string, period: string, scope: SpendScope, signal?: AbortSignal): Promise<SpendView> =>
-  getParsed(SpendView, repoPath(r) + '/spend?period=' + enc(period) + '&scope=' + scope, signal);
+export const fetchReviewSpend = async (id: string, signal?: AbortSignal): Promise<SpendView> => getParsed((await schemas()).SpendView, '/api/reviews/' + enc(id) + '/spend', signal);
+export const fetchSpend = async (r: string, period: string, scope: SpendScope, signal?: AbortSignal): Promise<SpendView> =>
+  getParsed((await schemas()).SpendView, repoPath(r) + '/spend?period=' + enc(period) + '&scope=' + scope, signal);
 export const useReviewSpend = (id: string, refetchMs: number | false = false): UseQueryResult<SpendView> =>
   useQuery({ queryKey: keys.reviewSpend(id), queryFn: ({ signal }) => fetchReviewSpend(id, signal), refetchInterval: refetchMs });
 export const useSpend = (r: string, period: string, scope: SpendScope): UseQueryResult<SpendView> =>

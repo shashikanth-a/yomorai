@@ -5195,6 +5195,7 @@ requirements:
         ref: "[BUDGET-006]"
     tasks:
       - "1.1"
+      - "1.5"
       - "2.2"
       - "8.1"
   - id: BUDGET-007

@@ -17,7 +17,8 @@
     "noEmit": true,
     "types": ["vite/client", "node"],
     "paths": {
-      "@yomorai/schemas": ["../../packages/schemas/src/index.ts"]
+      "@yomorai/schemas": ["../../packages/schemas/src/index.ts"],
+      "@yomorai/schemas/light": ["../../packages/schemas/src/light.ts"]
     }
   },
   "include": ["src", "vite.config.ts"],

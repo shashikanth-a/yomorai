@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IsoTime, type ApiError, type Permission } from './common.ts';
+import type { ApiError, Permission } from './common.ts';
 import type { RepoConfig } from './config.ts';
 import type { EvidenceGap, EvidenceItem } from './evidence.ts';
 import type { Finding } from './finding.ts';
@@ -231,30 +231,7 @@ export interface UsageResponse {
   limits: RepoConfig['budgets']['limits'];
 }
 
-/**
- * AUDIT-008: a hash chain that kept growing faster than it could be walked. Nothing is known to be wrong: the
- * records through `verifiedThroughSeq` are intact and the newer ones were not checked. Not a chain break.
- */
-export const ChainStillGrowing = z.strictObject({
-  ok: z.literal(false),
-  growing: z.literal(true),
-  verifiedThroughSeq: z.number().int().nonnegative(),
-  reason: z.string(),
-});
-export type ChainStillGrowing = z.infer<typeof ChainStillGrowing>;
-/** A hash chain that does not verify: `brokenAtSeq` is the first position that fails (AUDIT-003, BUDGET-006). */
-export const ChainBroken = z.strictObject({ ok: z.literal(false), brokenAtSeq: z.number().int(), reason: z.string() });
-export type ChainBroken = z.infer<typeof ChainBroken>;
-/** The result of walking a hash chain (AUDIT-003, BUDGET-006, AUDIT-008). */
-export type ChainCheck<Count extends string> = ({ ok: true } & Record<Count, number>) | ChainBroken | ChainStillGrowing;
-/** AUDIT-005: `checkedAt` is when the chain was walked; a result is reused for up to ten minutes. */
-const checkedAt = { checkedAt: IsoTime.optional() };
-export const AuditVerifyResponse = z.union([
-  z.strictObject({ ok: z.literal(true), records: z.number().int().nonnegative(), ...checkedAt }),
-  ChainBroken.extend(checkedAt),
-  ChainStillGrowing.extend(checkedAt),
-]);
-export type AuditVerifyResponse = z.infer<typeof AuditVerifyResponse>;
+// ChainStillGrowing, ChainBroken, ChainCheck and AuditVerifyResponse are defined in light.ts.
 export type { AuditRecord };
 
 export interface AuthProfileView {
