@@ -51,7 +51,7 @@ import {
   summarizeReport,
 } from '@yomorai/schemas';
 import { encryptBlob, profileAad, sha256Hex, toHex } from '@yomorai/security';
-import { blobStatus, evidenceExpiredAt, exportReview, readVerified, type ReviewDocumentReader } from '@yomorai/storage';
+import { blobStatus, evidenceExpiredAt, exportReview, readVerified, reusableEvidence, reviewEvidence, type ReviewDocumentReader } from '@yomorai/storage';
 import { decide } from '@yomorai/testgen';
 import type { ApiHost, Identity, StoredConfig } from './host.ts';
 import { measuredIo, ServerTiming } from './timing.ts';
@@ -779,12 +779,13 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     const { review, access: a } = await reviewAccess(c, READ);
     const finding = (await store.listFindings(review.id)).find((f) => f.id === c.req.param('findingId'));
     if (!finding) throw notFound('This review has no such finding.');
-    const view = async (ids: string[]): Promise<{ views: EvidenceView[]; missing: number }> => {
+    // STORE-010: production evidence may belong to the review whose capture this one reused (STORE-006).
+    const view = async (ids: string[], reused: boolean): Promise<{ views: EvidenceView[]; missing: number }> => {
       const items = await mapLimit(ids, 6, (id) => store.getEvidence(id));
-      const present = items.filter((i): i is EvidenceItem => i !== null && i.reviewId === review.id);
+      const present = items.filter((i): i is EvidenceItem => i !== null && (i.reviewId === review.id || (reused && reusableEvidence(i, review))));
       return { views: await mapLimit(present, 6, evidenceView), missing: ids.length - present.length };
     };
-    const [production, preview] = await Promise.all([view(finding.productionEvidence), view(finding.previewEvidence)]);
+    const [production, preview] = await Promise.all([view(finding.productionEvidence, true), view(finding.previewEvidence, false)]);
     const report = await store.getReport(review.id);
     const detail: FindingDetail = {
       finding,
@@ -800,7 +801,8 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
   app.get('/api/reviews/:id/evidence', async (c) => {
     const { store } = c.var.io;
     const { review } = await reviewAccess(c, READ);
-    const items = await store.listEvidence(review.id);
+    // STORE-010: with the production captures it reused from another review, each checked like its own.
+    const items = await reviewEvidence(store, review);
     return c.json(await mapLimit(items, 6, evidenceView));
   });
 

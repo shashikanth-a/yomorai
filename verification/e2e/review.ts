@@ -48,6 +48,8 @@ export interface VariantReview {
   production: SampleServer;
   preview: SampleServer;
   pr: PullRequestInfo;
+  /** The source tree the review read: the base application with the variant's overlay. */
+  tree: Record<string, string>;
   expected: { findings: { category: string; kind: string; route: string; classification: string }[]; noOtherFindingsAbove?: string };
   close(): Promise<void>;
 }
@@ -137,12 +139,13 @@ export async function reviewVariant(
     source: 'test',
     readyAt: null,
   });
+  const tree = { ...base, ...overlay };
   const outcome = await engine.review({
     pr,
     deployments: { production: deployment('production', production, shaBase), preview: deployment('preview', preview, shaHead) },
-    files: { ...base, ...overlay },
+    files: tree,
     ...(opts.only ? { only: opts.only } : {}),
   });
   const expected = JSON.parse(readFileSync(join(variantsDir, name, 'expected.json'), 'utf8')) as VariantReview['expected'];
-  return { outcome, engine, production, preview, pr, expected, close: async () => void (await Promise.all([engine.close(), production.close(), preview.close()])) };
+  return { outcome, engine, production, preview, pr, tree, expected, close: async () => void (await Promise.all([engine.close(), production.close(), preview.close()])) };
 }
