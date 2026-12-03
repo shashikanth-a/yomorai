@@ -454,6 +454,11 @@ export interface ExecutionRequest {
   capture?: 'full' | 'variance';
   /** BROWSER-015: where screenshots and DOM snapshots go as soon as they are captured. Without it they are returned. */
   sink?: CheckpointSink;
+  /**
+   * BROWSER-017: called once, as soon as the scenario's first navigation has an outcome, with whether it succeeded.
+   * A provider that never calls it is still correct: what waits for it then waits for the whole execution.
+   */
+  onNavigated?: (succeeded: boolean) => void;
   signal?: AbortSignal;
   span?: Span;
 }

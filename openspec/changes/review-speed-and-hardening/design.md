@@ -134,7 +134,7 @@ There is one browser per worker host (locally) or per Browser Run session (on Cl
 Scheduling:
 - `preview(s)` is followed by `production(s, pass 1)` and then `production(s, pass 2)`.
 - Previews of other scenarios fill the free slots.
-- Pass 2 stays after pass 1, so that self-variance still means temporal variance (CLASS-010). Running the two passes in parallel was considered and rejected, because it would measure simultaneous rather than temporal variance.
+- Pass 2 stays after pass 1, so that self-variance still means temporal variance (CLASS-010). Running the two passes in parallel was considered and rejected, because it would measure simultaneous rather than temporal variance. *Revised by comment-polish (BROWSER-017):* pass 2 now starts when pass 1 has finished, or once pass 1 has opened the route and 1 s has passed since it started, whichever comes first, so the captures stay ordered in time while overlapping.
 - Derived scenarios are enqueued when their visit's preview finishes.
 
 Default sizes:

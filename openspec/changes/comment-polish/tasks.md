@@ -85,3 +85,8 @@
 - [x] 12.2 The pipeline generates candidates after the verdict; a failure is recorded on the stage and the review completes; the stored report's count is updated without publishing (TESTGEN-005, TESTGEN-001).
 - [x] 12.3 The Worker runs the stage as its own step after the verdict's, and after the final publication when performance held the verdict back (TESTGEN-005, LIFE-013).
 - [x] 12.4 `Execution.tla` and its model-based conformance cover test generation after the verdict, with two planted defects (TESTGEN-005).
+
+## 13. Production passes overlap (BROWSER-017)
+
+- [x] 13.1 Pass 2 starts when pass 1 has finished, or once pass 1 has opened the route (the browser's `onNavigated`) and 1 s has passed since pass 1's browser execution started, whichever comes first. It waits for pass 1 before deciding whether it is remembered (STORE-006) (BROWSER-017, CLASS-010).
+- [x] 13.2 Preview still precedes production for every scenario: a guarded step can be any step, a navigation included (BROWSER-009, SCEN-008).

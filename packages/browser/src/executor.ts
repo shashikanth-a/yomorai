@@ -419,6 +419,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       let stoppedBefore: number | null = null;
       let completed = true;
       const before = new Set(req.checkpointBefore ?? []);
+      let navigated = false;
 
       for (let i = 0; i < steps.length; i++) {
         if (req.signal?.aborted) throw new YomoraiError('cancelled', 'The execution was cancelled.');
@@ -482,6 +483,15 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
           ...(stepReadiness ? { readiness: stepReadiness } : {}),
         });
         authChallenge ??= await inPage(page, detectChallenge).catch(() => null);
+        if (step.action === 'navigate' && !navigated) {
+          navigated = true;
+          // BROWSER-017: the caller learns whether the route opened without waiting for the rest of the execution.
+          try {
+            req.onNavigated?.(outcome === 'succeeded');
+          } catch {
+            // A failure of the caller's own callback is not the execution's.
+          }
+        }
         if (guardHit) {
           // The page is now in a state production data could not have produced; stop here.
           completed = false;

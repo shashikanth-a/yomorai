@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { encodePng } from '@yomorai/analysis-visual';
 import { ManualClock, SequentialIds, type BrowserProvider, type ExecutionRequest, type ExecutionResult } from '@yomorai/core';
+import { PRODUCTION_PASS_GAP_MS } from '@yomorai/engine';
 import { RepoConfig, type DomNode, type DomSnapshot, type PullRequestInfo, type ReviewReport } from '@yomorai/schemas';
 import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
 
@@ -11,7 +12,7 @@ import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
  *
  *   - at most N executions are in flight, each in its own (scripted) context;
  *   - no production run of a scenario starts before its own preview has finished (SCEN-008), and pass 2
- *     starts only after pass 1 (CLASS-010);
+ *     starts only after pass 1 has finished or at least PRODUCTION_PASS_GAP_MS after pass 1 started (BROWSER-017);
  *   - a scenario derived from a page starts only after its source visit (SCEN-007);
  *   - the report, byte for byte (finding ids, order, evidence ids), is the same with a pool of 1 and a
  *     pool of 6, whatever the completion order.
@@ -72,22 +73,33 @@ interface Trace {
   peak: number;
   violations: string[];
   contexts: number;
+  /** When each execution (scenario:environment:pass) started and finished, in wall-clock milliseconds. */
+  spans?: Map<string, { start: number; end: number | null }>;
 }
+
+/** A timer may fire up to a millisecond early as Date.now() sees it; nothing else is allowed for. */
+const TIMER_SLACK_MS = 2;
 
 /** Every execution finishes after a delay drawn from `delays`, keyed by what it runs, so orders differ between runs. */
 function scriptedBrowser(delays: number[], trace: Trace): BrowserProvider {
   let inFlight = 0;
   const finished = new Set<string>();
   const started = new Set<string>();
+  const spans = (trace.spans ??= new Map());
   const key = (r: ExecutionRequest, pass: number) => r.scenario.id + ':' + r.environment + ':' + pass;
   return {
     name: 'scripted',
     async execute(req: ExecutionRequest): Promise<ExecutionResult> {
       const pass = req.capture === 'variance' ? 2 : started.has(key(req, 1)) && req.environment === 'production' ? 2 : 1;
       if (req.environment === 'production' && !finished.has(req.scenario.id + ':preview:1')) trace.violations.push('production before preview: ' + req.scenario.id);
-      if (pass === 2 && !finished.has(req.scenario.id + ':production:1')) trace.violations.push('pass 2 before pass 1: ' + req.scenario.id);
+      const first = spans.get(req.scenario.id + ':production:1');
+      if (pass === 2 && !finished.has(req.scenario.id + ':production:1') && (!first || Date.now() - first.start < PRODUCTION_PASS_GAP_MS - TIMER_SLACK_MS))
+        trace.violations.push('pass 2 too soon after pass 1: ' + req.scenario.id);
       if (req.scenario.steps.length > 1 && !finished.has(visitOf(req.scenario.route, req.scenario.viewport) + ':preview:1')) trace.violations.push('derived before its visit: ' + req.scenario.id);
       started.add(key(req, pass));
+      spans.set(key(req, pass), { start: Date.now(), end: null });
+      // The scripted page opens at once (BROWSER-017); what it returns follows after the delay.
+      req.onNavigated?.(true);
       inFlight++;
       trace.contexts++;
       trace.peak = Math.max(trace.peak, inFlight);
@@ -143,6 +155,7 @@ function scriptedBrowser(delays: number[], trace: Trace): BrowserProvider {
       } finally {
         inFlight--;
         finished.add(key(req, pass));
+        spans.get(key(req, pass))!.end = Date.now();
       }
     },
     async close() {},
@@ -171,6 +184,7 @@ async function review(
   limits: { maxScenarios: number },
   watch?: (engine: Awaited<ReturnType<typeof createLocalEngine>>) => void,
   browser?: BrowserProvider,
+  shape: { routes: string[]; viewports: string[] } = { routes: ROUTES, viewports: ['desktop-1440', 'mobile-390'] },
 ): Promise<{ report: ReviewReport; trace: Trace }> {
   const trace: Trace = { peak: 0, violations: [], contexts: 0 };
   const config = RepoConfig.parse({
@@ -179,8 +193,8 @@ async function review(
       production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }] },
       preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'static', url: 'https://preview.example.com' }] },
     },
-    routes: { framework: 'none', discover: [], include: ROUTES.map((path) => ({ path, critical: true })) },
-    defaultViewports: ['desktop-1440', 'mobile-390'],
+    routes: { framework: 'none', discover: [], include: shape.routes.map((path) => ({ path, critical: true })) },
+    defaultViewports: shape.viewports,
     budgets: { limits: { maxScenarios: limits.maxScenarios, maxConcurrentExecutions: pool } },
   });
   const engine = await createLocalEngine({
@@ -317,4 +331,96 @@ describe('execution pool', () => {
     expect(firstA).toBeGreaterThanOrEqual(0);
     expect(firstA).toBeLessThan(lastC);
   });
+});
+
+describe('production passes overlap (BROWSER-017)', () => {
+  const ONE = { routes: ['/a'], viewports: ['desktop-1440'] };
+  /** Spans of one scenario's executions, by environment and pass. */
+  const of = (trace: Trace, id: string) => ({
+    preview: trace.spans!.get(id + ':preview:1')!,
+    first: trace.spans!.get(id + ':production:1')!,
+    second: trace.spans!.get(id + ':production:2'),
+  });
+  /** Production cannot open the route: its navigation fails at once, and the execution ends as late as the inner browser decides. */
+  const routeMissingInProduction = (inner: BrowserProvider): BrowserProvider => ({
+    name: 'scripted',
+    async execute(req) {
+      const out = await inner.execute(req.environment === 'production' ? { ...req, onNavigated: () => req.onNavigated?.(false) } : req);
+      if (req.environment !== 'production') return out;
+      const steps = out.steps.steps.map((s, i) => (i === 0 ? { ...s, outcome: 'error' as const, message: 'net::ERR_HTTP_RESPONSE_CODE_FAILURE' } : { ...s, outcome: 'not_run' as const }));
+      return { ...out, steps: { ...out.steps, steps, completed: false } };
+    },
+    close: async () => {},
+  });
+
+  it('[BROWSER-017, CLASS-010, BROWSER-009, SCEN-008] each execution taking 1.5 s: pass 2 starts the gap after pass 1 started and overlaps it, production still waits for its preview (a click included), and the report is byte-identical to the sequential order', async () => {
+    const D = 1500;
+    // The sequential order: one slot and instant executions, so every pass 2 follows its pass 1.
+    const sequential = await review(1, [0], { maxScenarios: 2 }, undefined, undefined, ONE);
+    const trace: Trace = { peak: 0, violations: [], contexts: 0 };
+    const { report } = await review(6, [D], { maxScenarios: 2 }, undefined, scriptedBrowser([D], trace), ONE);
+    expect(trace.violations).toEqual([]);
+    expect(JSON.stringify(report)).toBe(JSON.stringify(sequential.report));
+    const compared = report.scenarios.filter((s) => s.status === 'compared');
+    // The visit, and a scenario derived from its page that clicks or submits (production must wait for its preview).
+    expect(compared.map((s) => s.steps.length > 1)).toEqual(expect.arrayContaining([false, true]));
+    expect(compared.some((s) => s.steps.some((x) => x.action === 'click' || x.action === 'submit' || x.action === 'select'))).toBe(true);
+    for (const s of compared) {
+      const { preview, first, second } = of(trace, s.id);
+      expect(second, s.id).toBeDefined();
+      // SCEN-008: production starts only once its preview has finished.
+      expect(first.start).toBeGreaterThanOrEqual(preview.end!);
+      // CLASS-010: pass 2's captures follow pass 1's start by at least the gap...
+      expect(second!.start - first.start).toBeGreaterThanOrEqual(PRODUCTION_PASS_GAP_MS - TIMER_SLACK_MS);
+      // ...and it no longer waits for pass 1 to finish: two executions of the scenario at once.
+      expect(second!.start).toBeLessThan(first.end!);
+    }
+  }, 30_000);
+
+  it('[BROWSER-017, CLASS-010] a pass 1 shorter than the gap is followed by pass 2 at once, as before: the gap never delays a review', async () => {
+    const trace: Trace = { peak: 0, violations: [], contexts: 0 };
+    const { report } = await review(6, [40], { maxScenarios: 2 }, undefined, scriptedBrowser([40], trace), ONE);
+    expect(trace.violations).toEqual([]);
+    for (const s of report.scenarios.filter((x) => x.status === 'compared')) {
+      const { first, second } = of(trace, s.id);
+      expect(second!.start).toBeGreaterThanOrEqual(first.end!);
+      expect(second!.start - first.end!).toBeLessThan(PRODUCTION_PASS_GAP_MS / 2);
+    }
+  });
+
+  it('[BROWSER-017, SCEN-002] no pass 2 starts beside a pass 1 that could not open the route: the report, cost included, equals the sequential one', async () => {
+    const D = 1500;
+    const sequential = await review(1, [0], { maxScenarios: 2 }, undefined, routeMissingInProduction(scriptedBrowser([0], { peak: 0, violations: [], contexts: 0 })), ONE);
+    const trace: Trace = { peak: 0, violations: [], contexts: 0 };
+    const { report } = await review(6, [D], { maxScenarios: 2 }, undefined, routeMissingInProduction(scriptedBrowser([D], trace)), ONE);
+    expect(trace.violations).toEqual([]);
+    expect(JSON.stringify(report)).toBe(JSON.stringify(sequential.report));
+    const visit = report.scenarios.find((s) => s.steps.length === 1)!;
+    expect(visit.status).toBe('preview_only');
+    // Pass 1 ran well past the gap, and production was tried once.
+    const { first, second } = of(trace, visit.id);
+    expect(first.end! - first.start).toBeGreaterThanOrEqual(D - TIMER_SLACK_MS);
+    expect(second).toBeUndefined();
+  }, 30_000);
+
+  it('[BROWSER-017] a browser that does not report its navigation keeps pass 2 after pass 1', async () => {
+    const D = 1500;
+    const trace: Trace = { peak: 0, violations: [], contexts: 0 };
+    const inner = scriptedBrowser([D], trace);
+    const silent: BrowserProvider = {
+      name: 'scripted',
+      execute: ({ onNavigated: _unreported, ...req }) => inner.execute(req),
+      close: async () => {},
+    };
+    const sequential = await review(1, [0], { maxScenarios: 2 }, undefined, undefined, ONE);
+    const { report } = await review(6, [D], { maxScenarios: 2 }, undefined, silent, ONE);
+    expect(trace.violations).toEqual([]);
+    expect(JSON.stringify(report)).toBe(JSON.stringify(sequential.report));
+    const compared = report.scenarios.filter((s) => s.status === 'compared');
+    expect(compared.length).toBeGreaterThan(0);
+    for (const s of compared) {
+      const { first, second } = of(trace, s.id);
+      expect(second!.start).toBeGreaterThanOrEqual(first.end!);
+    }
+  }, 30_000);
 });
