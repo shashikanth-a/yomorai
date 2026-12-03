@@ -216,6 +216,24 @@ describe.concurrent('golden evaluation of the sample application', () => {
     expect(broken.outcome.report!.testCandidates).toBe(0);
   });
 
+  it('[TESTGEN-005] on a real browser review, the verdict is published before test candidates are generated, and they are stored and counted afterwards', async () => {
+    const r = await reviewVariant('intended-visual', { browser, models: { reasoning: fixtureModel('intended-visual') }, only: { routes: ['/products'] }, tests: true });
+    open.push(r);
+    expect(r.outcome.status, r.outcome.reason).toBe('succeeded');
+    const stored = (await r.engine.store.getReview(r.outcome.reviewId))!;
+    const stage = (name: string) => stored.stages.find((s) => s.stage === name)!;
+    expect(stage('publish').status).toBe('succeeded');
+    expect(stage('generate_tests').status).toBe('succeeded');
+    // The verdict was published before test generation started. (The publish stage itself ends later, when the
+    // visual descriptions are added to the published comment: LIFE-015's second phase.)
+    const verdict = (await r.engine.store.getPart!(r.outcome.reviewId, 'publish', 'verdict'))!.value as { at: string };
+    expect(Date.parse(verdict.at)).toBeLessThanOrEqual(Date.parse(stage('generate_tests').startedAt!));
+    // The candidates exist afterwards, and the stored report counts them without a second publication.
+    const candidates = await r.engine.store.listTestCandidates({ reviewId: r.outcome.reviewId });
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(r.outcome.report!.testCandidates).toBe(candidates.length);
+  });
+
   it('[MODEL-002, CLASS-011] without any model, deterministic failures are still reported and nothing is called intended', async () => {
     const { report } = await review('functional-regression', { models: false });
     expect(report.findings.some((f) => f.observation.kind === 'broken_modal' && f.classification === 'confirmed_regression')).toBe(true);
