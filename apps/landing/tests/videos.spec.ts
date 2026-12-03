@@ -181,17 +181,15 @@ test.describe('videos', () => {
   const fetched = (from: number) => host.requests.slice(from);
   const isDemoFile = (n: string) => n.startsWith('yomorai-demo') && !n.endsWith('.webp');
   const state = (page: Page, sel: string) =>
-    page
-      .locator(sel)
-      .evaluate((v: HTMLVideoElement) => ({
-        paused: v.paused,
-        ended: v.ended,
-        muted: v.muted,
-        src: v.currentSrc,
-        time: v.currentTime,
-        duration: v.duration,
-        state: (v.parentElement as HTMLElement | null)?.dataset.state,
-      }));
+    page.locator(sel).evaluate((v: HTMLVideoElement) => ({
+      paused: v.paused,
+      ended: v.ended,
+      muted: v.muted,
+      src: v.currentSrc,
+      time: v.currentTime,
+      duration: v.duration,
+      state: (v.parentElement as HTMLElement | null)?.dataset.state,
+    }));
 
   test('[LAND-010] without PUBLIC_MEDIA_BASE the page renders no video section', async ({ browser }) => {
     const html = readFileSync(join(tmp, 'without', 'index.html'), 'utf8');

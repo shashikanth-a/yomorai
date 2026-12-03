@@ -238,7 +238,7 @@ From the runs of this repository's workflows up to release 0.0.4:
   requests, on pushes to `main` and nightly.
 - `release.yml` for `v0.0.4` ran the browser end-to-end tests in three shards
   and the release gate, then published the npm package, the Docker image
-  `ghcr.io/shashikanth-a/yomorai:0.0.4` and the MCP Registry entry, and
+  (tagged `0.0.4` on GitHub Container Registry) and the MCP Registry entry, and
   attached the verification report to the release.
 - `nightly.yml` runs the review latency benchmark, the mutation score and the
   model evaluations on recorded replies; their live-model runs are skipped

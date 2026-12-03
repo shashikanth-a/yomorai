@@ -6,6 +6,8 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+## [0.0.5]
+
 - A review that reused another review's production capture (production-baseline cache) lists that capture with its
   own evidence, in the dashboard, the API and the export. Its findings were shown unsupported, and the evidence viewer
   reported an integrity failure, although every stored blob matched its hash. The reused evidence is still checked
@@ -119,7 +121,8 @@ First public release.
 
 Known limitations: [docs/status.md](docs/status.md).
 
-[Unreleased]: https://github.com/shashikanth-a/yomorai/compare/v0.0.4...HEAD
+[Unreleased]: https://github.com/shashikanth-a/yomorai/compare/v0.0.5...HEAD
+[0.0.5]: https://github.com/shashikanth-a/yomorai/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/shashikanth-a/yomorai/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/shashikanth-a/yomorai/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/shashikanth-a/yomorai/compare/v0.0.1...v0.0.2
