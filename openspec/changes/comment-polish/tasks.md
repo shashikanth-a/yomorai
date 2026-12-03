@@ -66,3 +66,8 @@
 - [x] 9.1 Derived link and control scenarios are listed as not run on pages visited only for a global change (SCEN-015).
 - [x] 9.2 A spacing difference on an unchanged box needs changed pixels on it (VISUAL-009).
 - [x] 9.3 A file named with a possessive ("package.json's") is recognised as the file (GH-011).
+
+## 10. Production passes overlap (BROWSER-017)
+
+- [x] 10.1 Pass 2 starts when pass 1 has finished, or once pass 1 has opened the route (the browser's `onNavigated`) and 1 s has passed since pass 1's browser execution started, whichever comes first. It waits for pass 1 before deciding whether it is remembered (STORE-006) (BROWSER-017, CLASS-010).
+- [x] 10.2 Preview still precedes production for every scenario: a guarded step can be any step, a navigation included (BROWSER-009, SCEN-008).

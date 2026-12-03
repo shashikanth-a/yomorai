@@ -176,6 +176,11 @@ export const needsVision = (o: Pick<Observation, 'kind' | 'facts'>): boolean => 
 const EXECUTION_BUDGET_SECONDS = 90;
 /** Evidence one execution may store, for its reservation. */
 const EXECUTION_STORAGE_BYTES = 50_000_000;
+/**
+ * BROWSER-017, CLASS-010: the second production pass starts when the first has finished or this long after
+ * the first started, whichever comes first, so the two captures stay apart in time while overlapping.
+ */
+export const PRODUCTION_PASS_GAP_MS = 1000;
 
 export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunOptions = {}): Promise<ReviewOutcome> {
   const { config, reviewId, target } = input;
@@ -475,7 +480,18 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     scenario: Scenario,
     environment: Environment,
     d: DeploymentsResult,
-    opts: { pass: number; attempt: number; stopBefore: number | null; guardPreview: boolean; key: string; seed: string; signal: AbortSignal; span?: Span },
+    opts: {
+      pass: number;
+      attempt: number;
+      stopBefore: number | null;
+      guardPreview: boolean;
+      key: string;
+      seed: string;
+      signal: AbortSignal;
+      span?: Span;
+      onStart?: () => void;
+      onNavigated?: (succeeded: boolean) => void;
+    },
   ): Promise<ExecOut> {
     const deployment = d[environment];
     const env = config.environments[environment];
@@ -518,6 +534,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     let settled = false;
     try {
       const { result, persisted } = await metered('browser:' + opts.key, environment === 'preview' ? 'execute_preview' : 'execute_production', estimate, async () => {
+        opts.onStart?.();
         const r = await deps.browser.execute({
           executionId,
           environment,
@@ -546,6 +563,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           audits: { axe: wants('accessibility') && opts.pass === 1, focusOrder: wants('accessibility') && opts.pass === 1 },
           ...(opts.pass === 2 ? { capture: 'variance' as const } : {}),
           sink: streaming.sink,
+          ...(opts.onNavigated ? { onNavigated: opts.onNavigated } : {}),
           signal: opts.signal,
           span,
         });
@@ -603,11 +621,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   /*
    * BROWSER-009: one bounded, dependency-driven pool for the review's executions. A scenario's production
    * passes start as soon as its own preview has finished (SCEN-008) while previews of other scenarios fill
-   * the free slots; pass 2 follows pass 1 (CLASS-010); each scenario is compared as soon as its executions
-   * have landed (VISUAL-006). Every finished execution and comparison is recorded as a part of its stage,
-   * so a restarted review repeats only unfinished work (LIFE-008). Results are assembled in plan order,
-   * never in completion order, and identifiers derive from stable keys, so the report does not depend on
-   * how the pool happened to schedule the work.
+   * the free slots; pass 2 starts when pass 1 has finished or a fixed gap after pass 1 started, whichever
+   * comes first (BROWSER-017); each scenario is compared as soon as its executions have landed (VISUAL-006).
+   * Every finished execution and comparison is recorded as a part of its stage, so a restarted review
+   * repeats only unfinished work (LIFE-008). Results are assembled in plan order, never in completion order,
+   * and identifiers derive from stable keys, so the report does not depend on how the pool happened to
+   * schedule the work.
    */
   const pool = new Semaphore(config.budgets.limits.maxConcurrentExecutions ?? deps.concurrency?.executions ?? DEFAULT_EXECUTION_POOL);
   const halted = new AbortController();
@@ -721,26 +740,72 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       // STORE-006: the two passes are reused, or remembered, as a pair: pass 2 is reused only after pass 1
       // was, and remembered only after pass 1 was, so self-variance always compares one capture's passes.
       let pairCached = false;
-      const pass = (n: number) => {
+      /**
+       * `firstReused`: pass 1 was reused, the condition for reusing pass 2. `onStart`: called as the browser
+       * execution starts (not for a reuse). `pairing`: pass 1 itself, for a pass 2 started while pass 1 still
+       * runs: only once pass 1 has been remembered or not may pass 2 decide whether to be remembered, and a pass 2
+       * whose pass 1 failed fails too, so that it is never kept (LIFE-008) without the pass 1 it follows.
+       */
+      const pass = (n: number, o: { firstReused: boolean; onStart?: () => void; onNavigated?: (succeeded: boolean) => void; pairing?: Promise<unknown> }) => {
         const key = execKey(run.scenario, 'production', n);
         return launch('execute_production', key, ctx, async (seed, signal) => {
           // STORE-006: an identical capture of the same production commit may be reused; anything else runs.
-          const cacheKey = n === 1 || pairCached ? await productionCacheKey(run, n, d) : null;
-          const reused = cacheKey && (n === 1 || firstReused) ? await reuseProduction(cacheKey, d, n) : null;
+          let cacheKey = n === 1 || pairCached ? await productionCacheKey(run, n, d) : null;
+          const reused = cacheKey && (n === 1 || o.firstReused) ? await reuseProduction(cacheKey, d, n) : null;
           if (reused) {
             pairCached = true;
             return reused;
           }
-          const out = await execute(run.scenario, 'production', d, { pass: n, attempt: ctx.attempt, stopBefore, guardPreview: false, key, seed, signal, span: ctx.span });
+          const out = await execute(run.scenario, 'production', d, {
+            pass: n,
+            attempt: ctx.attempt,
+            stopBefore,
+            guardPreview: false,
+            key,
+            seed,
+            signal,
+            span: ctx.span,
+            ...(o.onStart ? { onStart: o.onStart } : {}),
+            ...(o.onNavigated ? { onNavigated: o.onNavigated } : {}),
+          });
+          if (o.pairing) {
+            // Pass 1 holds its own slot and needs no other, so waiting for it here cannot deadlock the pool.
+            await o.pairing;
+            cacheKey = pairCached ? await productionCacheKey(run, n, d) : null;
+          }
           if (cacheKey) pairCached = await rememberProduction(cacheKey, run, n, d, out);
           return out;
         });
       };
-      let firstReused = false;
-      const first = await pass(1);
-      firstReused = Boolean(first.ref.reusedFrom);
+      // BROWSER-017, CLASS-010: pass 2 starts when pass 1 has finished, or once pass 1 has opened the route and
+      // PRODUCTION_PASS_GAP_MS have passed since its browser execution started, whichever comes first. Its captures
+      // therefore follow pass 1's in time, at least the gap (or pass 1's whole duration) later, while the rest of
+      // the two passes overlap; and it never runs where pass 1 could not open the route (SCEN-002). A pass 1 that
+      // was reused or restored, or a browser that does not report the navigation, leaves pass 2 after pass 1.
+      let started: () => void = () => {};
+      let navigated: (succeeded: boolean) => void = () => {};
+      const firstStarted = new Promise<'started'>((resolve) => (started = () => resolve('started')));
+      const firstNavigated = new Promise<boolean>((resolve) => (navigated = resolve));
+      const firstPromise = pass(1, { firstReused: false, onStart: () => started(), onNavigated: (ok) => navigated(ok) });
+      const firstSettled = firstPromise.then(
+        () => 'settled' as const,
+        () => 'settled' as const,
+      );
+      let early: Promise<ExecOut> | null = null;
+      if (wants('visual') && (await Promise.race([firstStarted, firstSettled])) === 'started') {
+        const ready = Promise.all([deps.sleep(PRODUCTION_PASS_GAP_MS), firstNavigated]).then(([, ok]) => (ok ? ('ready' as const) : ('not_opened' as const)));
+        if ((await Promise.race([ready, firstSettled])) === 'ready') {
+          early = pass(2, { firstReused: false, pairing: firstPromise });
+          // Awaited below; a failure surfaces there, as a failure of pass 2 in the sequential order would.
+          early.catch(() => {});
+        }
+      }
+      const first = await firstPromise;
+      const firstReused = Boolean(first.ref.reusedFrom);
       let second: RunRef | null = null;
-      if (wants('visual') && !first.ref.navigationFailed) second = (await pass(2)).ref;
+      if (wants('visual') && !first.ref.navigationFailed) second = (await (early ?? pass(2, { firstReused }))).ref;
+      // Not reached while browser and result agree on the navigation; then pass 2 is not used, as if never started.
+      else if (early) await early.catch(() => null);
       const same = equivalence(
         { scenarioId: run.scenario.id, viewport: run.scenario.viewport, browserVersion: first.ref.browserVersion, authenticated: first.ref.authenticated },
         { scenarioId: run.scenario.id, viewport: run.scenario.viewport, browserVersion: run.preview.browserVersion, authenticated: run.preview.authenticated },

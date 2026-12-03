@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 250
+count: 251
 critical: 86
 requirements:
   - id: AUDIT-001
@@ -360,6 +360,7 @@ requirements:
         ref: "[BROWSER-009]"
     tasks:
       - "2.1"
+      - "10.2"
   - id: BROWSER-010
     title: Event-driven readiness
     capability: browser-execution
@@ -506,6 +507,29 @@ requirements:
         ref: "[BROWSER-016]"
     tasks:
       - "9.3"
+  - id: BROWSER-017
+    title: Production passes overlap, a gap apart
+    capability: browser-execution
+    critical: false
+    statement: A scenario's second production pass (CLASS-010) SHALL start when its first pass has finished, or once the first pass has opened the route and one second has passed since its browser execution started, whichever comes first; never before its preview has finished (BROWSER-009, SCEN-008). A second pass started while the first runs SHALL be remembered for reuse only if the first was (STORE-006). The report SHALL not depend on when the second pass started.
+    spec: openspec/changes/comment-polish/specs/browser-execution/spec.md
+    acceptance:
+      - Slow production page
+      - Fast production page
+      - Route missing in production
+      - A browser that does not report its navigation
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-017]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-017]"
+    tasks:
+      - "10.1"
   - id: CLASS-022
     title: A difference is on the page shown
     capability: classification
@@ -1104,6 +1128,7 @@ requirements:
       - "2.4"
       - "3.1"
       - "3.5"
+      - "10.1"
   - id: STORE-007
     title: Report summaries stored with the report
     capability: evidence-storage
@@ -1378,6 +1403,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[CLASS-010]"
     tasks:
+      - "10.1"
       - "14.1"
   - id: CLASS-011
     title: Unexplained differences
@@ -4244,6 +4270,7 @@ requirements:
         where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-008]"
     tasks:
+      - "10.2"
       - "12.3"
   - id: SCEN-009
     title: Test identities and seeded data

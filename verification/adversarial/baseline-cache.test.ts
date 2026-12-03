@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { encodePng } from '@yomorai/analysis-visual';
 import { ManualClock, randomIds, SequentialIds, type BrowserProvider, type ExecutionRequest, type ExecutionResult } from '@yomorai/core';
 import { RepoConfig, type DomSnapshot, type PullRequestInfo, type RepoConfigInput } from '@yomorai/schemas';
-import { reuseBaseline } from '@yomorai/engine';
+import { PRODUCTION_PASS_GAP_MS, reuseBaseline } from '@yomorai/engine';
 import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
 
 /**
@@ -55,17 +55,21 @@ interface World {
   partial: { next: boolean };
   /** Production renders differently from this generation on (new pixels, new evidence bytes). */
   generation: { n: number };
+  /** How long each production execution takes, in wall-clock milliseconds. */
+  slow: { ms: number };
 }
 
 const shot = (seed: number) => encodePng({ width: 8, height: 8, data: new Uint8Array(8 * 8 * 4).fill(seed) });
 
-function scriptedBrowser(w: Pick<World, 'executed' | 'browserVersion' | 'partial' | 'generation'>): BrowserProvider {
+function scriptedBrowser(w: Pick<World, 'executed' | 'browserVersion' | 'partial' | 'generation' | 'slow'>): BrowserProvider {
   return {
     name: 'scripted',
     async execute(req: ExecutionRequest): Promise<ExecutionResult> {
       w.executed.push({ environment: req.environment, scenario: req.scenario.id });
       const partial = req.environment === 'production' && w.partial.next;
       if (partial) w.partial.next = false;
+      req.onNavigated?.(true);
+      if (req.environment === 'production' && w.slow.ms > 0) await new Promise((resolve) => setTimeout(resolve, w.slow.ms));
       return {
         executionId: req.executionId,
         environment: req.environment,
@@ -119,7 +123,7 @@ const configOf = (over: Partial<RepoConfigInput> = {}) =>
 
 async function world(config = configOf(), dataDir?: string, configVersion = 'test'): Promise<World> {
   const clock = new ManualClock(AT);
-  const w = { clock, executed: [], serving: { sha: PROD_A }, browserVersion: { v: '131.0' }, partial: { next: false }, generation: { n: 0 } } as unknown as World;
+  const w = { clock, executed: [], serving: { sha: PROD_A }, browserVersion: { v: '131.0' }, partial: { next: false }, generation: { n: 0 }, slow: { ms: 0 } } as unknown as World;
   w.engine = await createLocalEngine({
     repository: 'acme/shop',
     config,
@@ -260,6 +264,28 @@ describe('production-baseline cache: invalidation (adversarial)', () => {
     w.clock.advance(31 * 60_000);
     expect((await push(w)).production).toBe(2);
   });
+
+  it('[STORE-006, BROWSER-017] passes that overlap are still remembered as a pair, and a re-push reuses both', async () => {
+    const w = await world();
+    // Pass 1 takes longer than the gap after which pass 2 starts, so the two run at the same time.
+    w.slow.ms = PRODUCTION_PASS_GAP_MS + 500;
+    const first = await push(w);
+    expect(first.production).toBe(2);
+    w.slow.ms = 0;
+    const second = await push(w);
+    expect(second.production).toBe(0);
+    expect(second.reused.length).toBe(1);
+  }, 20_000);
+
+  it('[STORE-006, BROWSER-017] a pass 2 that overlapped a partial pass 1 is not remembered on its own', async () => {
+    const w = await world();
+    w.slow.ms = PRODUCTION_PASS_GAP_MS + 500;
+    // Pass 1 starts first, so it is the partial capture; pass 2, started while pass 1 still runs, is complete.
+    w.partial.next = true;
+    await push(w);
+    const rows = await (w.engine.store as unknown as { db: { all<T>(sql: string): Promise<T[]> } }).db.all<{ n: number }>('SELECT COUNT(*) AS n FROM baseline_cache WHERE invalidated_at IS NULL');
+    expect(rows[0]!.n).toBe(0);
+  }, 20_000);
 
   it('[STORE-006] a partial capture is never cached and replaces what the key held', async () => {
     const w = await world();

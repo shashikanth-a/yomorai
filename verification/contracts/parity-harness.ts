@@ -29,7 +29,12 @@ import { R2BlobStore, type R2BucketLike } from '../../packages/adapters-cloudfla
 import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/sqlite.ts';
 import { engineDeps } from '../../apps/worker/src/review-run.ts';
 
-const keyOf = (r: Pick<ExecutionRequest, 'environment' | 'scenario' | 'viewportName'>) => r.environment + '|' + r.scenario.id + '|' + r.viewportName;
+/**
+ * Production's second pass (BROWSER-013's variance capture) is keyed apart from the first: it overlaps the first and
+ * may finish before it (BROWSER-017), so completion order does not tell the two apart.
+ */
+const keyOf = (r: Pick<ExecutionRequest, 'environment' | 'scenario' | 'viewportName' | 'capture'>) =>
+  r.environment + '|' + r.scenario.id + '|' + r.viewportName + (r.capture === 'variance' ? '|variance' : '');
 
 /** Wraps a browser and keeps every result, in order per environment, scenario and viewport. */
 export function recordingProvider(inner: BrowserProvider): BrowserProvider & { recorded: Map<string, ExecutionResult[]> } {
