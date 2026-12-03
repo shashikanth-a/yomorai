@@ -641,6 +641,20 @@ describe('API contract: who may do what', () => {
     expect(second).toEqual({ ok: true, records: first.records + 2, checkedAt: iso(w.clock.now()) });
   });
 
+  it('[AUDIT-005, AUDIT-008] a stored verification is read through its schema: a malformed or still-growing entry is never served, the log is walked again', async () => {
+    await w.settled();
+    const at = iso(w.clock.now());
+    for (const planted of [
+      { ok: true, checkedAt: at },
+      { ok: true, records: 'all', checkedAt: at },
+      { ok: false, growing: true, verifiedThroughSeq: 1, reason: 'kept growing', checkedAt: at },
+    ]) {
+      await w.store.putState('audit:verify', JSON.stringify(planted));
+      const answer = await json<Record<string, unknown>>(await w.call('maint-mia', 'GET', '/api/audit/verify'));
+      expect(answer, JSON.stringify(planted)).toEqual({ ok: true, records: expect.any(Number), checkedAt: at });
+    }
+  });
+
   it('[AUDIT-005] the maintainer check of a verification is bounded: fifty repositories at most, six at a time, stopping at the first that grants it', async () => {
     const names = Array.from({ length: 200 }, (_, i) => 'acme/r' + String(i).padStart(3, '0'));
     let inFlight = 0;
@@ -709,6 +723,101 @@ describe('API contract: evidence', () => {
     const views = await json<EvidenceView[]>(await w.call('reader-rae', 'GET', '/api/reviews/' + w.reviewId + '/evidence'));
     expect(Object.fromEntries(views.map((e) => [e.id, e.status]))).toEqual({ 'ev-1': 'expired', 'ev-prod-1': 'missing' });
     expect((await json<FindingDetail>(await w.call('reader-rae', 'GET', '/api/reviews/' + w.reviewId + '/findings/F-001'))).supported).toBe(false);
+  });
+});
+
+/**
+ * Review B reuses review A's production execution (STORE-006): B's finding cites A's production row, and B
+ * stores only its preview. A also holds a production row of another execution and its own preview.
+ */
+async function withReusedProduction(w: World): Promise<{ reviewB: string; productionSha: string; finding: Finding }> {
+  const { productionSha } = await withResults(w);
+  const a = w.coordinator.getReview(w.reviewId)!;
+  const meta = { repository: REPO, prNumber: 7, commitSha: a.target.headSha, environment: 'production' as const };
+  const dom = await putVerified(w.host.blobs, bytesOf('<html>production</html>'), 'text/html');
+  await w.store.putEvidence(sampleEvidence({ id: 'ev-prod-dom', reviewId: a.id, kind: 'dom_snapshot', contentType: 'text/html', sha256: dom.sha256, bytes: dom.bytes, metadata: meta }));
+  const other = await putVerified(w.host.blobs, bytesOf('other execution'), 'image/png');
+  await w.store.putEvidence(sampleEvidence({ id: 'ev-prod-other', reviewId: a.id, sha256: other.sha256, bytes: other.bytes, metadata: { ...meta, executionId: 'exec-other' } }));
+  const b = w.coordinator.handlePullRequestEvent({ deliveryId: 'd-b', action: 'opened', pr: snapshot(8, 2, 2) }).reviewId!;
+  await w.settled();
+  const target = w.coordinator.getReview(b)!.target;
+  const preview = await putVerified(w.host.blobs, bytesOf('<html>preview b</html>'), 'text/html');
+  await w.store.putEvidence(
+    sampleEvidence({
+      id: 'ev-b-1',
+      reviewId: b,
+      kind: 'dom_snapshot',
+      contentType: 'text/html',
+      sha256: preview.sha256,
+      bytes: preview.bytes,
+      metadata: { repository: REPO, prNumber: 8, commitSha: target.headSha },
+    }),
+  );
+  const finding = sampleFinding({ productionEvidence: ['ev-prod-1'], previewEvidence: ['ev-b-1'] });
+  await w.store.saveFindings(b, [finding]);
+  await w.store.saveReport(sampleReport({ reviewId: b, target, findings: [finding] }));
+  return { reviewB: b, productionSha, finding };
+}
+
+describe('API contract: reused production evidence', () => {
+  it('[STORE-010] a review that reused production lists that execution verified, and its finding is supported and exported', async () => {
+    const { reviewB } = await withReusedProduction(w);
+    const views = await json<EvidenceView[]>(await w.call('reader-rae', 'GET', '/api/reviews/' + reviewB + '/evidence'));
+    expect(Object.fromEntries(views.map((e) => [e.id, [e.reviewId === reviewB ? 'own' : 'reused', e.status]]))).toEqual({
+      'ev-b-1': ['own', 'verified'],
+      'ev-prod-1': ['reused', 'verified'],
+      'ev-prod-dom': ['reused', 'verified'],
+    });
+    const fd = await json<FindingDetail>(await w.call('reader-rae', 'GET', '/api/reviews/' + reviewB + '/findings/F-001'));
+    expect(fd.supported).toBe(true);
+    expect(fd.productionEvidence.map((e) => [e.id, e.status])).toEqual([['ev-prod-1', 'verified']]);
+    const res = await w.call('reader-rae', 'GET', '/api/reviews/' + reviewB + '/export');
+    const manifest = JSON.parse(new TextDecoder().decode(readTar(new Uint8Array(await res.arrayBuffer())).find((e) => e.path === 'manifest.json')!.bytes)) as {
+      files: { evidenceId: string | null; missing?: boolean }[];
+    };
+    const exported = manifest.files.filter((f) => f.evidenceId !== null);
+    expect(exported.map((f) => f.evidenceId).sort()).toEqual(['ev-b-1', 'ev-prod-1', 'ev-prod-dom']);
+    expect(exported.every((f) => !f.missing)).toBe(true);
+    // Review A's own listing is unchanged.
+    const own = await json<EvidenceView[]>(await w.call('reader-rae', 'GET', '/api/reviews/' + w.reviewId + '/evidence'));
+    expect(own.map((e) => e.id).sort()).toEqual(['ev-1', 'ev-prod-1', 'ev-prod-dom', 'ev-prod-other']);
+  });
+
+  it('[STORE-010] a tampered or missing reused blob is reported as such, and the finding is unsupported', async () => {
+    const { reviewB, productionSha } = await withReusedProduction(w);
+    w.objects.set(productionSha, { bytes: bytesOf('replaced'), contentType: 'image/png' });
+    const views = await json<EvidenceView[]>(await w.call('reader-rae', 'GET', '/api/reviews/' + reviewB + '/evidence'));
+    expect(views.find((e) => e.id === 'ev-prod-1')!.status).toBe('integrity_failed');
+    const fd = await json<FindingDetail>(await w.call('reader-rae', 'GET', '/api/reviews/' + reviewB + '/findings/F-001'));
+    expect(fd.supported).toBe(false);
+    expect(fd.productionEvidence[0]!.status).toBe('integrity_failed');
+    w.objects.delete(productionSha);
+    const gone = await json<EvidenceView[]>(await w.call('reader-rae', 'GET', '/api/reviews/' + reviewB + '/evidence'));
+    expect(gone.find((e) => e.id === 'ev-prod-1')!.status).toBe('missing');
+    expect((await json<FindingDetail>(await w.call('reader-rae', 'GET', '/api/reviews/' + reviewB + '/findings/F-001'))).supported).toBe(false);
+  });
+
+  it("[STORE-010] another repository's evidence, another review's preview, and reused production cited as preview are not counted", async () => {
+    const { reviewB } = await withReusedProduction(w);
+    const foreign = await putVerified(w.host.blobs, bytesOf('elsewhere'), 'image/png');
+    await w.store.putEvidence(sampleEvidence({ id: 'ev-hidden', reviewId: 'rev-hidden', sha256: foreign.sha256, bytes: foreign.bytes, metadata: { repository: HIDDEN, environment: 'production' } }));
+    const cases: [string[], string[]][] = [
+      [['ev-hidden'], ['ev-b-1']],
+      [['ev-prod-1'], ['ev-1']],
+      [['ev-1'], ['ev-b-1']],
+      [['ev-prod-1'], ['ev-prod-dom']],
+    ];
+    for (const [production, preview] of cases) {
+      await w.store.saveFindings(reviewB, [sampleFinding({ productionEvidence: production, previewEvidence: preview })]);
+      const views = await json<EvidenceView[]>(await w.call('reader-rae', 'GET', '/api/reviews/' + reviewB + '/evidence'));
+      expect(views.map((e) => e.id)).not.toContain('ev-hidden');
+      expect(views.map((e) => e.id)).not.toContain('ev-1');
+      const fd = await json<FindingDetail>(await w.call('reader-rae', 'GET', '/api/reviews/' + reviewB + '/findings/F-001'));
+      expect(fd.supported).toBe(false);
+      expect([...fd.productionEvidence, ...fd.previewEvidence].map((e) => e.id)).not.toContain('ev-hidden');
+      expect(fd.previewEvidence.map((e) => e.id)).toEqual(preview.filter((id) => id === 'ev-b-1'));
+      expect(fd.productionEvidence.map((e) => e.id)).not.toContain('ev-1');
+    }
   });
 });
 

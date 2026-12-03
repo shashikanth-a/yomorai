@@ -10,6 +10,7 @@ import { FakeGitHub } from '@yomorai/github';
 import { publisher, renderCheck, renderComment, renderHtml, renderPendingCheck, renderText } from '@yomorai/reporting';
 import { ReviewReport } from '@yomorai/schemas';
 import { activeMarkup, BASE_SHA, HEAD_SHA, sampleFinding, sampleReport, sampleScenario, withoutCode } from '../../packages/reporting/src/testing.ts';
+import { spendText } from '../../apps/cli/src/render.ts';
 
 const DASHBOARD = 'https://yomorai.example.com';
 const REPO = 'acme/shop';
@@ -230,5 +231,15 @@ describe('cost footer', () => {
     expect(body).toContain('Estimated cost $0.0123 (model $0.0100, browser $0.0023) at price table 2026-12-01.1 (2026-12-01)');
     expect(body).toContain("the provider's billing is authoritative");
     expect(activeMarkup(renderComment(sampleReport(), { spend }))).toEqual(activeMarkup(renderComment(sampleReport())));
+  });
+  it('[AUDIT-008, BUDGET-008] totals checked while a review was still writing them read as still being written, not as unverifiable', () => {
+    const footer = (v: typeof spend & { stillWriting?: true }) => renderComment(sampleReport(), { spend: v }).replace(/\\(.)/g, '$1');
+    expect(footer({ ...spend, verified: false, stillWriting: true })).toContain(', still being written.');
+    expect(footer({ ...spend, verified: false, stillWriting: true })).not.toContain('unverified');
+    expect(footer({ ...spend, verified: false })).toContain(', unverified.');
+    const cli = (v: typeof spend & { stillWriting?: true }) => spendText(v);
+    expect(cli({ ...spend, verified: false, stillWriting: true })).toContain('still being written');
+    expect(cli({ ...spend, verified: false, stillWriting: true })).not.toContain('cannot be trusted');
+    expect(cli({ ...spend, verified: false })).toContain('cannot be trusted');
   });
 });

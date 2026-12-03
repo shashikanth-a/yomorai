@@ -4,6 +4,7 @@ import { sha256Hex } from '@yomorai/security';
 import { readVerified } from './blobs.ts';
 import type { ReviewDocumentReader } from './metadata-store.ts';
 import { evidenceExpiredAt } from './retention.ts';
+import { reviewEvidence } from './review-evidence.ts';
 
 /* ---------------------------------------------------------------- tar */
 
@@ -156,7 +157,8 @@ export async function exportReview(opts: ExportReviewOptions): Promise<Uint8Arra
   }
 
   const written = new Set<string>();
-  for (const item of await store.listEvidence(reviewId)) {
+  // STORE-010: the production captures reused from another review are part of what the findings rest on.
+  for (const item of await reviewEvidence(store, review, findings)) {
     const path = `evidence/${item.sha256}.${extensionFor(item.contentType)}`;
     const entry: ExportManifestEntry = { path, sha256: item.sha256, bytes: item.bytes, kind: item.kind, evidenceId: item.id };
     const expiredAt = evidenceExpiredAt(item);

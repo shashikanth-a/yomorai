@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "paths": {
+      "@yomorai/schemas/light": ["../../../../packages/schemas/src/light.ts"],
       "@yomorai/*": ["../../../../packages/*/src/index.ts"]
     }
   },

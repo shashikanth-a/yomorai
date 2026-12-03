@@ -124,7 +124,18 @@ export function SkeletonRows({ rows = 6, label = 'Loading' }: { rows?: number; l
 export function ErrorPanel({ error, retry, title }: { error: unknown; retry?: () => void; title?: string }) {
   const failure = isApiFailure(error) ? error : null;
   const heading =
-    title ?? (failure?.forbidden ? 'You are not authorised to see this' : failure?.notFound ? 'Not found' : failure?.status === 0 ? 'The server could not be reached' : 'This could not be loaded');
+    title ??
+    (failure?.forbidden
+      ? 'You are not authorised to see this'
+      : failure?.notFound
+        ? 'Not found'
+        : failure?.unreadable
+          ? 'The server sent something the dashboard cannot read'
+          : failure?.loadFailed
+            ? 'Part of the dashboard could not load'
+            : failure?.status === 0
+              ? 'The server could not be reached'
+              : 'This could not be loaded');
   return (
     <div className="state-panel" role="alert">
       <h2>{heading}</h2>

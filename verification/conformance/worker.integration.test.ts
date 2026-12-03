@@ -1609,7 +1609,7 @@ describe('worker: operator self-test review', () => {
     ]);
   });
 
-  it('[DEPLOYOPS-002, LIFE-013] a self-test review is approved, started with its prepared input, runs without GitHub, and reports its stages, findings and spend', async () => {
+  it('[DEPLOYOPS-002, LIFE-013, AUDIT-008] a self-test review is approved, started with its prepared input, runs without GitHub, and reports its stages, findings and spend, still being written or not', async () => {
     const t = selfTestWorld();
     const parsed = parseSelfTestRequest(body());
     if (!parsed.ok) throw new Error(parsed.message);
@@ -1654,6 +1654,21 @@ describe('worker: operator self-test review', () => {
     expect((status.stages as { stage: string; ms: number | null }[]).find((s) => s.stage === 'execute_preview')!.ms).toEqual(expect.any(Number));
     expect((status.operations as { category: string }[]).some((o) => o.category === 'browser')).toBe(true);
     expect((status.spend as { totalMicros: number }).totalMicros).toBeGreaterThan(0);
+    expect(status.spend).toMatchObject({ verified: true });
+    expect(status.spend).not.toHaveProperty('stillWriting');
+    // AUDIT-008: a ledger another review is still appending to is reported as such, not as a failed check.
+    const s = w.store;
+    const growing = { ok: false as const, growing: true as const, verifiedThroughSeq: 3, reason: 'the spend ledger kept growing while it was verified' };
+    const busy = {
+      getReview: (id: string) => s.getReview(id),
+      getReport: (id: string) => s.getReport(id),
+      listSpend: (q: Parameters<typeof s.listSpend>[0]) => s.listSpend(q),
+      spendSummary: (q: Parameters<typeof s.spendSummary>[0]) => s.spendSummary(q),
+      getPart: (...a: Parameters<typeof s.getPart>) => s.getPart(...a),
+      verifySpend: async () => growing,
+    };
+    const writing = (await selfTestReviewStatus({ store: busy, agent: () => agent }, started.reviewId))!;
+    expect(writing.spend).toMatchObject({ verified: false, stillWriting: true });
     const audit = (await w.audit()).filter((a) => a.target.repository === SELFTEST_OWNER + '/sample').map((a) => a.action);
     expect(audit).toEqual(expect.arrayContaining(['approval_granted', 'execution_started']));
   });

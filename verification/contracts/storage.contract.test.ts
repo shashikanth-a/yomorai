@@ -10,10 +10,11 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readSpendView, type BlobStore } from '@yomorai/core';
 import { RepoConfig, YomoraiError, type AuditInput } from '@yomorai/schemas';
-import { sha256Hex } from '@yomorai/security';
+import { canonicalJson, sha256Hex } from '@yomorai/security';
 import {
   assertSchemaCurrent,
   blobStatus,
+  CHAIN_CATCH_UP_ROUNDS,
   deleteBlobs,
   EXPECTED_SCHEMA_VERSION,
   evidenceExpiredAt,
@@ -30,6 +31,7 @@ import {
   type MemoryBlobObject,
   type Migration,
   type SqlDriver,
+  type SqlValue,
 } from '@yomorai/storage';
 import { d1Driver, type D1DatabaseLike, type D1PreparedStatementLike, type D1ResultLike } from '../../packages/adapters-cloudflare/src/storage/d1.ts';
 import { R2BlobStore, type R2BucketLike, type R2ObjectLike, type R2PutOptionsLike } from '../../packages/adapters-cloudflare/src/storage/r2.ts';
@@ -777,6 +779,23 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     expect(result.ok === false && result.reason).toMatch(/deleted/);
   });
 
+  it('[AUDIT-008, AUDIT-003] verifying while records are appended never reports an intact log as broken', async () => {
+    const store = await seedAudit(1);
+    const other = new SqlMetadataStore(raw, { clock });
+    let writing = true;
+    const writers = (async () => {
+      for (let i = 0; i < 60; i++) await Promise.all([store.appendAudit(auditInput({ reason: `a${i}` })), other.appendAudit(auditInput({ reason: `b${i}` }))]);
+      writing = false;
+    })();
+    const results: Awaited<ReturnType<SqlMetadataStore['verifyAudit']>>[] = [];
+    while (writing) results.push(await other.verifyAudit());
+    await writers;
+    expect(results.length).toBeGreaterThan(1);
+    // A walk may give up on a head that keeps moving (still being written), but never reports a break.
+    expect(results.filter((r) => !r.ok && !('growing' in r))).toEqual([]);
+    expect(await store.verifyAudit()).toEqual({ ok: true, records: 1 + 60 * 2 });
+  });
+
   it('[AUDIT-003] deleting the newest records is detected as well', async () => {
     await seedAudit(4);
     await dropAuditGuards();
@@ -891,6 +910,133 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     await raw.run('DROP TRIGGER spend_no_update');
     await raw.run('UPDATE spend_entries SET cost_micros = 0 WHERE seq = 1');
     expect(await store.verifySpend()).toMatchObject({ ok: false, brokenAtSeq: 1 });
+  });
+
+  it('[AUDIT-008, BUDGET-006] verifying while entries are appended never reports an intact ledger as broken', async () => {
+    const store = await migrated();
+    const other = new SqlMetadataStore(raw, { clock });
+    await store.appendSpend([spendInput()]);
+    let writing = true;
+    const writers = (async () => {
+      for (let i = 0; i < 60; i++) {
+        await Promise.all([store.appendSpend([spendInput({ reviewId: `rev-a${i}` }), spendInput({ reviewId: `rev-a${i}` })]), other.appendSpend([spendInput({ reviewId: `rev-b${i}` })])]);
+      }
+      writing = false;
+    })();
+    const results: Awaited<ReturnType<SqlMetadataStore['verifySpend']>>[] = [];
+    while (writing) results.push(await other.verifySpend());
+    await writers;
+    expect(results.length).toBeGreaterThan(1);
+    // A walk may give up on a head that keeps moving (still being written), but never reports a break.
+    expect(results.filter((r) => !r.ok && !('growing' in r))).toEqual([]);
+    expect(await store.verifySpend()).toEqual({ ok: true, entries: 1 + 60 * 3 });
+  });
+
+  /**
+   * A driver on the same database whose every read of `table` first lets `writer` append: a writer faster than
+   * any walk of the chain. It stops after 50 appends only so that an unbounded walk fails this test instead of
+   * hanging it.
+   */
+  const racedBy = (table: string, writer: () => Promise<unknown>): { driver: SqlDriver; headReads: () => number } => {
+    let reads = 0;
+    const db = raw;
+    return {
+      headReads: () => reads,
+      driver: {
+        run: (sql, params) => db.run(sql, params),
+        batch: (statements) => db.batch(statements),
+        async all<T>(sql: string, params?: readonly SqlValue[]): Promise<T[]> {
+          if (sql.includes('FROM ' + table)) {
+            if (++reads <= 50) await writer();
+          }
+          return db.all<T>(sql, params);
+        },
+      },
+    };
+  };
+
+  it('[AUDIT-008, BUDGET-006] a ledger that never stops growing is reported as still being written, within a bounded walk, not as broken', async () => {
+    const writer = await migrated();
+    await writer.appendSpend([spendInput()]);
+    const raced = racedBy('spend_head', () => writer.appendSpend([spendInput({ reviewId: 'rev-busy' })]));
+    const checker = new SqlMetadataStore(raced.driver, { clock });
+    const result = await checker.verifySpend();
+    expect(result).toMatchObject({ ok: false, growing: true, reason: expect.stringMatching(/kept growing/) });
+    expect(result).not.toHaveProperty('brokenAtSeq');
+    expect(raced.headReads()).toBe(CHAIN_CATCH_UP_ROUNDS + 1);
+    // Everything it walked is intact and named as such; the dashboard says "still being written", not red.
+    expect('verifiedThroughSeq' in result && result.verifiedThroughSeq).toBe(1 + CHAIN_CATCH_UP_ROUNDS);
+    const view = await readSpendView(checker, { kind: 'review', id: 'rev-1', period: null });
+    expect(view).toMatchObject({ verified: false, stillWriting: true });
+    // Once the writer stops, the same ledger verifies.
+    expect(await writer.verifySpend()).toMatchObject({ ok: true });
+  });
+
+  it('[AUDIT-008, AUDIT-003] an audit log that never stops growing is reported as still being written, within a bounded walk', async () => {
+    const writer = await seedAudit(1);
+    let n = 0;
+    const raced = racedBy('audit_head', () => writer.appendAudit(auditInput({ reason: `busy ${n++}` })));
+    const result = await new SqlMetadataStore(raced.driver, { clock }).verifyAudit();
+    expect(result).toMatchObject({ ok: false, growing: true, verifiedThroughSeq: 1 + CHAIN_CATCH_UP_ROUNDS });
+    expect(raced.headReads()).toBe(CHAIN_CATCH_UP_ROUNDS + 1);
+    expect(await writer.verifyAudit()).toMatchObject({ ok: true });
+  });
+
+  it('[AUDIT-008, AUDIT-003] a record planted outside the chain is reported as a break even while the log is still being written', async () => {
+    const writer = await seedAudit(1);
+    const first = (await raw.all<Record<string, unknown>>('SELECT * FROM audit_log WHERE seq = 1'))[0]!;
+    await raw.run('INSERT INTO audit_log (seq, ts, actor_type, actor_id, action, repository, target_json, outcome, reason, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)', [
+      0,
+      first.ts,
+      'user',
+      'mallory',
+      'approval_granted',
+      first.repository,
+      first.target_json,
+      'success',
+      'planted',
+      '',
+      first.hash,
+    ] as never);
+    let n = 0;
+    const raced = racedBy('audit_head', () => writer.appendAudit(auditInput({ reason: `busy ${n++}` })));
+    const result = await new SqlMetadataStore(raced.driver, { clock }).verifyAudit();
+    expect(result).toMatchObject({ ok: false, brokenAtSeq: 1, reason: expect.stringMatching(/outside the chain/) });
+    expect(result).not.toHaveProperty('growing');
+  });
+
+  it('[AUDIT-008, BUDGET-006] an entry planted outside the chain is reported as a break, whether or not the ledger is still being written', async () => {
+    const writer = await migrated();
+    await writer.appendSpend([spendInput()]);
+    // A copy of the first entry numbered 0, outside the chain the walk follows from 1.
+    await raw.run(
+      `INSERT INTO spend_entries (seq, id, review_id, repository, installation_id, op_id, category, stage, model, cost_micros, at, day, month, doc, prev_hash, hash)
+       SELECT 0, 'sp_0', review_id, repository, installation_id, op_id, category, stage, model, cost_micros, at, day, month, doc, prev_hash, hash FROM spend_entries WHERE seq = 1`,
+    );
+    expect(await writer.verifySpend()).toMatchObject({ ok: false, brokenAtSeq: 1, reason: expect.stringMatching(/outside the chain/) });
+    const raced = racedBy('spend_head', () => writer.appendSpend([spendInput({ reviewId: 'rev-busy' })]));
+    const result = await new SqlMetadataStore(raced.driver, { clock }).verifySpend();
+    expect(result).toMatchObject({ ok: false, brokenAtSeq: 1, reason: expect.stringMatching(/outside the chain/) });
+    expect(result).not.toHaveProperty('growing');
+  });
+
+  it('[AUDIT-008, BUDGET-006] an entry planted past the head, or the newest entry removed, is still detected', async () => {
+    const store = await migrated();
+    const written = await store.appendSpend([spendInput(), spendInput(), spendInput()]);
+    // A copy of the newest entry, renumbered and linked to it, written without moving the head.
+    const last = written.at(-1)!;
+    const { hash: _h, ...body } = { ...last, seq: 4, id: 'sp_4', prevHash: last.hash };
+    const planted = { ...body, hash: await sha256Hex(body.prevHash + canonicalJson(body)) };
+    await raw.run(
+      `INSERT INTO spend_entries (seq, id, review_id, repository, installation_id, op_id, category, stage, model, cost_micros, at, day, month, doc, prev_hash, hash)
+       SELECT 4, 'sp_4', review_id, repository, installation_id, op_id, category, stage, model, cost_micros, at, day, month, ?, ?, ? FROM spend_entries WHERE seq = 3`,
+      [JSON.stringify(planted), planted.prevHash, planted.hash],
+    );
+    expect(await store.verifySpend()).toMatchObject({ ok: false, reason: expect.stringMatching(/head/) });
+    await raw.run('DROP TRIGGER spend_no_delete');
+    // Removing it again, and the newest real entry with it, leaves the head pointing past the ledger.
+    await raw.run('DELETE FROM spend_entries WHERE seq >= 3');
+    expect(await store.verifySpend()).toMatchObject({ ok: false, brokenAtSeq: 3, reason: expect.stringMatching(/deleted/) });
   });
 
   it('[CLASS-014] memory entries and noise candidates are stored per repository, and expired or removed entries are not active', async () => {

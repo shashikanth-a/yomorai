@@ -37,6 +37,10 @@ export function Audit() {
               <span>
                 <span aria-hidden="true">✓ </span>Hash chain verified to record <span className="mono">{v.records}</span>
               </span>
+            ) : v && 'growing' in v ? (
+              <span>
+                Hash chain verified to record <span className="mono">{v.verifiedThroughSeq}</span>; newer records were still being written, so verify again once the log is quiet
+              </span>
             ) : v ? (
               <span className="tone-signal">
                 <span aria-hidden="true">✕ </span>Hash chain broken at record <span className="mono">{v.brokenAtSeq}</span>: {v.reason}

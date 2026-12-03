@@ -39,7 +39,7 @@ export interface BackendManifest {
   control: string;
   /** What was seeded beyond the reviews themselves (CLASS-014 memory, BUDGET-008 spend). */
   seeded: Seeded;
-  backends: Record<'functional' | 'a11y' | 'visual' | 'tests' | 'empty' | 'live' | 'local', BackendInfo>;
+  backends: Record<'functional' | 'a11y' | 'visual' | 'tests' | 'empty' | 'live' | 'local' | 'reused', BackendInfo>;
 }
 
 interface Running {
@@ -54,6 +54,43 @@ async function reviewed(variant: string, route: string, config: Partial<RepoConf
   const server = await startLocalServer({ engine: r.engine, staticDir, port: 0, resolvePullRequest: async (n) => (n === r.pr.number ? r.pr : null) });
   return {
     info: { url: server.url, token: server.token, repository: r.pr.repository, reviewId: r.outcome.reviewId, prNumber: r.pr.number },
+    engine: r.engine,
+    server,
+    close: async () => {
+      await server.close();
+      await r.close();
+    },
+  };
+}
+
+/**
+ * STORE-006, STORE-010: a pull request pushed twice while production stays at one commit. The second review
+ * reuses the first one's production capture and runs only the preview; this backend shows the second.
+ */
+async function reusedBaseline(variant: string, route: string): Promise<Running> {
+  const r = await reviewVariant(variant, { models: { reasoning: fixtureModel(variant) }, only: { routes: [route] } });
+  const pr: PullRequestInfo = { ...r.pr, headSha: 'd'.repeat(40) };
+  const deployment = (environment: 'production' | 'preview', url: string, sha: string) => ({
+    environment,
+    url,
+    provider: 'static',
+    deploymentId: environment + '-' + variant,
+    sha,
+    source: 'test',
+    readyAt: null,
+  });
+  const second = await r.engine.review({
+    pr,
+    deployments: { production: deployment('production', r.production.url, SHA_BASE), preview: deployment('preview', r.preview.url, SHA_HEAD) },
+    files: r.tree,
+    only: { routes: [route] },
+  });
+  if (second.status !== 'succeeded') throw new Error('the second review did not finish: ' + second.reason);
+  const reused = second.report!.scenarios.some((s) => s.notes.some((n) => n.includes('production reused from review ' + r.outcome.reviewId)));
+  if (!reused) throw new Error("the second review did not reuse the first one's production capture");
+  const server = await startLocalServer({ engine: r.engine, staticDir, port: 0, resolvePullRequest: async (n) => (n === pr.number ? pr : null) });
+  return {
+    info: { url: server.url, token: server.token, repository: pr.repository, reviewId: second.reviewId, prNumber: pr.number },
     engine: r.engine,
     server,
     close: async () => {
@@ -323,7 +360,7 @@ type BlobMap = Map<string, { bytes: Uint8Array; contentType: string }>;
 const blobsOf = (engine: LocalEngine): BlobMap => (engine.deps.blobs as unknown as { objects: BlobMap }).objects;
 
 async function main(): Promise<void> {
-  const [functional, a11y, visual, tests, none, running, named] = await Promise.all([
+  const [functional, a11y, visual, tests, none, running, named, reused] = await Promise.all([
     reviewed('functional-regression', '/products'),
     reviewed('a11y-regression', '/products'),
     reviewed('visual-regression', '/checkout'),
@@ -332,10 +369,11 @@ async function main(): Promise<void> {
     empty(),
     live('visual-regression', '/checkout'),
     local(),
+    reusedBaseline('functional-regression', '/products'),
   ]);
   await lowerBudget(a11y);
   const seeded: Seeded = { ...(await seedMemory(visual, running)), spend: await seedSpend(visual) };
-  const all = { functional, a11y, visual, tests, empty: none, live: running, local: named };
+  const all = { functional, a11y, visual, tests, empty: none, live: running, local: named, reused };
   const saved = new Map<string, Uint8Array>();
 
   // Test control: corrupt or restore the stored bytes of one evidence item (STORE-002).
@@ -390,7 +428,7 @@ async function main(): Promise<void> {
   const manifest: BackendManifest = {
     control: 'http://127.0.0.1:' + (control.address() as AddressInfo).port,
     seeded,
-    backends: { functional: functional.info, a11y: a11y.info, visual: visual.info, tests: tests.info, empty: none.info, live: running.info, local: named.info },
+    backends: { functional: functional.info, a11y: a11y.info, visual: visual.info, tests: tests.info, empty: none.info, live: running.info, local: named.info, reused: reused.info },
   };
   process.stdout.write(JSON.stringify(manifest) + '\n');
 

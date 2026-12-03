@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Id, IsoTime } from './common.ts';
+import { SPEND_STATUSES, SpendTokens } from './light.ts';
 
 /* ------------------------------------------------------------ spend ledger */
 
@@ -8,7 +9,7 @@ export const SpendCategory = z.enum(['model', 'browser', 'performance_runner', '
 export type SpendCategory = z.infer<typeof SpendCategory>;
 
 /** BUDGET-006: how a metered operation ended. */
-export const SpendStatus = z.enum(['ok', 'truncated', 'refused', 'error', 'retried']);
+export const SpendStatus = z.enum(SPEND_STATUSES);
 export type SpendStatus = z.infer<typeof SpendStatus>;
 
 /** The call profile a model call used (MODEL-014), recorded on its ledger entry and its I/O record. */
@@ -45,7 +46,7 @@ export const SpendEntry = z.strictObject({
   model: z.string().nullable(),
   effort: z.string().nullable(),
   /** Provider-reported tokens (MODEL-014); null for operations that are not model calls. */
-  tokens: z.strictObject({ input: z.number().int().min(0), cachedInput: z.number().int().min(0), output: z.number().int().min(0), reasoning: z.number().int().min(0) }).nullable(),
+  tokens: z.nullable(SpendTokens),
   /** Metered quantity of a non-model operation: browser or runner milliseconds, stored bytes. */
   quantity: z.strictObject({ unit: z.enum(['ms', 'bytes']), amount: z.number().int().min(0) }).nullable(),
   latencyMs: z.number().int().min(0).nullable(),
@@ -65,45 +66,7 @@ export type SpendEntryInput = Omit<SpendEntry, 'seq' | 'id' | 'at' | 'prevHash' 
 /** BUDGET-008: every spend view carries this notice and the price table's date. */
 export const SPEND_NOTICE = "Estimated cost at the dated price table; the provider's billing is authoritative.";
 
-export const SpendTotals = z.strictObject({
-  totalMicros: z.number().int(),
-  byCategory: z.record(z.string(), z.number().int()),
-  byModel: z.record(z.string(), z.number().int()),
-  byStage: z.record(z.string(), z.number().int()),
-  entries: z.number().int(),
-});
-export type SpendTotals = z.infer<typeof SpendTotals>;
-
-export const SpendView = z.strictObject({
-  scope: z.strictObject({ kind: z.enum(['review', 'repository', 'installation']), id: z.string(), period: z.string().nullable() }),
-  totals: SpendTotals,
-  /** By day (YYYY-MM-DD) and by month (YYYY-MM), for repository and installation views. */
-  byDay: z.record(z.string(), z.number().int()).default({}),
-  byMonth: z.record(z.string(), z.number().int()).default({}),
-  /** Model calls, for a review view (BUDGET-008). */
-  modelCalls: z
-    .array(
-      z.strictObject({
-        id: Id,
-        stage: z.string().nullable(),
-        purpose: z.string(),
-        provider: z.string(),
-        model: z.string().nullable(),
-        effort: z.string().nullable(),
-        tokens: SpendEntry.shape.tokens,
-        latencyMs: z.number().int().nullable(),
-        status: SpendStatus,
-        cached: z.boolean(),
-        costMicros: z.number().int(),
-      }),
-    )
-    .default([]),
-  priceTable: z.strictObject({ version: z.string(), date: z.string() }),
-  /** False when audit verification of the ledger failed: the totals cannot be trusted (BUDGET-006). */
-  verified: z.boolean(),
-  notice: z.string(),
-});
-export type SpendView = z.infer<typeof SpendView>;
+// SpendTotals and SpendView are defined in light.ts, so the dashboard can read them without the rest.
 
 /* ------------------------------------------------------ baseline cache */
 

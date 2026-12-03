@@ -112,7 +112,8 @@ export function spendText(view: SpendView): string {
   else section('by day', view.byDay);
   if (view.modelCalls.length)
     lines.push('  model calls: ' + view.modelCalls.length + ' (' + view.modelCalls.filter((c) => c.status !== 'ok').length + ' not ok, ' + view.modelCalls.filter((c) => c.cached).length + ' cached)');
-  if (!view.verified) lines.push('  WARNING: the spend ledger failed its integrity check; these totals cannot be trusted.');
+  if (view.stillWriting) lines.push('  Note: entries were still being written, so the newest ones are not verified yet; run again when the review has finished.');
+  else if (!view.verified) lines.push('  WARNING: the spend ledger failed its integrity check; these totals cannot be trusted.');
   lines.push('  Price table ' + view.priceTable.version + ' (' + view.priceTable.date + '). ' + view.notice);
   return lines.join('\n');
 }

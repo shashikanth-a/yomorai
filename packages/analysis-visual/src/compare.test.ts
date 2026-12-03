@@ -3,6 +3,7 @@ import { Observation } from '@yomorai/schemas';
 import type { Box } from '@yomorai/schemas';
 import { compareVisual } from './compare.ts';
 import type { CompareVisualInput } from './compare.ts';
+import { rasteriseMask } from './diff.ts';
 import { decodePng } from './png.ts';
 import { BLUE, RED, png, visualConfig } from './testing.ts';
 import { CONTEXT, EVIDENCE, snapshot } from '../../analysis-dom/src/testing.ts';
@@ -136,6 +137,81 @@ describe('compareVisual: masking', () => {
     expect(r.masked).toEqual([{ selector: 'body/footer[1]/time[1]', reason: 'dynamic content: <time> element', box: clock }]);
   });
 
+  it('[VISUAL-010] leaves out the anti-aliased edge a masked clock paints one pixel past its box', () => {
+    // Linux Chromium paints the seconds digit "4" one pixel past the <time> box's right edge, which
+    // falls on a whole pixel; "2" does not. Elsewhere the page changed, so regions are reported.
+    const other: Box = { x: 20, y: 100, width: 50, height: 50 };
+    const edge = (x: number, y: number): Box => ({ x, y, width: 1, height: 1 });
+    const right = clock.x + clock.width;
+    const r = run({
+      production: { png: png(W, H, [{ box: clock, colour: BLUE }]), dom: dom([footer('10:41:02')]) },
+      preview: {
+        png: png(W, H, [
+          { box: clock, colour: RED },
+          { box: edge(right, 261), colour: RED },
+          { box: edge(clock.x - 1, 255), colour: RED },
+          { box: edge(60, clock.y - 1), colour: RED },
+          { box: edge(90, clock.y + clock.height), colour: RED },
+          { box: other, colour: RED },
+        ]),
+        dom: dom([footer('10:41:04')]),
+      },
+    });
+    expect(r.regions).toEqual([other]);
+    expect(r.observations.map((o) => o.region)).toEqual([other]);
+    expect(r.masked).toEqual([{ selector: 'body/footer[1]/time[1]', reason: 'dynamic content: <time> element', box: clock }]);
+  });
+
+  it('[VISUAL-010] the padding is one device pixel only: a real one-pixel change two device pixels past a masked edge is reported, one exactly adjacent is absorbed', () => {
+    // The trade-off the padding makes: a change confined to the single device pixel next to a masked
+    // element cannot be told from that element's anti-aliased ink, so it is not compared. One pixel
+    // further out it is compared like any other pixel.
+    // As in the run that found VISUAL-010, the masked clock and the page elsewhere changed too, so regions are reported.
+    const other: Box = { x: 20, y: 100, width: 50, height: 50 };
+    const right = clock.x + clock.width;
+    const pixel = (x: number): Box => ({ x, y: 261, width: 1, height: 1 });
+    const production = { png: png(W, H, [{ box: clock, colour: BLUE }]), dom: dom([footer('10:41:02')]) };
+    const changedAt = (x: number) =>
+      run({
+        production,
+        preview: {
+          png: png(W, H, [
+            { box: clock, colour: RED },
+            { box: pixel(x), colour: RED },
+            { box: other, colour: RED },
+          ]),
+          dom: dom([footer('10:41:02')]),
+        },
+      });
+
+    const beyond = changedAt(right + 1);
+    expect(beyond.regions).toContainEqual(pixel(right + 1));
+    expect(beyond.observations.map((o) => o.region)).toContainEqual(pixel(right + 1));
+
+    const adjacent = changedAt(right);
+    expect(adjacent.regions).toEqual([other]);
+    expect(adjacent.observations.map((o) => o.region)).toEqual([other]);
+  });
+
+  it('[VISUAL-010] pads a mask by one device pixel at any device scale, and no further', () => {
+    const box: Box = { x: 10.5, y: 4, width: 5, height: 2 };
+    for (const scale of [1, 2]) {
+      const width = 40 * scale;
+      const mask = rasteriseMask(width, 20 * scale, [{ box, scale }]);
+      const row = (y: number) => [...mask.subarray(y * width, (y + 1) * width)].map((v, x) => (v ? x : -1)).filter((x) => x >= 0);
+      const x0 = Math.floor(box.x * scale) - 1;
+      const x1 = Math.ceil((box.x + box.width) * scale) + 1;
+      const cols = Array.from({ length: x1 - x0 }, (_, i) => x0 + i);
+      expect(row(box.y * scale - 2), `scale ${scale}`).toEqual([]);
+      expect(row(box.y * scale - 1), `scale ${scale}`).toEqual(cols);
+      expect(row((box.y + box.height) * scale), `scale ${scale}`).toEqual(cols);
+      expect(row((box.y + box.height) * scale + 1), `scale ${scale}`).toEqual([]);
+    }
+    // Clipped at the canvas edges.
+    const corner = rasteriseMask(4, 4, [{ box: { x: 0, y: 0, width: 4, height: 4 }, scale: 1 }]);
+    expect([...corner].every((v) => v === 1)).toBe(true);
+  });
+
   it('[VISUAL-002] counts the same change when detectors are off', () => {
     const r = run({
       production: { png: png(W, H, [{ box: clock, colour: BLUE }]), dom: dom([footer('10:41:07')]) },
@@ -168,7 +244,8 @@ describe('compareVisual: masking', () => {
     });
     expect(r.masked).toEqual([{ selector: 'div.ticker', reason: 'live prices', box: ticker }]);
     expect(r.regions).toEqual([other]);
-    expect(r.diffRatio).toBeCloseTo(2500 / (W * H - 150 * 30), 10);
+    // The masked area is the ticker plus its one-pixel edge (VISUAL-010).
+    expect(r.diffRatio).toBeCloseTo(2500 / (W * H - 152 * 32), 10);
     expect(r.note).toContain('ul > li');
   });
 

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BrowserProvider } from '@yomorai/core';
 import type { PullRequestInfo } from '@yomorai/schemas';
+import { blobStatus, reviewEvidence } from '@yomorai/storage';
 import { createLocalEngine } from '../../packages/adapters-node/src/local.ts';
 import { localChromiumProvider } from '../../packages/adapters-node/src/browser.ts';
 import { sampleConfig, SHA_BASE } from './review.ts';
@@ -26,7 +27,7 @@ afterAll(async () => {
 });
 
 describe('production-baseline cache, end to end', () => {
-  it('[STORE-006] a re-push with unchanged production reuses production and runs the preview again', async () => {
+  it('[STORE-006, STORE-010] a re-push with unchanged production reuses production, runs the preview again and lists the reused evidence', async () => {
     const executed: string[] = [];
     const counting: BrowserProvider = { name: browser.name, execute: (r) => (executed.push(r.environment), browser.execute(r)), close: async () => {} };
     const heads = ['b'.repeat(40), 'd'.repeat(40)];
@@ -77,6 +78,18 @@ describe('production-baseline cache, end to end', () => {
         .sort();
     expect(kinds(second)).toEqual(kinds(first));
     expect(second.outcome.report!.conclusion).toBe(first.outcome.report!.conclusion);
+    // STORE-010: the second review's own rows hold no production capture; read with the reuse, every
+    // production item its findings cite is there, belongs to the first review and verifies against its blob.
+    const secondReview = (await engine.store.getReview(second.outcome.reviewId))!;
+    expect((await engine.store.listEvidence(secondReview.id, { environment: 'production' })).length).toBe(0);
+    const listed = new Map((await reviewEvidence(engine.store, secondReview)).map((e) => [e.id, e]));
+    const cited = second.outcome.report!.findings.flatMap((f) => f.productionEvidence);
+    expect(cited.length).toBeGreaterThan(0);
+    for (const id of cited) {
+      const item = listed.get(id);
+      expect(item?.reviewId, id).toBe(first.outcome.reviewId);
+      expect(await blobStatus(engine.deps.blobs, item!.sha256)).toBe('verified');
+    }
     await engine.close();
   }, 300_000);
 });

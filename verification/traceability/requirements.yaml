@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 252
-critical: 87
+count: 255
+critical: 88
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -61,6 +61,8 @@ requirements:
         where: verification/adversarial/
         ref: "[AUDIT-003]"
     tasks:
+      - "1.2"
+      - "1.5"
       - "10.4"
   - id: AUDIT-004
     title: Unauthenticated deliveries leave no audit record
@@ -102,7 +104,9 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[AUDIT-005]"
     tasks:
+      - "1.6"
       - "2.1"
+      - "2.5"
       - "3.2"
       - "3.3"
       - "4.4"
@@ -153,6 +157,35 @@ requirements:
         ref: "[AUDIT-007]"
     tasks:
       - "4.1"
+  - id: AUDIT-008
+    title: Verification while records are appended
+    capability: audit-logging
+    critical: false
+    statement: Verifying the audit log (AUDIT-003) or the spend ledger (BUDGET-006) while records are appended SHALL NOT report an intact chain as broken. A verification SHALL follow a head that moved during its walk at most five times. A chain still growing after that SHALL be reported as still being written, never as a break, in every interface. Verification SHALL still detect a modified, deleted, reordered or inserted record.
+    spec: openspec/changes/chain-verify-while-appending/specs/audit-logging/spec.md
+    acceptance:
+      - Review running while the dashboard verifies spend
+      - A writer that never pauses
+      - Record planted past the head
+      - Newest records removed
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[AUDIT-008]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "1.4"
+      - "1.5"
+      - "1.6"
+      - "2.1"
+      - "2.2"
+      - "2.3"
+      - "2.4"
+      - "2.5"
   - id: BROWSER-001
     title: Browser providers
     capability: browser-execution
@@ -1032,6 +1065,7 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[STORE-002]"
     tasks:
+      - "1.2"
       - "2.1"
       - "10.2"
       - "14.1"
@@ -1204,6 +1238,34 @@ requirements:
     tasks:
       - "1.2"
       - "1.4"
+  - id: STORE-010
+    title: Reused evidence is read with the review that reused it
+    capability: evidence-storage
+    critical: true
+    statement: A review's evidence listing, finding details and export SHALL include the production evidence of each execution it reused from another review of the same repository (STORE-006), found through the evidence its findings cite. Each such item SHALL carry the status its stored bytes support, checked as the review's own evidence is (STORE-002).
+    spec: openspec/changes/reused-evidence-listing/specs/evidence-storage/spec.md
+    acceptance:
+      - Production reused from an earlier review
+      - Reused blob tampered
+      - Evidence of another repository, or another review's preview
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[STORE-010]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[STORE-010]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "1.4"
+      - "2.1"
+      - "2.2"
+      - "2.3"
   - id: CLASS-001
     title: Finding structure
     capability: finding-classification
@@ -5132,6 +5194,9 @@ requirements:
         where: verification/adversarial/
         ref: "[BUDGET-006]"
     tasks:
+      - "1.1"
+      - "1.5"
+      - "2.2"
       - "8.1"
   - id: BUDGET-007
     title: Dated price table
@@ -5170,6 +5235,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BUDGET-008]"
     tasks:
+      - "2.4"
       - "8.3"
       - "8.4"
   - id: BUDGET-009
@@ -5647,3 +5713,23 @@ requirements:
         ref: "[VISUAL-009]"
     tasks:
       - "9.2"
+  - id: VISUAL-010
+    title: A mask covers its element's painted edge
+    capability: visual-analysis
+    critical: false
+    statement: A mask (VISUAL-002) SHALL leave out of the comparison its element's box rounded outward to whole device pixels and one device pixel beyond it on every side, so that anti-aliased ink painted just past the layout box is not compared. The masked-region report SHALL keep the element's own box. The padding SHALL be exactly one device pixel; a change confined to it is not compared.
+    spec: openspec/changes/mask-ink-edge/specs/visual-analysis/spec.md
+    acceptance:
+      - A clock digit painted past its box
+      - A real change just past the padding
+      - A real change exactly adjacent to the mask
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VISUAL-010]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"

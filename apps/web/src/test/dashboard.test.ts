@@ -20,13 +20,15 @@ import { startLocalServer, type LocalServer } from '../../../../packages/adapter
 import { sampleObservation } from '../../../../packages/schemas/src/testing.ts';
 import { sampleCandidate, sampleEvidence, sampleFinding, sampleReview, sampleUsage } from '../../../../packages/storage/src/testing.ts';
 import { sampleConfig } from '../../../../verification/e2e/review.ts';
-import { getJson, isApiFailure, repoPath, sendJson } from '../api/client.ts';
-import { fetchReviews, keys } from '../api/queries.ts';
+import { getJson, isApiFailure, onDemand, repoPath, sendJson } from '../api/client.ts';
+import { fetchAuditVerify, fetchReviewSpend, fetchReviews, fetchSpend, keys, retryUnlessClientError } from '../api/queries.ts';
 import { ReviewList } from '../screens/ReviewList.tsx';
 import { Repositories } from '../screens/Repositories.tsx';
 import { Settings } from '../screens/Settings.tsx';
 import { Tests } from '../screens/Tests.tsx';
 import { Usage } from '../screens/Usage.tsx';
+import { Amount, SpendNotice } from '../components/Spend.tsx';
+import { ErrorPanel } from '../components/ui.tsx';
 import { SETTINGS_SECTIONS } from '../screens/settings/sections.ts';
 import { pick, regionsOf, supportedBy } from '../lib/evidence.ts';
 
@@ -455,4 +457,95 @@ describe('dashboard: accessibility of rendered screens', () => {
     }
     expect(failures).toEqual([]);
   }, 120_000);
+});
+
+describe('dashboard: spend checked while it is written', () => {
+  const view = {
+    scope: { kind: 'review' as const, id: 'rev_1', period: null },
+    totals: { totalMicros: 12_345, byCategory: { model: 12_345 }, byModel: {}, byStage: {}, entries: 3 },
+    byDay: {},
+    byMonth: {},
+    modelCalls: [],
+    priceTable: { version: '2026-12-01.1', date: '2026-12-01' },
+    verified: false,
+    notice: 'Estimated cost.',
+  };
+
+  /** Answers every request with `body`, as a server sending a malformed response would. */
+  const answering = async <T>(body: unknown, run: () => Promise<T>): Promise<T> => {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
+    try {
+      return await run();
+    } finally {
+      globalThis.fetch = real;
+    }
+  };
+  const failure = (p: Promise<unknown>) =>
+    p.then(
+      () => null,
+      (e: unknown) => e,
+    );
+
+  it('[AUDIT-008, AUDIT-005] the audit check and spend are read through their schemas: a malformed response is an error, never a verdict', async () => {
+    for (const bad of [{ ok: true }, { ok: true, records: '12' }, { ok: false, growing: true }, { ok: false, brokenAtSeq: 3 }, { ok: 'yes', records: 1 }]) {
+      const e = await answering(bad, () => failure(fetchAuditVerify()));
+      expect(isApiFailure(e), JSON.stringify(bad)).toBe(true);
+    }
+    expect(await answering({ ok: false, growing: true, verifiedThroughSeq: 4, reason: 'kept growing', checkedAt: '2026-12-01T00:00:00.000Z' }, () => fetchAuditVerify())).toMatchObject({
+      growing: true,
+    });
+    for (const bad of [
+      { ...view, verified: 'yes' },
+      { ...view, stillWriting: false },
+      { ...view, totals: undefined },
+    ]) {
+      expect(isApiFailure(await answering(bad, () => failure(fetchReviewSpend('rev-1'))))).toBe(true);
+      expect(isApiFailure(await answering(bad, () => failure(fetchSpend(REPO, month, 'repository'))))).toBe(true);
+    }
+    expect(await answering({ ...view, stillWriting: true }, () => fetchReviewSpend('rev-1'))).toMatchObject({ stillWriting: true, verified: false });
+  });
+
+  it('[AUDIT-008, AUDIT-005] a response the dashboard cannot read says so, and is not retried', async () => {
+    const e = await answering({ ok: true }, () => failure(fetchAuditVerify()));
+    expect(isApiFailure(e) && e.unreadable).toBe(true);
+    expect(retryUnlessClientError(0, e)).toBe(false);
+    const panel = renderToStaticMarkup(createElement(ErrorPanel, { error: e }));
+    expect(panel).toContain('The server sent something the dashboard cannot read');
+    expect(panel).not.toContain('could not be reached');
+    // A network failure is still retried, and still says the server could not be reached.
+    const offline = await answering(null, () => failure(Promise.reject(new (class extends Error {})('x'))));
+    expect(retryUnlessClientError(0, offline)).toBe(true);
+  });
+
+  it('[AUDIT-008] a part of the dashboard that could not be downloaded says to reload, and is downloaded again next time', async () => {
+    let calls = 0;
+    const load = onDemand(async () => {
+      calls++;
+      if (calls === 1) throw new TypeError('Failed to fetch dynamically imported module');
+      return { ready: true };
+    });
+    const e = await failure(load());
+    expect(isApiFailure(e) && e.loadFailed).toBe(true);
+    expect((e as Error).message).toContain('Reload the page');
+    expect(renderToStaticMarkup(createElement(ErrorPanel, { error: e }))).toContain('Part of the dashboard could not load');
+    expect(retryUnlessClientError(0, e)).toBe(true);
+    expect(await load()).toEqual({ ready: true });
+    expect(await load()).toEqual({ ready: true });
+    expect(calls).toBe(2);
+  });
+
+  it('[AUDIT-008, BUDGET-008] a ledger still being written gets a quiet note, not the red "cannot be verified" banner; a failed check keeps it', () => {
+    const writing = renderToStaticMarkup(
+      createElement('div', null, createElement(SpendNotice, { view: { ...view, stillWriting: true } }), createElement(Amount, { micros: 1, verified: false, stillWriting: true })),
+    );
+    expect(writing).toContain('data-testid="spend-still-writing"');
+    expect(writing).toContain('being written');
+    expect(writing).not.toContain('spend-unverified');
+    expect(writing).not.toContain('signal');
+    const broken = renderToStaticMarkup(createElement('div', null, createElement(SpendNotice, { view }), createElement(Amount, { micros: 1, verified: false })));
+    expect(broken).toContain('data-testid="spend-unverified"');
+    expect(broken).toContain('Totals cannot be verified');
+    expect(broken).not.toContain('spend-still-writing');
+  });
 });
