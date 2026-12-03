@@ -153,10 +153,15 @@ export function deterministicIntent(pr: PullRequestInfo, impact: ImpactAnalysis)
   if (styleFiles.length > 0 || impact.changedTokens.length > 0) {
     const tokens = impact.changedTokens.slice(0, 8);
     const subject = names.length > 0 ? names.join(', ') : 'the affected components';
-    const cause = tokens.length > 0 ? `design tokens ${tokens.join(', ')}${impact.changedTokens.length > tokens.length ? ' and others' : ''}` : `stylesheets ${styleFiles.slice(0, 4).join(', ')}`;
+    const files = styleFiles.slice(0, 4);
+    const cause =
+      tokens.length > 0
+        ? `the design ${tokens.length === 1 ? 'token' : 'tokens'} ${tokens.join(', ')}${impact.changedTokens.length > tokens.length ? ' and others' : ''} changed`
+        : `the ${files.length === 1 ? 'stylesheet' : 'stylesheets'} ${files.join(', ')}${styleFiles.length > files.length ? ' and others' : ''} changed`;
     items.push({
       kind: 'expected_visual_change',
-      statement: `The appearance of ${subject} is expected to change wherever rendered, following the change to ${cause}: "${title}"`,
+      // INTENT-010: a sentence a reader can follow; the title is its own item and is not repeated here.
+      statement: `The appearance of ${subject} may change wherever ${names.length === 1 ? 'it is' : 'they are'} rendered, because ${cause}.`,
       basis: 'diff',
       source: 'diff',
       // A changed stylesheet path is text of the diff itself.

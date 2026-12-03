@@ -1,10 +1,10 @@
 {
- "reviewId": "rev_1m8whqd84nsnjbfzpdg",
+ "reviewId": "rev_1m8xaez553fmd9hzfhd",
  "variant": "visual-regression",
  "status": "succeeded",
  "conclusion": "success",
- "generatedAt": "2026-12-02T23:34:22.076Z",
- "wallMs": 15262,
+ "generatedAt": "2026-12-03T06:46:38.529Z",
+ "wallMs": 13895,
  "pr": {
   "repository": "larkspur/shop",
   "number": 102,
@@ -48,7 +48,7 @@
    "status": "completed"
   }
  },
- "costUsd": 0.000857,
+ "costUsd": 0.000823,
  "intent": {
   "summary": "The footer gets more vertical padding.",
   "items": [
@@ -79,7 +79,7 @@
    {
     "id": "I-2",
     "kind": "expected_visual_change",
-    "statement": "The appearance of the affected components is expected to change wherever rendered, following the change to stylesheets src/styles/base.css: \"Tidy footer spacing\"",
+    "statement": "The appearance of the affected components may change wherever they are rendered, because the stylesheet src/styles/base.css changed.",
     "basis": "diff",
     "source": "diff",
     "quote": "src/styles/base.css",
@@ -843,8 +843,8 @@
    "scenarioId": "sc-visit-checkout-desktop-1440",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"23:34:08\" to \"23:34:07\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"23:34:08\" to \"23:34:07\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:26\" to \"06:46:25\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:26\" to \"06:46:25\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 1261.3,
@@ -1058,8 +1058,8 @@
    "scenarioId": "sc-visit-checkout-mobile-390",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"23:34:09\" to \"23:34:07\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"23:34:09\" to \"23:34:07\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:27\" to \"06:46:25\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:27\" to \"06:46:25\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 103.6,
@@ -1121,8 +1121,8 @@
    "scenarioId": "sc-form-checkout-place-order-desktop-1440",
    "checkpoint": "filled",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"23:34:13\" to \"23:34:08\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"23:34:13\" to \"23:34:08\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:26\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:26\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 1261.3,
@@ -1184,8 +1184,8 @@
    "scenarioId": "sc-form-checkout-place-order-desktop-1440",
    "checkpoint": "pre-step-5",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"23:34:13\" to \"23:34:09\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"23:34:13\" to \"23:34:09\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:27\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:27\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 1261.3,
@@ -1247,8 +1247,8 @@
    "scenarioId": "sc-form-checkout-place-order-mobile-390",
    "checkpoint": "filled",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"23:34:16\" to \"23:34:09\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"23:34:16\" to \"23:34:09\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:33\" to \"06:46:27\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:33\" to \"06:46:27\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 103.6,
@@ -1310,8 +1310,8 @@
    "scenarioId": "sc-form-checkout-place-order-mobile-390",
    "checkpoint": "pre-step-5",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"23:34:16\" to \"23:34:10\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"23:34:16\" to \"23:34:10\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:33\" to \"06:46:28\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:33\" to \"06:46:28\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 103.6,
@@ -1375,8 +1375,8 @@
    "scenarioId": "sc-nav-checkout-desktop-1440",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"23:34:11\" to \"23:34:08\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"23:34:11\" to \"23:34:08\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:30\" to \"06:46:26\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:30\" to \"06:46:26\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 1261.3,
@@ -1440,8 +1440,8 @@
    "scenarioId": "sc-nav-checkout-mobile-390",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"23:34:13\" to \"23:34:10\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"23:34:13\" to \"23:34:10\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:28\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:31\" to \"06:46:28\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 103.6,
@@ -1505,8 +1505,8 @@
    "scenarioId": "sc-nav-checkout-pricing-desktop-1440",
    "checkpoint": "final",
    "intentRef": "none",
-   "summary": "Text of [data-testid=\"now\"] changed from \"23:34:12\" to \"23:34:09\"",
-   "explanation": "Text of [data-testid=\"now\"] changed from \"23:34:12\" to \"23:34:09\"",
+   "summary": "Text of [data-testid=\"now\"] changed from \"06:46:30\" to \"06:46:27\"",
+   "explanation": "Text of [data-testid=\"now\"] changed from \"06:46:30\" to \"06:46:27\"",
    "recommendedAction": "No action needed; this difference does not come from the pull request.",
    "region": {
     "x": 1261.3,

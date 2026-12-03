@@ -19,7 +19,20 @@
  */
 import { originAllowed, type EvidenceGap, type Finding, type IntentDiagnostic, type IntentItem, type ReviewReport, type Scenario, type SpendView, type UndescribedChange } from '@yomorai/schemas';
 import { code, findingLink, link, md, modelName, reviewLink, safeUrl, type LinkOptions } from './markdown.ts';
-import { classificationLabel, formatCost, formatDelta, formatNumber, perfVerdictLabel, plural, scenarioStatusLabel, severityLabel, shortSha, viewOf, type ReportView } from './model.ts';
+import {
+  classificationLabel,
+  formatCost,
+  formatDelta,
+  formatNumber,
+  perfVerdictLabel,
+  plural,
+  scenarioStatusLabel,
+  scenarioSummary,
+  severityLabel,
+  shortSha,
+  viewOf,
+  type ReportView,
+} from './model.ts';
 import { describeObservation, plainAuthorText, plainLocation } from './wording.ts';
 
 /** Below GitHub's comment limit, with room for the hidden marker appended on publication. */
@@ -978,7 +991,7 @@ const NOT_DESCRIBED =
 const SCOPE_WORDS = new Set(
   (
     'description descriptions title mention mentions mentioned describe describes described explain explains explained state states stated discuss discussed cover covered refer refers say says said ' +
-    'undescribed unmentioned unexplained undocumented diff change changes changed new add adds added file files modification modifications update updates updated ' +
+    'undescribed unmentioned unexplained undocumented diff change changes changed changing new add adds added adding file files modification modifications modify modifies modified modifying update updates updated touch touches touched introduce introduces introduced include includes included which do does ' +
     'intent intended intention intentional meant purpose inferred infer only so therefore thus their its they them both also either neither nor without part belong belongs leftover accident accidental deliberate deliberately ' +
     'pr pull request unclear clear whether why if just here'
   ).split(' '),
@@ -1175,14 +1188,7 @@ function detailsSection(report: ReviewReport, view: ReportView, others: readonly
     lines.push(...others.slice(0, otherCount).map((g) => otherLine(g, report, opts, caps)));
   }
   const viewports = [...new Set(view.compared.map((s) => viewportWord(s.viewport)))];
-  lines.push(
-    '',
-    '#### Pages and scenarios',
-    '',
-    `${plural(view.compared.length, 'scenario')} compared in both environments; ${view.notCompared.length} not fully compared.${viewports.length ? ` Viewports: ${andList(viewports)}.` : ''}`,
-    '',
-    baselineSentence(report),
-  );
+  lines.push('', '#### Pages and scenarios', '', `${scenarioSummary(view)}${viewports.length ? ` Viewports: ${andList(viewports)}.` : ''}`, '', baselineSentence(report));
   const notChecked = notCheckedLines(view, caps);
   if (notChecked.length) lines.push('', ...notChecked);
   const gaps = gapsLines(report, caps);
@@ -1316,7 +1322,7 @@ export function renderSummary(report: ReviewReport, given: LinkOptions = {}): st
           .map((r) => `- ${sentence(r, 300)}`)
           .join('\n')
       : '',
-    `${plural(view.compared.length, 'scenario')} compared in both environments; ${view.notCompared.length} not fully compared. ${plural(report.evidenceGaps.length, 'evidence gap')}. Cost: ${formatCost(report.costUsd)}.`,
+    `${scenarioSummary(view)} ${plural(report.evidenceGaps.length, 'evidence gap')}. Cost: ${formatCost(report.costUsd)}.`,
     url ? link('Open the review and its evidence in the dashboard', url) : '',
   ]
     .filter((part) => part !== '')

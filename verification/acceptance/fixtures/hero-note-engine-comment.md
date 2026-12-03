@@ -30,7 +30,7 @@ Counts, each viewport separately: 0 confirmed regressions · 0 unintended change
 
 #### Pages and scenarios
 
-2 scenarios compared in both environments; 0 not fully compared. Viewports: desktop and mobile.
+2 scenarios compared in both environments. Viewports: desktop and mobile.
 
 Production's commit is unknown, so differences in parts this pull request doesn't touch may come from production being older than the base. Add `readiness.buildIdPath` to production to tell them apart.
 
@@ -39,7 +39,7 @@ Production's commit is unknown, so differences in parts this pull request doesn'
 Adds a short beta note under the hero buttons.
 
 - Intended change: Say the beta is free under the hero buttons.
-- From the diff: The appearance of HeroZoom is expected to change wherever rendered, following the change to stylesheets src/index.css: "Say the beta is free under the hero buttons".
+- From the diff: The appearance of HeroZoom may change wherever it is rendered, because the stylesheet src/index.css changed.
 - Expected visual change: Adds a short note under the hero's Start mapping and How it works buttons: "Free while in beta · No credit card".
 - Expected visual change: The home page hero gains one small line of muted text below the buttons on desktop and mobile.
 

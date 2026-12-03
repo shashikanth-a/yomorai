@@ -11,8 +11,8 @@ import {
   formatDelta,
   formatNumber,
   perfVerdictLabel,
-  plural,
   scenarioStatusLabel,
+  scenarioSummary,
   shortSha,
   sortFindings,
   verdictOf,
@@ -94,7 +94,7 @@ export function renderText(report: ReviewReport, opts: TextOptions = {}): string
     );
   }
 
-  out.push('', paint('Scenarios', 'bold'), `  ${plural(view.compared.length, 'scenario')} compared in both environments; ${view.notCompared.length} not fully compared.`);
+  out.push('', paint('Scenarios', 'bold'), `  ${scenarioSummary(view)}`);
   if (view.notCompared.length > 0) {
     out.push(
       ...table(

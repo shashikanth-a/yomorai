@@ -110,7 +110,12 @@ describe('no claim without execution', () => {
         expect(line, `${status} / ${where}`).toContain(label);
         expect(line, `${status} / ${where}`).not.toContain('Compared in both environments');
       }
-      expect(renderComment(report), status).toContain('0 scenarios compared in both environments; 1 not fully compared');
+      // A page the pull request doesn't touch is a deliberate skip, counted apart from scenarios that couldn't be compared.
+      expect(renderComment(report), status).toContain(
+        status === 'not_affected'
+          ? "0 scenarios compared in both environments; 1 skipped because this pull request doesn't touch its page."
+          : '0 scenarios compared in both environments; 1 not fully compared.',
+      );
       expect(renderCheck(report, { state: 'succeeded' }).conclusion, status).toBe('neutral');
     }
   });
@@ -122,7 +127,8 @@ describe('no claim without execution', () => {
     ];
     const report = engineReport(scenarios);
     for (const [where, text] of Object.entries(await surfaces(report))) expect(text, where).not.toMatch(PASS);
-    expect(renderComment(report)).toContain(`1 scenario compared in both environments; ${NOT_PASSING.length} not fully compared`);
+    expect(NOT_PASSING).toContain('not_affected');
+    expect(renderComment(report)).toContain(`1 scenario compared in both environments; 1 skipped because this pull request doesn't touch its page; ${NOT_PASSING.length - 1} not fully compared.`);
     expect(renderText(report)).toContain(String(NOT_PASSING.length));
     const json = JSON.parse(renderJson(report)) as ReviewReport;
     expect(json.scenarios.filter((s) => s.status === 'compared').map((s) => s.id)).toEqual(['sc-ok']);
@@ -180,12 +186,22 @@ describe('no claim without execution', () => {
       sampleFinding({ id: 'F-' + String(i).padStart(3, '0'), severity: 'medium', classification: 'unintended_change', explanation: 'e'.repeat(400) }),
     );
     const report = engineReport(scenarios, findings);
+    const skipped = scenarios.filter((sc) => sc.status === 'not_affected').length;
+    expect(skipped).toBeGreaterThan(0);
+    let counted = 0;
     for (const maxLength of [60_000, 8_000, 2_000, 600]) {
       const comment = renderComment(report, { maxLength });
       expect(comment.length).toBeLessThanOrEqual(maxLength);
       expect(comment, String(maxLength)).not.toMatch(PASS);
       expect(comment, String(maxLength)).not.toMatch(/No blocking findings/);
-      if (comment.includes('### Scenarios')) expect(comment).toContain('0 scenarios compared in both environments; 400 not fully compared');
+      // Wherever the scenario count is shown, every one is counted: the deliberate skips apart from the rest.
+      if (!comment.includes('#### Pages and scenarios')) continue;
+      counted++;
+      expect(comment, String(maxLength)).toContain(
+        `0 scenarios compared in both environments; ${skipped} skipped because this pull request doesn't touch their pages; ${400 - skipped} not fully compared.`,
+      );
     }
+    // The count is checked at least once, at the largest size.
+    expect(counted).toBeGreaterThan(0);
   });
 });

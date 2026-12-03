@@ -1340,4 +1340,12 @@ describe('model text rewritten only as whole phrases (GH-011)', () => {
     // A bare decimal may be a version range, and a number with an extension is a file name: both stay as written.
     for (const kept of ['lodash ~1.2 is required', 'chunk ~3.js loaded', 'see ~2.min.css']) expect(humanize(kept)).toBe(kept);
   });
+
+  it('[GH-011] a model note that restates an undescribed change in other verbs is dropped; one with a concern is kept', () => {
+    const live = 'The diff also modifies the build script in package.json and adds tools/build-id.mjs, which the title and description do not mention.';
+    expect(repeatsUndescribed(live, [TOOLING])).toBe(true);
+    expect(repeatsUndescribed('The pull request touches package.json and introduces tools/build-id.mjs, which the description does not mention.', [TOOLING])).toBe(true);
+    expect(repeatsUndescribed(`${live.slice(0, -1)}, and it downloads a remote script on install.`, [TOOLING])).toBe(false);
+    expect(repeatsUndescribed('The diff also modifies package.json and .github/workflows/deploy.yml, which the description does not mention.', [TOOLING])).toBe(false);
+  });
 });

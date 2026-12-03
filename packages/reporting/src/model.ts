@@ -101,6 +101,19 @@ export function viewOf(report: ReviewReport): ReportView {
 
 export const plural = (n: number, one: string, many = one + 's'): string => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * GH-011: what was compared, said plainly. Scenarios skipped because the pull request does not touch their page are
+ * counted apart from those that could not be compared, so a deliberate skip never reads as a gap.
+ */
+export function scenarioSummary(view: ReportView): string {
+  const skipped = view.notCompared.filter((s) => s.status === 'not_affected').length;
+  const gaps = view.notCompared.length - skipped;
+  const parts = [`${plural(view.compared.length, 'scenario')} compared in both environments`];
+  if (skipped) parts.push(`${skipped} skipped because this pull request doesn't touch ${skipped === 1 ? 'its page' : 'their pages'}`);
+  if (gaps) parts.push(`${gaps} not fully compared`);
+  return parts.join('; ') + '.';
+}
+
 export function formatNumber(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
   if (Number.isInteger(v)) return String(v);

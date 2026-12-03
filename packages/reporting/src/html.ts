@@ -18,6 +18,7 @@ import {
   shortSha,
   verdictOf,
   viewOf,
+  scenarioSummary,
 } from './model.ts';
 
 const e = (input: unknown, maxLength = 2000): string => {
@@ -119,7 +120,7 @@ export function renderHtml(report: ReviewReport): string {
   }
 
   body.push('<h2>Scenarios</h2>');
-  body.push(`<p>${plural(view.compared.length, 'scenario')} compared in both environments; ${view.notCompared.length} not fully compared.</p>`);
+  body.push(`<p>${escapeHtml(scenarioSummary(view))}</p>`);
   if (view.notCompared.length > 0) {
     body.push(
       `<ul>${view.notCompared.map((s) => `<li><span class="label">◌ ${e(scenarioStatusLabel(s.status))}</span> — ${e(s.name, 300)} · route <code>${e(s.route, 300)}</code> · viewport <code>${e(s.viewport, 64)}</code> — ${e((s.notes ?? []).join('; ') || 'no reason was recorded')}</li>`).join('')}</ul>`,

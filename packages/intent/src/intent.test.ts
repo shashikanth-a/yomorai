@@ -90,6 +90,31 @@ describe('intent record', () => {
     expect(buildIntentRecord({ pr: pullRequest({ title: '  ' }), impact: impact(), routes, modelOutput: null, model }).items[0]).toMatchObject({ source: 'title', quote: null });
   });
 
+  it('[INTENT-010] a changed stylesheet is said as a plain cause, without repeating the title', () => {
+    const one = buildIntentRecord({
+      pr: pullRequest({ files: [file('src/Cart.tsx'), file('src/styles/cart.css', '@@\n-a\n+b')] }),
+      impact: impact({ affectedComponents: [{ file: 'src/styles/cart.css', name: 'CartSummary', impact: 'direct', changeKind: 'modified' }] }),
+      routes,
+      modelOutput: null,
+      model,
+    }).items.find((i) => i.kind === 'expected_visual_change')!;
+    expect(one.statement).toBe('The appearance of CartSummary may change wherever it is rendered, because the stylesheet src/styles/cart.css changed.');
+    const two = buildIntentRecord({
+      pr: pullRequest({ files: [file('a.css', '@@\n-a\n+b'), file('b.css', '@@\n-a\n+b')] }),
+      impact: impact({
+        affectedComponents: [
+          { file: 'a.css', name: null, impact: 'direct', changeKind: 'modified' },
+          { file: 'b.css', name: null, impact: 'direct', changeKind: 'modified' },
+        ],
+      }),
+      routes,
+      modelOutput: null,
+      model,
+    }).items.find((i) => i.kind === 'expected_visual_change')!;
+    expect(two.statement).toBe('The appearance of the affected components may change wherever they are rendered, because the stylesheets a.css, b.css changed.');
+    expect(two.statement).not.toContain('Tidy the cart summary');
+  });
+
   it('[INTENT-007] a model cannot claim a deterministic source, and must quote the pull request', () => {
     const item = modelOutput().items[0]!;
     expect(IntentModelOutput.safeParse(modelOutput({ items: [{ ...item, source: 'title' } as typeof item] })).success).toBe(false);

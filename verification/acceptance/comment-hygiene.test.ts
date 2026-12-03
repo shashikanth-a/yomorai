@@ -291,7 +291,7 @@ describe('comment hygiene (GH-011)', () => {
       );
       // The described stylesheet is never presented as undescribed, nor as something the author stated.
       expect(also).not.toContain('index.css');
-      expect(body).toContain('- From the diff: The appearance of HeroZoom is expected to change');
+      expect(body).toContain('- From the diff: The appearance of HeroZoom may change wherever it is rendered, because the stylesheet src/index.css changed.');
       expect(body).not.toMatch(/Intended change: .*build/i);
     });
 
