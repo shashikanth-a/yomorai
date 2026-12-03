@@ -3770,6 +3770,7 @@ requirements:
         ref: "[LIFE-008]"
     tasks:
       - "6.4"
+      - "15.1"
       - "17.1"
   - id: LIFE-009
     title: Authenticated webhook intake
@@ -3859,10 +3860,11 @@ requirements:
     title: Durable step granularity
     capability: review-lifecycle
     critical: false
-    statement: On the Cloudflare deployment each engine stage SHALL run as its own named Workflow step, and browser stages SHALL be split into steps per scenario batch that run in parallel. Step names SHALL be deterministic. Waiting for deployments or for human-assisted authentication SHALL use the platform's durable sleep and event waiting, never waiting inside a step. Every step's timeout SHALL be 30 minutes or less. After a restart only unfinished steps SHALL run again (LIFE-008).
+    statement: On Cloudflare engine stages SHALL run in named Workflow steps; consecutive stages with nothing to wait for between them MAY share one, which SHALL run only stages not yet recorded. Browser stages SHALL run as parallel per-batch steps. Step names SHALL be deterministic. Waiting for deployments or human-assisted authentication SHALL use durable sleep and events, never a waiting step. Step timeouts SHALL be 30 minutes at most. Restarts SHALL rerun only unfinished steps (LIFE-008).
     spec: openspec/changes/review-speed-and-hardening/specs/review-lifecycle/spec.md
     acceptance:
       - Eviction during production execution
+      - Eviction inside a shared step
       - Deployment not ready
     methods:
       - acceptance
@@ -3877,6 +3879,7 @@ requirements:
       - "11.1"
       - "11.2"
       - "12.3"
+      - "15.1"
       - "17.1"
   - id: LIFE-014
     title: Permanent errors and deterministic operation keys
@@ -3926,6 +3929,7 @@ requirements:
         ref: must be killed
     tasks:
       - "9.1"
+      - "15.1"
       - "17.1"
   - id: LIFE-016
     title: Trace sampling per review

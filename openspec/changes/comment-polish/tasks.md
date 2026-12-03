@@ -90,3 +90,7 @@
 
 - [x] 13.1 Pass 2 starts when pass 1 has finished, or once pass 1 has opened the route (the browser's `onNavigated`) and 1 s has passed since pass 1's browser execution started, whichever comes first. It waits for pass 1 before deciding whether it is remembered (STORE-006) (BROWSER-017, CLASS-010).
 - [x] 13.2 Preview still precedes production for every scenario: a guarded step can be any step, a navigation included (BROWSER-009, SCEN-008).
+
+## 15. Fewer Workflow steps (LIFE-013, LIFE-008, LIFE-015)
+
+- [x] 15.1 On the Worker, the stages that only assemble what the batch steps recorded (`execute_preview`, `execute_production`, `compare`) run in one step, `stage:compare`, and classification, report and publication in one, `stage:publish`; performance, visual description (beside classification) and test candidates keep their own steps, and the final and enrichment publications are unchanged. A shared step runs the engine up to its last stage, which skips every stage already recorded, so a retried or replayed step, and an instance started with one step per stage, repeats none of them (LIFE-013, LIFE-008, LIFE-015).

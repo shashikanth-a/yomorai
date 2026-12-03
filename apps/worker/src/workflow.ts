@@ -41,9 +41,11 @@ import { withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } fro
  *                           one object and return only its key
  *   deployments:probe:<n>   are the deployments ready? Between probes the Workflow sleeps
  *                           durably (`deployments:wait:<n>`); no step waits
- *   stage:<name>            one engine stage per step. The engine records each stage, and
- *                           each finished execution and comparison, in the database, so a
- *                           retried step repeats only unfinished work (LIFE-008)
+ *   stage:<name>            engine stages; stages with nothing to wait for between them share
+ *                           the step of the last one (`stage:compare`, `stage:publish`). The
+ *                           engine records each stage, and each finished execution and
+ *                           comparison, in the database, so a retried step repeats only
+ *                           unfinished work (LIFE-008)
  *   exec:<wave>:<n>         browser work per batch of scenarios, fanned out in parallel; each
  *                           holds one of the repository's browser slots (BROWSER-012). Derived
  *                           scenarios that run whatever other visits find run in the batch of

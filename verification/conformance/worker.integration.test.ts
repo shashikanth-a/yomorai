@@ -43,7 +43,7 @@ import {
   runPreparedUntil,
   type EnginePorts,
 } from '../../apps/worker/src/review-run.ts';
-import { BATCH_SIZE, chunk, runReviewSteps, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
+import { BATCH_SIZE, chunk, runReviewSteps, STAGE_STEPS, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import { BrowserSlots, browserLimitOf, launchIntervalOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
@@ -917,7 +917,7 @@ describe('worker: review as Workflow steps', () => {
     now: () => w.clock.now(),
   });
 
-  it('[LIFE-013] each stage is its own named step, browser work runs as parallel batch steps, and after eviction only the unfinished batch runs again', async () => {
+  it('[LIFE-013] stages run as named steps (those with nothing between them share one), browser work runs as parallel batch steps, and after eviction only the unfinished batch runs again', async () => {
     const { review, inputKey } = await approvedMany();
     const s = stepRuntime();
     // First life: the last batch's browser never answers, and the instance is evicted once the other batches finished.
@@ -961,11 +961,17 @@ describe('worker: review as Workflow steps', () => {
     const reviewed = new Set(planned.scenarios.map((x) => x.id));
     // (Self-checks of generated tests run without audits; review executions always audit, BROWSER-004.)
     expect(new Set(fresh.executions.filter((e) => reviewed.has(e.scenario.id) && e.audits?.axe !== false).map((e) => e.scenario.id))).toEqual(lastBatch);
-    // Deterministic step names, one per stage, in order, after the deployment probe.
-    const stageSteps = [...s.memory.keys()].filter((k) => k.startsWith('stage:')).map((k) => k.slice(6));
-    expect(stageSteps).toEqual([...STAGES]);
-    expect([...s.memory.keys()][0]).toBe('deployments:probe:1');
     const done2 = (await w.agent.getReview(review.id))!;
+    // Deterministic step names, in stage order, after the deployment probe: one per stage, except the stages that only
+    // assemble what the batches recorded (the step `stage:compare`) and classification, report and publication (the
+    // step `stage:publish`), which share the step of their last stage.
+    const stageSteps = [...s.memory.keys()].filter((k) => k.startsWith('stage:')).map((k) => k.slice(6));
+    expect(stageSteps).toEqual(['discover_deployments', 'analyze_intent', 'plan_scenarios', 'compare', 'measure_performance', 'describe_visual', 'publish', 'generate_tests']);
+    // The groups cover the stages after the browser work, each once and in order; every stage ran, once.
+    expect(['discover_deployments', 'analyze_intent', 'plan_scenarios', ...STAGE_STEPS.flat()]).toEqual([...STAGES]);
+    expect(done2.stages.map((st) => [st.stage, st.status, st.attempts])).toEqual(STAGES.map((st) => [st, expect.stringMatching(/succeeded|skipped/), expect.any(Number)]));
+    for (const st of done2.stages) expect(st.attempts).toBeLessThanOrEqual(1);
+    expect([...s.memory.keys()][0]).toBe('deployments:probe:1');
     expect(done2.state).toBe('succeeded');
     expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
   });
@@ -1103,7 +1109,9 @@ describe('worker: review as Workflow steps', () => {
       ),
     ).rejects.toBeInstanceOf(s.Evicted);
     const names = [...s.memory.keys()];
-    expect(names.filter((n) => n.startsWith('stage:')).slice(-2)).toEqual(['stage:report', 'stage:publish']);
+    // The verdict's step (classification, report and publication) is the last one recorded; the test step never finished.
+    expect(names.filter((n) => n.startsWith('stage:')).at(-1)).toBe('stage:publish');
+    expect(names).not.toContain('stage:generate_tests');
     // When the candidates were stored, the check run was already completed with the verdict and the comment posted.
     expect(atFirstSave).toEqual({ history: ['completed', 'in_progress', 'completed'], conclusion: expect.stringMatching(/success|neutral|failure/), comments: 1 });
     const stored = await w.store.listTestCandidates({ reviewId: review.id });
@@ -1168,6 +1176,108 @@ describe('worker: review as Workflow steps', () => {
     expect(names.indexOf('stage:measure_performance')).toBeLessThan(names.indexOf('stage:publish:final'));
     expect(names.indexOf('stage:publish')).toBeLessThan(names.indexOf('stage:generate_tests'));
   });
+
+  /** The store, except that `when(method, args)` evicts the instance and never answers that call. */
+  const dyingStore = (s: ReturnType<typeof stepRuntime>, when: (method: string, args: unknown[]) => boolean) =>
+    new Proxy(w.store, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          if (when(String(key), args)) {
+            setTimeout(s.evict, 0);
+            return new Promise<never>(() => {});
+          }
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+
+  for (const cut of [
+    { group: 'compare', at: 'put', stage: 'compare', recorded: ['execute_preview', 'execute_production'], again: 'compare' },
+    { group: 'publish', at: 'getPart', stage: 'publish', recorded: ['classify', 'report'], again: null },
+  ] as const) {
+    it(`[LIFE-013, LIFE-008, LIFE-015] a stage:${cut.group} step that dies mid-way runs again and repeats none of the stages it had recorded`, async () => {
+      const { review, inputKey } = await approvedMany();
+      const s = stepRuntime();
+      // The step dies after its first stages were recorded: before the comparison is stored, or before the verdict is read.
+      const dying = dyingStore(s, (method, args) => method === cut.at && args[1] === cut.stage);
+      await expect(
+        runReviewSteps(
+          s.runtime,
+          steps(inputKey, (holder) => (holder === 'stage:' + cut.group ? w.ports({ store: dying }) : w.ports())),
+        ),
+      ).rejects.toBeInstanceOf(s.Evicted);
+      expect(s.memory.has('stage:' + cut.group)).toBe(false);
+      for (const st of cut.recorded) expect(await w.store.get(review.id, st)).not.toBeNull();
+      expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(0);
+
+      w.evict();
+      s.resume();
+      const fresh = scriptedBrowser();
+      const outcome = await runReviewSteps(
+        s.runtime,
+        steps(inputKey, () => w.ports({ browser: fresh })),
+      );
+      expect(outcome.status).toBe('succeeded');
+      const done = (await w.agent.getReview(review.id))!;
+      expect(done.state).toBe('succeeded');
+      // The stages the step had recorded ran once; only the one it was in ran again.
+      for (const st of cut.recorded) expect(done.stages.find((x) => x.stage === st)).toMatchObject({ status: 'succeeded', attempts: 1 });
+      if (cut.again) expect(done.stages.find((x) => x.stage === cut.again)).toMatchObject({ status: 'succeeded', attempts: 2 });
+      // No browser work again, and the verdict published once.
+      const reviewed = new Set((await w.store.listScenarios(review.id)).map((x) => x.id));
+      expect(fresh.executions.filter((e) => reviewed.has(e.scenario.id) && e.audits?.axe !== false)).toEqual([]);
+      expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
+    });
+  }
+
+  for (const cut of [
+    { before: 'compare', old: ['execute_preview', 'execute_production'] },
+    { before: 'publish', old: ['execute_preview', 'execute_production', 'compare', 'classify', 'report'] },
+  ] as const) {
+    it(`[LIFE-013, LIFE-008] an instance started with one step per stage resumes after the grouping, its stage steps up to ${cut.old.at(-1)} recorded under their old names`, async () => {
+      const { review, inputKey } = await approvedMany();
+      const s = stepRuntime();
+      const base = steps(inputKey, () => w.ports());
+      // The steps as they were before the grouping: one per stage. The instance is evicted before `cut.before`'s step.
+      const legacy: StepRuntime = {
+        sleep: (name, ms) => s.runtime.sleep(name, ms),
+        async do(name, config, run) {
+          const group = STAGE_STEPS.find((g) => g.length > 1 && name === 'stage:' + g.at(-1));
+          if (!group) return s.runtime.do(name, config, run);
+          let last: unknown;
+          for (const st of group) {
+            if (st === cut.before) {
+              s.evict();
+              throw new s.Evicted();
+            }
+            last = await s.runtime.do('stage:' + st, config, () => base.runUntil(st));
+          }
+          return last as never;
+        },
+      };
+      await expect(runReviewSteps(legacy, base)).rejects.toBeInstanceOf(s.Evicted);
+      for (const st of cut.old) expect(s.memory.has('stage:' + st)).toBe(true);
+
+      // After the deploy: the same memory, the grouped steps.
+      w.evict();
+      s.resume();
+      const fresh = scriptedBrowser();
+      const outcome = await runReviewSteps(
+        s.runtime,
+        steps(inputKey, () => w.ports({ browser: fresh })),
+      );
+      expect(outcome.status).toBe('succeeded');
+      const done = (await w.agent.getReview(review.id))!;
+      expect(done.state).toBe('succeeded');
+      for (const st of STAGES) expect(done.stages.find((x) => x.stage === st)!.attempts).toBeLessThanOrEqual(1);
+      expect(s.memory.has('stage:' + cut.before)).toBe(true);
+      const reviewed = new Set((await w.store.listScenarios(review.id)).map((x) => x.id));
+      expect(fresh.executions.filter((e) => reviewed.has(e.scenario.id) && e.audits?.axe !== false)).toEqual([]);
+      expect((await w.audit()).filter((r) => r.action === 'result_published')).toHaveLength(1);
+    });
+  }
 
   it('[LIFE-013, BROWSER-012] with a batch limit, no more batch steps run at once than the limit, and every batch still runs', async () => {
     const { inputKey } = await approvedMany();
@@ -1613,9 +1723,12 @@ describe('worker: visual description beside classification', () => {
     };
     const outcome = await runReviewSteps(s.runtime, r);
     expect(outcome.status).toBe('succeeded');
-    // Classification, tests, report and the verdict all ran before the description step finished.
-    expect(order.indexOf('vision:start')).toBeLessThan(order.indexOf('classify'));
+    // The description step started before the step that classifies, reports and publishes the verdict, and that step
+    // finished before the description did.
+    expect(order.indexOf('vision:start')).toBeGreaterThan(-1);
+    expect(order.indexOf('vision:start')).toBeLessThan(order.indexOf('publish'));
     expect(order.indexOf('publish')).toBeLessThan(order.indexOf('vision:end'));
+    expect(order.filter((x) => x === 'classify' || x === 'report')).toEqual([]);
     expect(order.filter((x) => x === 'describe_visual')).toEqual([]);
     const names = [...s.memory.keys()];
     expect(names).toContain('stage:describe_visual');
