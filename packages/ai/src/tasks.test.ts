@@ -269,15 +269,16 @@ describe('intent link task', () => {
     reasoning: { provider: 'deepseek', model: 'deepseek-v4-pro', maxOutputTokens: 4000, fallback: { provider: 'deepseek', model: 'deepseek-flash' } },
   } as Parameters<typeof withPlanDefaults>[0];
 
-  it('[CLASS-020] with a plan the linker is the plan default, also when the repository configured its own reasoning model', () => {
+  it('[CLASS-020, MODEL-011] with a plan the linker is the plan default, also when the repository configured its own reasoning model; that reasoning model is its fallback', () => {
     for (const plan of ['free', 'paid'] as const) {
       const resolved = withPlanDefaults(ownReasoning, plan);
-      expect(resolved.linker).toEqual({ provider: 'workers-ai', model: '@cf/google/gemma-4-26b-a4b-it' });
+      expect(resolved.linker).toEqual({ provider: 'workers-ai', model: '@cf/google/gemma-4-26b-a4b-it', fallback: { provider: 'deepseek', model: 'deepseek-v4-pro' } });
       // The repository's own models stay as configured; no other plan default is mixed in.
       expect(resolved.reasoning).toEqual(ownReasoning.reasoning);
       expect(resolved.visual).toBeUndefined();
       expect(resolved.judge).toBeUndefined();
-      expect(linkerFor({ visual: { provider: 'deepseek', model: 'x' } } as never, plan)).toEqual(PLAN_DEFAULTS[plan].linker);
+      // Without its own reasoning model, the plan's reasoning model is the linker's fallback.
+      expect(linkerFor({ visual: { provider: 'deepseek', model: 'x' } } as never, plan)).toEqual({ ...PLAN_DEFAULTS[plan].linker, fallback: { provider: 'workers-ai', model: PLAN_DEFAULTS[plan].reasoning.model } });
     }
   });
 

@@ -87,13 +87,21 @@ export const PLAN_DEFAULTS: Record<AccountPlan, { visual: ModelRole; reasoning: 
 
 /**
  * CLASS-020: the intent linker, resolved on its own: the configured `models.linker`; else the plan's default
- * when a plan applies (also when the repository configured its own visual or reasoning model); else the
+ * when a plan applies (also when the repository configured its own visual or reasoning model), with the
+ * reasoning model in use as its fallback; else the
  * reasoning model, with its fallback. The reasoning model's output limit is not carried over: a linker call
  * keeps its own (`intent_link`).
  */
 export function linkerFor(models: Pick<RepoConfig['models'], 'linker' | 'reasoning'>, plan: AccountPlan | null): ModelRole | undefined {
   if (models.linker) return models.linker;
-  if (plan) return PLAN_DEFAULTS[plan].linker;
+  if (plan) {
+    // MODEL-011, CLASS-020: when the plan's linker cannot answer (refused or unavailable through its attempts),
+    // the reasoning model in use answers instead, so one model's refusal does not leave a difference unlinked.
+    const linker = PLAN_DEFAULTS[plan].linker;
+    const reasoning = models.reasoning ?? PLAN_DEFAULTS[plan].reasoning;
+    const { maxOutputTokens: _limit, fallback: _own, ...ref } = reasoning;
+    return ref.model === linker.model && ref.provider === linker.provider ? linker : { ...linker, fallback: ref };
+  }
   if (!models.reasoning) return undefined;
   const { maxOutputTokens: _ownLimit, ...reasoning } = models.reasoning;
   return reasoning;
