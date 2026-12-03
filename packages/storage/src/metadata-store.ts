@@ -776,10 +776,17 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     });
   }
 
-  /** AUDIT-003: recompute the whole chain and report the first modified, deleted or reordered record. */
+  /**
+   * AUDIT-003: recompute the whole chain and report the first modified, deleted or reordered record.
+   * Records may be appended while the chain is walked. An append moves the head in the same transaction as
+   * its records, so the head is read after the walk: while it names records the walk did not reach, they were
+   * appended meanwhile and the walk resumes up to it; a record up to a head read earlier that the resumed walk
+   * cannot find was deleted.
+   */
   async verifyAudit(): Promise<{ ok: true; records: number } | { ok: false; brokenAtSeq: number; reason: string }> {
     let expectedSeq = 1;
     let prevHash = '';
+    let head: { seq: number; hash: string } | undefined;
     for (;;) {
       const rows = await this.db.all<AuditRow & { repository: string | null }>(`SELECT ${AUDIT_COLUMNS}, repository FROM audit_log WHERE seq >= ? ORDER BY seq LIMIT ?`, [
         expectedSeq,
@@ -807,17 +814,19 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         prevHash = hash;
         expectedSeq++;
       }
-      if (rows.length < AUDIT_VERIFY_PAGE) break;
+      if (rows.length < AUDIT_VERIFY_PAGE) {
+        if (head && Number(head.seq) > expectedSeq - 1) {
+          return { ok: false, brokenAtSeq: expectedSeq, reason: `record ${expectedSeq} is missing: deleted from the end of the log` };
+        }
+        head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM audit_head WHERE id = 1'))[0];
+        if (!head) return { ok: false, brokenAtSeq: expectedSeq, reason: 'the audit head is missing: deleted' };
+        if (Number(head.seq) > expectedSeq - 1) continue;
+        break;
+      }
     }
     // Rows the walk above cannot reach: numbered below 1 (planted outside the chain).
     const stray = await this.db.all<{ seq: number }>('SELECT seq FROM audit_log WHERE seq < 1 ORDER BY seq LIMIT 1');
     if (stray[0]) return { ok: false, brokenAtSeq: 1, reason: `a record numbered ${Number(stray[0].seq)} is outside the chain: inserted` };
-    const heads = await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM audit_head WHERE id = 1');
-    const head = heads[0];
-    if (!head) return { ok: false, brokenAtSeq: expectedSeq, reason: 'the audit head is missing: deleted' };
-    if (Number(head.seq) > expectedSeq - 1) {
-      return { ok: false, brokenAtSeq: expectedSeq, reason: `record ${expectedSeq} is missing: deleted from the end of the log` };
-    }
     if (Number(head.seq) < expectedSeq - 1 || head.hash !== prevHash) {
       const at = Math.max(1, Math.min(Number(head.seq) + 1, expectedSeq - 1));
       return { ok: false, brokenAtSeq: at, reason: 'the audit head does not match the newest record: modified' };
@@ -1110,10 +1119,14 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     return summary;
   }
 
-  /** BUDGET-006: recompute the whole chain; a changed, removed or inserted entry breaks it. */
+  /**
+   * BUDGET-006: recompute the whole chain; a changed, removed or inserted entry breaks it. Entries appended
+   * while the chain is walked are walked as well, as in `verifyAudit`.
+   */
   async verifySpend(): Promise<{ ok: true; entries: number } | { ok: false; brokenAtSeq: number; reason: string }> {
     let expected = 1;
     let prevHash = '';
+    let head: { seq: number; hash: string } | undefined;
     for (;;) {
       const rows = await this.db.all<{ seq: number; doc: string; prev_hash: string; hash: string; cost_micros: number; review_id: string | null; repository: string; op_id: string }>(
         'SELECT seq, doc, prev_hash, hash, cost_micros, review_id, repository, op_id FROM spend_entries WHERE seq >= ? ORDER BY seq LIMIT ?',
@@ -1140,10 +1153,16 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         prevHash = hash;
         expected++;
       }
-      if (rows.length < AUDIT_VERIFY_PAGE) break;
+      if (rows.length < AUDIT_VERIFY_PAGE) {
+        // Every entry up to a head read before this walk was committed before it: the walk must reach it.
+        if (head && Number(head.seq) > expected - 1) return { ok: false, brokenAtSeq: expected, reason: `entry ${expected} is missing: deleted` };
+        head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM spend_head WHERE id = 1'))[0];
+        if (!head) return { ok: false, brokenAtSeq: expected, reason: 'the spend head is missing: deleted' };
+        // Entries appended since the walk passed their place: walk on to the head.
+        if (Number(head.seq) > expected - 1) continue;
+        break;
+      }
     }
-    const head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM spend_head WHERE id = 1'))[0];
-    if (!head) return { ok: false, brokenAtSeq: expected, reason: 'the spend head is missing: deleted' };
     if (Number(head.seq) !== expected - 1 || head.hash !== prevHash)
       return { ok: false, brokenAtSeq: Math.max(1, expected - 1), reason: 'the spend head does not match the newest entry: entries were removed or modified' };
     return { ok: true, entries: expected - 1 };
