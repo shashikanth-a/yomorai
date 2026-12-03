@@ -1,6 +1,6 @@
 /**
  * The two video sections (LAND-010). The real videos are hosted elsewhere and never enter the repository,
- * so this suite makes its own: a two-second clip, a poster and a caption file, generated in the browser
+ * so this suite makes its own: an eight-second clip, a poster and a caption file, generated in the browser
  * (canvas and Web Audio through MediaRecorder, as VP8/Opus WebM) and served from a second origin with
  * CORS, as a media host would serve them. The clip is saved under every configured name (.mp4 and the
  * AV1 .webm included): browsers read the codec from the stream, and Playwright's Chromium cannot decode
@@ -56,7 +56,11 @@ function mediaHost(dir: string): Promise<{ url: string; requests: string[]; brok
   );
 }
 
-/** A two-second WebM clip with a tone, and a WebP poster, recorded by the browser itself. */
+/**
+ * An eight-second WebM clip with a tone, and a WebP poster, recorded by the browser itself. Long enough that a
+ * slow runner cannot reach its end between playback starting and a test reading the player's state: an ended
+ * clip is paused, which reads as a failure to play.
+ */
 async function makeFixtures(browser: Browser, dir: string) {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
@@ -87,7 +91,7 @@ async function makeFixtures(browser: Browser, dir: string) {
       const tick = () => {
         const t = performance.now() - t0;
         draw(t);
-        if (t < 2000) requestAnimationFrame(tick);
+        if (t < 8000) requestAnimationFrame(tick);
         else r();
       };
       requestAnimationFrame(tick);
@@ -176,7 +180,18 @@ test.describe('videos', () => {
   /** The media files fetched since `from` (an index into host.requests). */
   const fetched = (from: number) => host.requests.slice(from);
   const isDemoFile = (n: string) => n.startsWith('yomorai-demo') && !n.endsWith('.webp');
-  const state = (page: Page, sel: string) => page.locator(sel).evaluate((v: HTMLVideoElement) => ({ paused: v.paused, muted: v.muted, src: v.currentSrc, time: v.currentTime }));
+  const state = (page: Page, sel: string) =>
+    page
+      .locator(sel)
+      .evaluate((v: HTMLVideoElement) => ({
+        paused: v.paused,
+        ended: v.ended,
+        muted: v.muted,
+        src: v.currentSrc,
+        time: v.currentTime,
+        duration: v.duration,
+        state: (v.parentElement as HTMLElement | null)?.dataset.state,
+      }));
 
   test('[LAND-010] without PUBLIC_MEDIA_BASE the page renders no video section', async ({ browser }) => {
     const html = readFileSync(join(tmp, 'without', 'index.html'), 'utf8');
@@ -245,7 +260,7 @@ test.describe('videos', () => {
       await page.keyboard.press('Enter');
       await expect.poll(async () => (await state(page, '[data-explainer-video]')).time, { timeout: 10_000 }).toBeGreaterThan(0);
       const v = await state(page, '[data-explainer-video]');
-      expect(v.paused).toBe(false);
+      expect(v.paused, JSON.stringify(v)).toBe(false);
       expect(v.muted).toBe(false);
       expect(v.src).toBe(host.url + (s.width < 1200 ? MEDIA_FILES.explainer720 : MEDIA_FILES.explainer1080));
       expect(await page.locator('[data-explainer-video]').evaluate((el: HTMLVideoElement) => el.textTracks[0]?.mode)).toBe('showing');
