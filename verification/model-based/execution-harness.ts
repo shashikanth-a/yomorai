@@ -9,7 +9,8 @@ import { EXEC_TERMINAL, executionInit, executionInvariants, executionStep, type 
  *
  * The model abstracts approval away, so the harness approves every review as
  * soon as it is created. Model stages are the implementation's stages before
- * `publish`. Mapping:
+ * `publish`; the stage after it (`generate_tests`) is the model's test
+ * generation (TESTGEN-005). Mapping:
  *   Push          (GitHub only; the implementation learns of it through Deliver)
  *   Deliver(d)    handlePullRequestEvent with delivery id d
  *   Start         startExecution
@@ -19,13 +20,14 @@ import { EXEC_TERMINAL, executionInit, executionInvariants, executionStep, type 
  *   Restart       nothing: only in-flight attempt state is lost
  *   Cancel        cancel
  *   Publish(v)    authorizePublication with conclusion v (the verdict, LIFE-015)
- *   Edit(v)       authorizePublication as the enrichment carrying conclusion v + complete
- *   Finish        complete (a verdict without an edit)
+ *   Edit(v)       authorizePublication as the enrichment carrying conclusion v
+ *   GenerateTests stageStarted(generate_tests) + stageFinished(succeeded, or failed without fail)
+ *   Finish        complete
  */
 const CONCLUSION = { 1: 'success', 2: 'failure' } as const;
 const VERDICT_OF: Record<string, number> = { success: 1, failure: 2 };
 
-const WORK = STAGES.filter((s) => s !== 'publish');
+const WORK = STAGES.slice(0, STAGES.indexOf('publish'));
 export const K: ExecutionConstants = { maxSha: 4, nStages: WORK.length, maxRetry: 2 };
 const PR = 7;
 const idx = (s: string) => parseInt(s.slice(0, 2), 16);
@@ -33,7 +35,10 @@ const idx = (s: string) => parseInt(s.slice(0, 2), 16);
 const shaArb = fc.oneof({ weight: 5, arbitrary: fc.constant(0) }, { weight: 1, arbitrary: fc.integer({ min: 1, max: K.maxSha }) });
 const deliverSha = fc.integer({ min: 1, max: K.maxSha });
 export const resolve = (a: ExecutionAction, known: number): ExecutionAction => (a.type !== 'push' && a.type !== 'deliver' && a.sha === 0 ? { ...a, sha: known || 1 } : a);
-const on = (type: Exclude<ExecutionAction['type'], 'push' | 'deliver' | 'publish' | 'edit'>, weight: number) => ({ weight, arbitrary: shaArb.map((s) => ({ type, sha: s }) as ExecutionAction) });
+const on = (type: Exclude<ExecutionAction['type'], 'push' | 'deliver' | 'publish' | 'edit' | 'tests'>, weight: number) => ({
+  weight,
+  arbitrary: shaArb.map((s) => ({ type, sha: s }) as ExecutionAction),
+});
 const withVerdict = (type: 'publish' | 'edit', weight: number) => ({
   weight,
   arbitrary: fc.tuple(shaArb, fc.oneof({ weight: 4, arbitrary: fc.constant(1 as const) }, { weight: 1, arbitrary: fc.constant(2 as const) })).map(([s, v]) => ({ type, sha: s, v }) as ExecutionAction),
@@ -50,10 +55,11 @@ export const action: fc.Arbitrary<ExecutionAction> = fc.oneof(
   on('cancel', 1),
   withVerdict('publish', 6),
   withVerdict('edit', 4),
-  on('finish', 2),
+  { weight: 4, arbitrary: fc.tuple(shaArb, fc.boolean()).map(([s, failed]) => ({ type: 'tests', sha: s, failed }) as ExecutionAction) },
+  on('finish', 4),
 );
 
-type Compared = Pick<ExecutionState, 'known' | 'review' | 'stage' | 'runs' | 'pubLog' | 'verdict' | 'editLog'>;
+type Compared = Pick<ExecutionState, 'known' | 'review' | 'stage' | 'runs' | 'pubLog' | 'verdict' | 'editLog' | 'tests'>;
 
 function abstract(h: Harness): Compared {
   const shas = Array.from({ length: K.maxSha }, (_, i) => i + 1);
@@ -64,12 +70,16 @@ function abstract(h: Harness): Compared {
   const stage: Record<number, number> = {};
   const runs: Record<number, number> = {};
   const verdict: Record<number, number> = {};
+  const tests: Record<number, 'pending' | 'done'> = {};
   for (const s of shas) {
     const first = snapshot.publications.find((p) => p.sha === sha(s) && !p.interim && !p.enrichment);
     verdict[s] = first?.conclusion ? VERDICT_OF[first.conclusion]! : 0;
     const r = reviews.find((x) => x.target.headSha === sha(s));
     review[s] = !r ? 'none' : ((r.state === 'pending_approval' ? 'queued' : r.state) as ExecReview);
-    stage[s] = r ? r.stages.filter((st) => st.stage !== 'publish' && st.status === 'succeeded').length : 0;
+    stage[s] = r ? r.stages.filter((st) => (WORK as readonly string[]).includes(st.stage) && st.status === 'succeeded').length : 0;
+    // A stage the review's end marked skipped was never generated; one that ran ended generated or failed.
+    const t = r?.stages.find((st) => st.stage === 'generate_tests');
+    tests[s] = t && (t.status === 'succeeded' || t.status === 'failed') ? 'done' : 'pending';
     runs[s] = h.audit.filter((a) => a.action === 'execution_started' && a.target.sha === sha(s)).length;
   }
   return {
@@ -79,11 +89,21 @@ function abstract(h: Harness): Compared {
     runs,
     pubLog: [...new Set(snapshot.publications.filter((p) => !p.enrichment).map((p) => idx(p.sha) + ':' + idx(p.headAtPublication)))].sort(),
     verdict,
+    tests,
     editLog: [...new Set(snapshot.publications.filter((p) => p.enrichment).map((p) => idx(p.sha) + ':' + idx(p.headAtPublication) + ':' + VERDICT_OF[p.conclusion ?? '']))].sort(),
   };
 }
 
-const project = (s: ExecutionState): Compared => ({ known: s.known, review: s.review, stage: s.stage, runs: s.runs, pubLog: [...s.pubLog].sort(), verdict: s.verdict, editLog: [...s.editLog].sort() });
+const project = (s: ExecutionState): Compared => ({
+  known: s.known,
+  review: s.review,
+  stage: s.stage,
+  runs: s.runs,
+  pubLog: [...s.pubLog].sort(),
+  verdict: s.verdict,
+  editLog: [...s.editLog].sort(),
+  tests: s.tests,
+});
 
 /**
  * Applies `actions` to the model and to a fresh coordinator (after `plant`, if
@@ -162,8 +182,18 @@ export function run(actions: ExecutionAction[], plant?: (h: Harness) => void): v
             break;
           }
           expect(h.c.authorizePublication(id, { enrichment: true, conclusion: CONCLUSION[a.v] }).ok, 'edit').toBe(enabled);
-          if (enabled) expect(h.c.complete(id).ok).toBe(true);
           break;
+        case 'tests': {
+          if (!id) {
+            expect(enabled).toBe(false);
+            break;
+          }
+          expect(h.c.stageStarted(id, 'generate_tests').run, 'tests').toBe(enabled);
+          if (!enabled) break;
+          // A failure is recorded on the stage; the review is not failed (TESTGEN-005).
+          expect(h.c.stageFinished(id, 'generate_tests', a.failed ? { status: 'failed', errorCode: 'internal', message: 'boom' } : { status: 'succeeded' }).ok).toBe(true);
+          break;
+        }
         case 'finish':
           if (!id) {
             expect(enabled).toBe(false);
@@ -184,6 +214,9 @@ export function run(actions: ExecutionAction[], plant?: (h: Harness) => void): v
     expect(executionInvariants.AtMostOneLive!(asModel), 'AtMostOneLive').toBe(true);
     expect(executionInvariants.EditNotStale!(asModel), 'EditNotStale').toBe(true);
     expect(executionInvariants.EditKeepsVerdict!(asModel), 'EditKeepsVerdict').toBe(true);
+    expect(executionInvariants.TestsAfterVerdict!(asModel), 'TestsAfterVerdict').toBe(true);
+    expect(executionInvariants.VerdictStands!(asModel), 'VerdictStands').toBe(true);
+    expect(executionInvariants.FinishedAfterTests!(asModel), 'FinishedAfterTests').toBe(true);
     expect(
       [...completions.values()].every((n) => n <= 1),
       'CompletedStageNotReRun',

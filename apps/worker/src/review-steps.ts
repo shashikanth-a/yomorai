@@ -28,6 +28,8 @@ import type { Logger } from '@yomorai/telemetry';
  *   step updates it once the measurement step has finished.
  * - Visual description runs in its own step beside classification (VISUAL-008): the verdict is published
  *   without it, and a last publication step adds the descriptions to the comment once (LIFE-015).
+ * - Test candidates are generated in the step after the verdict's (TESTGEN-005), or, when performance held the
+ *   verdict back, in a step after the final publication. The review ends in whichever step comes last.
  * - Step names are deterministic, every step's timeout is at most 30 minutes, and permanent failures
  *   (invalid configuration, missing authorization, a stale review) are not retried.
  */
@@ -98,7 +100,7 @@ const BATCH_RETRIES: StepConfig['retries'] = { limit: 3, delay: '15 seconds', ba
 
 /** Engine stages in order; the browser stages are preceded by their batch steps. */
 const BEFORE_BROWSER: StageName[] = ['analyze_intent', 'plan_scenarios'];
-const AFTER_BROWSER: StageName[] = ['execute_preview', 'execute_production', 'compare', 'measure_performance', 'describe_visual', 'classify', 'generate_tests', 'report', 'publish'];
+const AFTER_BROWSER: StageName[] = ['execute_preview', 'execute_production', 'compare', 'measure_performance', 'describe_visual', 'classify', 'report', 'publish', 'generate_tests'];
 const VISION_RETRIES: StepConfig['retries'] = STAGE_RETRIES;
 
 export const chunk = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
@@ -249,6 +251,8 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
     if (measured.status === 'stopped' || measured.status === 'failed') return measured;
     // `publish` paused: the report went out with performance pending; now it is updated with the results.
     if (last.status === 'paused') last = await step.do('stage:publish:final', { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runUntil('publish'));
+    // TESTGEN-005: test candidates follow that verdict (a no-op when they were generated already).
+    if (last.status === 'paused') last = await step.do('stage:generate_tests:final', { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runUntil('generate_tests'));
   }
   if (vision) {
     const described = await vision;

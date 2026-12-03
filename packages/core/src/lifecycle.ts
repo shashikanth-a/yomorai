@@ -32,3 +32,9 @@ export const LIVE_STATES: readonly ReviewState[] = ['pending_approval', 'queued'
 export const initialStages = (): StageRecord[] => STAGES.map((stage) => ({ stage, status: 'pending', attempts: 0, startedAt: null, endedAt: null, errorCode: null, message: null }));
 
 export const stageIndex = (stage: StageName): number => STAGES.indexOf(stage);
+
+/**
+ * TESTGEN-005: a stage that follows the publication (test candidates). It starts only once the verdict is
+ * published, runs once, and its outcome never changes what was published.
+ */
+export const afterPublication = (stage: StageName): boolean => stageIndex(stage) > stageIndex('publish');

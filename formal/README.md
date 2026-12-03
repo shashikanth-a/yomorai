@@ -27,9 +27,11 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 | approval (`MC_bug_policy_pusher.cfg`) | — | — | `PolicyApprovalAuthorAndSenderTrusted` violated |
 | approval (`MC_bug_policy_ready.cfg`) | — | — | `PolicyApprovalWriterTrusted` violated |
 | approval (`MC_bug_request.cfg`) | — | — | `ApproverHadPermission` violated |
-| execution | pass | 427,035 | `AtMostOneLive` violated |
+| execution | pass | 1,379,271 | `AtMostOneLive` violated |
 | execution (`MC_bug_edit_stale.cfg`) | — | — | `EditNotStale` violated |
 | execution (`MC_bug_edit_verdict.cfg`) | — | — | `EditKeepsVerdict` violated |
+| execution (`MC_bug_tests_first.cfg`) | — | — | `TestsAfterVerdict` violated |
+| execution (`MC_bug_tests_fail.cfg`) | — | — | `VerdictStands` violated |
 | budget | pass | 23,900 | `WithinBudget` violated |
 | isolation | pass | 868,608 | `ContextDestroyedOnEnd` violated |
 | classification | pass | 944,640 | `IncomparableNoPerfVerdict` violated |
@@ -61,18 +63,18 @@ Requirements: AUTHZ-001, AUTHZ-002, AUTHZ-003, AUTHZ-004, AUTHZ-007, AUTHZ-009, 
 
 ## execution/Execution.tla
 
-Requirements: LIFE-001, LIFE-002, LIFE-004, LIFE-005, LIFE-006, LIFE-007, LIFE-008, LIFE-015.
+Requirements: LIFE-001, LIFE-002, LIFE-004, LIFE-005, LIFE-006, LIFE-007, LIFE-008, LIFE-015, TESTGEN-005.
 
-- **State:** `head`, `inbox` (deliveries, never consumed, so duplicates and reordering are free), `seen`, `known` (newest accepted head), per-SHA `review`, `stage`, `attempts`, `runs`, `doneCnt`, `verdict` (the conclusion published, 0 before), and histories `pubLog` and `editLog` (the comment edits, with the head known and the conclusion each carried).
-- **Actions:** `Push`, `Deliver(d)`, `Start`, `StageOk`, `StageRetry`, `StageFail`, `Restart`, `Cancel`, `Publish` (the verdict; a repeat carries the same verdict, and the review keeps running), `Edit` (the one comment edit that adds visual descriptions, then the review ends), `Finish` (the review ends after its verdict without an edit).
-- **Invariants:** `AtMostOneExecPerTarget`, `CompletedStageNotReRun`, `NoPublishWhenStale`, `AtMostOneLive`, `EditNotStale` (an edit only for the newest accepted head), `EditKeepsVerdict` (an edit carries the published verdict).
+- **State:** `head`, `inbox` (deliveries, never consumed, so duplicates and reordering are free), `seen`, `known` (newest accepted head), per-SHA `review`, `stage`, `attempts`, `runs`, `doneCnt`, `verdict` (the conclusion published, 0 before), `tests` (test generation, `pending` or `done`), and histories `pubLog` and `editLog` (the comment edits, with the head known and the conclusion each carried).
+- **Actions:** `Push`, `Deliver(d)`, `Start`, `StageOk`, `StageRetry`, `StageFail`, `Restart`, `Cancel`, `Publish` (the verdict; a repeat carries the same verdict, and the review keeps running), `Edit` (the one comment edit that adds visual descriptions), `GenerateTests` (test candidates, only after the verdict; generated or failed, the review keeps running), `Finish` (the review ends after its verdict, its edit if any, and its test candidates).
+- **Invariants:** `AtMostOneExecPerTarget`, `CompletedStageNotReRun`, `NoPublishWhenStale`, `AtMostOneLive`, `EditNotStale` (an edit only for the newest accepted head), `EditKeepsVerdict` (an edit carries the published verdict), `TestsAfterVerdict` (test candidates only after the verdict), `VerdictStands` (a review with a published verdict never ends failed), `FinishedAfterTests` (a review succeeds only after its test candidates).
 - **Action properties:** `TerminalIsFinal`, `NoStageAfterCancel`, `VerdictIsFinal` (a published verdict is never replaced).
-- **Liveness:** `RunningEventuallyTerminal` (weak fairness on `StageOk`, `Publish` and `Finish` per SHA).
+- **Liveness:** `RunningEventuallyTerminal` (weak fairness on `StageOk`, `Publish`, `GenerateTests` and `Finish` per SHA).
 - **Bounds:** 3 SHAs, 2 deliveries per SHA, 2 stages, 1 retry, 2 verdicts.
 - **Assumptions:** deliveries are processed one at a time (single-writer per repository); a stage's completion is recorded atomically with its effect.
 - **Re-runs:** a person's re-run of a finished review (LIFE-019) is a new review of the same target, not a delivery; it is modelled in `approval/Approval.tla` (`Request`). Here `runs` counts the executions one review's deliveries can cause.
-- **Abstraction limits:** approval is abstracted away (see `approval`); staleness is judged against the newest head the orchestrator has *accepted* (`known`), not GitHub's true head — a push whose webhook has not yet arrived cannot be seen, which is the residual window recorded in the threat model; one pull request; the 14 real stages are represented by 2; the conclusion is an abstract value (what the descriptions add is not modelled, because the classifier never sees them, VISUAL-008).
-- **Bug variants:** `MC_bug.cfg`: newer deliveries do not supersede older reviews and `Publish` does not check staleness (violates `AtMostOneLive`/`NoPublishWhenStale`). `MC_bug_edit_stale.cfg`: the edit does not re-check that the review still runs for the newest head (violates `EditNotStale`). `MC_bug_edit_verdict.cfg`: the edit carries a recomputed conclusion (violates `EditKeepsVerdict`).
+- **Abstraction limits:** approval is abstracted away (see `approval`); staleness is judged against the newest head the orchestrator has *accepted* (`known`), not GitHub's true head — a push whose webhook has not yet arrived cannot be seen, which is the residual window recorded in the threat model; one pull request; the real stages before publication are represented by 2, and the one after it (`generate_tests`) by `GenerateTests`; the conclusion is an abstract value (what the descriptions add is not modelled, because the classifier never sees them, VISUAL-008).
+- **Bug variants:** `MC_bug.cfg`: newer deliveries do not supersede older reviews and `Publish` does not check staleness (violates `AtMostOneLive`/`NoPublishWhenStale`). `MC_bug_edit_stale.cfg`: the edit does not re-check that the review still runs for the newest head (violates `EditNotStale`). `MC_bug_edit_verdict.cfg`: the edit carries a recomputed conclusion (violates `EditKeepsVerdict`). `MC_bug_tests_first.cfg`: test generation may start before the verdict (violates `TestsAfterVerdict`). `MC_bug_tests_fail.cfg`: a failed test generation fails the review (violates `VerdictStands`).
 
 ## budget/Budget.tla
 

@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { Permission } from '@yomorai/schemas';
-import { basePolicy, finishStages, harness, sha, type Harness } from '../../packages/core/src/testing.ts';
+import { basePolicy, finishAfterPublication, finishStages, harness, sha, type Harness } from '../../packages/core/src/testing.ts';
 import {
   approvalInit,
   approvalInvariants,
@@ -195,6 +195,7 @@ function run(first: HeadDelivery, actions: ApprovalAction[], plant?: (h: Harness
         if (next) {
           finishStages(h.c, cur!.id);
           expect(h.c.authorizePublication(cur!.id).ok).toBe(true);
+          finishAfterPublication(h.c, cur!.id);
           expect(h.c.complete(cur!.id).ok).toBe(true);
         } else if (cur && cur.state !== 'succeeded') {
           expect(h.c.authorizePublication(cur.id).ok, 'publication without a running review').toBe(false);

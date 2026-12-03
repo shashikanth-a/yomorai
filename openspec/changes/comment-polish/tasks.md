@@ -78,3 +78,10 @@
 
 - [x] 11.1 On the Worker, a derived scenario that runs whatever the other visits find starts as soon as the batch that found it has finished; the rest start once every visit has been seen. The chosen set, the step names and what each step runs never depend on completion order (BROWSER-009, SCEN-010, LIFE-013).
 - [x] 11.2 A batch runs the derived scenarios its visit's page alone makes sure itself, as soon as the visit's preview has found them and beside its production passes, and reports them; the Workflow starts only the rest. The in-process engine starts whatever the visits seen so far make sure (BROWSER-009, SCEN-010, LIFE-013).
+
+## 12. The verdict before test candidates (TESTGEN-005)
+
+- [x] 12.1 `generate_tests` follows `publish` in the stage order; the coordinator starts it only after the verdict, ends the review only after it, and does not run a failed one again (TESTGEN-005).
+- [x] 12.2 The pipeline generates candidates after the verdict; a failure is recorded on the stage and the review completes; the stored report's count is updated without publishing (TESTGEN-005, TESTGEN-001).
+- [x] 12.3 The Worker runs the stage as its own step after the verdict's, and after the final publication when performance held the verdict back (TESTGEN-005, LIFE-013).
+- [x] 12.4 `Execution.tla` and its model-based conformance cover test generation after the verdict, with two planted defects (TESTGEN-005).

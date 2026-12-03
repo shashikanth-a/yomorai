@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 250
-critical: 86
+count: 251
+critical: 87
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -3850,6 +3850,7 @@ requirements:
       - "10.1"
       - "11.1"
       - "11.2"
+      - "12.3"
       - "17.1"
   - id: LIFE-014
     title: Permanent errors and deterministic operation keys
@@ -4879,6 +4880,7 @@ requirements:
         where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[TESTGEN-001]"
     tasks:
+      - "12.2"
       - "15.1"
   - id: TESTGEN-002
     title: Candidate contents
@@ -4941,6 +4943,32 @@ requirements:
         ref: "[TESTGEN-004]"
     tasks:
       - "15.2"
+  - id: TESTGEN-005
+    title: Test candidates after the verdict
+    capability: test-generation
+    critical: true
+    statement: Test candidates SHALL be generated, for the runs TESTGEN-001 allows, only after the verdict is published (LIFE-015); the check run and comment SHALL NOT wait for them or depend on them, and SHALL NOT be published again for them. The review SHALL end only once test generation has ended. A failure SHALL be recorded on the `generate_tests` stage, not retried, and SHALL NOT fail the review. A retried attempt SHALL store no candidate twice.
+    spec: openspec/changes/comment-polish/specs/test-generation/spec.md
+    acceptance:
+      - The pull request does not wait for test candidates
+      - Test generation fails
+      - A test step retried after its attempt died
+      - Performance holds the verdict back
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[TESTGEN-005]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[TESTGEN-005]"
+    tasks:
+      - "12.1"
+      - "12.2"
+      - "12.3"
+      - "12.4"
   - id: BUDGET-001
     title: Usage metering
     capability: usage-budget
