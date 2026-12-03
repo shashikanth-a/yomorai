@@ -258,6 +258,33 @@ describe('execution pool', () => {
     );
   });
 
+  it('[BROWSER-009, SCEN-010] when derived scenarios do not all fit, those that run whatever the other visits find start before a slow visit has been seen', async () => {
+    const events: string[] = [];
+    const trace: Trace = { peak: 0, violations: [], contexts: 0 };
+    const inner = scriptedBrowser([0], trace);
+    // Previews of route /c are slow; everything else is quick.
+    const slow: BrowserProvider = {
+      name: 'scripted',
+      execute: async (r) => {
+        events.push('start ' + r.scenario.id + ':' + r.environment);
+        if (r.scenario.route === '/c' && r.environment === 'preview' && r.scenario.steps.length === 1) await new Promise((resolve) => setTimeout(resolve, 150));
+        const out = await inner.execute(r);
+        events.push('end ' + r.scenario.id + ':' + r.environment);
+        return out;
+      },
+      close: async () => {},
+    };
+    // Six visits find two each, room for 11 of the 12: one visit's best is chosen whatever the other five find.
+    const { report } = await review(6, [0], { maxScenarios: 17 }, undefined, slow);
+    expect(trace.violations).toEqual([]);
+    expect(report.scenarios.filter((s) => s.status === 'skipped_limit')).toHaveLength(1);
+    const lastVisitC = events.map((e, i) => (e.startsWith('end sc-visit-c') && e.endsWith(':preview') ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+    const firstDerived = events.findIndex((e) => e.startsWith('start ') && e.endsWith(':preview') && !e.startsWith('start sc-visit-'));
+    expect(lastVisitC).toBeGreaterThanOrEqual(0);
+    expect(firstDerived).toBeGreaterThanOrEqual(0);
+    expect(firstDerived).toBeLessThan(lastVisitC);
+  });
+
   it('[VISUAL-006] a scenario is compared as soon as its executions have landed, before a slower scenario has finished', async () => {
     const events: string[] = [];
     const inner = scriptedBrowser([0], { peak: 0, violations: [], contexts: 0 });

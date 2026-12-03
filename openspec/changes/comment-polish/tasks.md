@@ -73,3 +73,8 @@
 - [x] 10.2 `affectsVerdict` in core, the same rule as the reports' collapsed list (CLASS-007).
 - [x] 10.3 The comment and check text drop "Run details": the models line, ignore rules and masked regions when any, and analyses that did not complete stay; cost and test candidates stay in the CLI, HTML and dashboard reports (GH-011).
 - [x] 10.4 The report records every model that answered and its task from the spend ledger (`modelCalls`); the models line names the intent linker even when none of its proposals was kept (CLASS-006).
+
+## 11. Derived scenarios start with the batch that found them (BROWSER-009, SCEN-010, LIFE-013)
+
+- [x] 11.1 On the Worker, a derived scenario that runs whatever the other visits find starts as soon as the batch that found it has finished; the rest start once every visit has been seen. The chosen set, the step names and what each step runs never depend on completion order (BROWSER-009, SCEN-010, LIFE-013).
+- [x] 11.2 A batch runs the derived scenarios its visit's page alone makes sure itself, as soon as the visit's preview has found them and beside its production passes, and reports them; the Workflow starts only the rest. The in-process engine starts whatever the visits seen so far make sure (BROWSER-009, SCEN-010, LIFE-013).

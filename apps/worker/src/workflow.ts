@@ -1,6 +1,6 @@
 import { AgentWorkflow, type AgentWorkflowEvent, type AgentWorkflowStep } from 'agents/workflows';
 import { NonRetryableError } from 'cloudflare:workflows';
-import { chooseDerived, precaptureProduction } from '@yomorai/engine';
+import { chooseDerived, precaptureProduction, sureDerived } from '@yomorai/engine';
 import { effectiveConfig } from './repo-config.ts';
 import type { GitHubPort } from '@yomorai/core';
 import type { Scenario, YomoraiError } from '@yomorai/schemas';
@@ -45,7 +45,11 @@ import { withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } fro
  *                           each finished execution and comparison, in the database, so a
  *                           retried step repeats only unfinished work (LIFE-008)
  *   exec:<wave>:<n>         browser work per batch of scenarios, fanned out in parallel; each
- *                           holds one of the repository's browser slots (BROWSER-012)
+ *                           holds one of the repository's browser slots (BROWSER-012). Derived
+ *                           scenarios that run whatever other visits find run in the batch of
+ *                           the visit that found them, or start as soon as it has finished
+ *                           (`exec:w2:<batch>:<n>`); the rest once every visit has run
+ *                           (`exec:w2:all:<n>`)
  *   finish                  release what the review still holds in the ledger, drop the
  *                           prepared input, and show the final state on the check run when
  *                           the review ended without a report
@@ -88,7 +92,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       const runner = runners.get(runners.idFromName(reviewId + ':' + name));
       const r = await runner.runBatch({ reviewId, repository, installationId, selftest: Boolean(selftest), inputKey: prepared.ok ? prepared.inputKey : '', name, scenarios });
       if (!r.ok) throw new NonRetryableError(r.message, r.code);
-      return { derived: r.derived };
+      return { derived: r.derived, ranDerived: r.ranDerived };
     };
     // AUTHZ-008: a pre-capture instance captures production for the baseline cache and does nothing else.
     if (event.payload.precapture) {
@@ -158,6 +162,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         runBatch: (name, scenarios) =>
           env.BATCH_RUNNER ? runBatchIsolated(env.BATCH_RUNNER, name, scenarios) : withPorts('exec:' + name, (ports) => runPreparedBatch(ports, inputs, inputKey, scenarios, 'batch:' + name)),
         chooseDerived: (planned, found, limits) => chooseDerived(planned, found, limits).run,
+        sureDerived: (planned, found, seen, limits) => sureDerived(planned, found, seen, limits),
         now: () => Date.now(),
         maxParallelBatches: browserLimitOf(env),
       });

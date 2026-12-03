@@ -28,3 +28,20 @@ export function chooseDerived(planned: Scenario[], found: Record<string, Scenari
   const chosen = prioritise(candidates, room);
   return { run: chosen.scenarios, omitted: chosen.omitted };
 }
+
+/**
+ * The derived scenarios found by the visits in `seen` that `chooseDerived` runs whatever the visits not yet seen
+ * find (SCEN-010), so they may start now, before those visits have run, and the choice still never depends on
+ * completion order. A candidate is sure when the candidates that could come before it in priority order, those
+ * seen and at most `maxDerivedPerRoute` from each visit not yet seen, leave it within the room. When every visit's
+ * derived scenarios fit (`fitsAlways`), that is every candidate seen; with every visit seen, it is exactly what
+ * `chooseDerived` runs.
+ */
+export function sureDerived(planned: Scenario[], found: Record<string, Scenario[]>, seen: Iterable<string>, limits: DerivationLimits): Scenario[] {
+  const { visits, room, fitsAlways } = derivationPlan(planned, limits);
+  const known = new Set(seen);
+  const candidates = planned.filter((s) => known.has(s.id)).flatMap((s) => found[s.id] ?? []);
+  if (fitsAlways) return candidates;
+  const unseen = [...visits.values()].filter((id) => !known.has(id)).length;
+  return prioritise(candidates, candidates.length).scenarios.slice(0, Math.max(0, room - unseen * limits.maxDerivedPerRoute));
+}

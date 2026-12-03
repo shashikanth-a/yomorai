@@ -11,7 +11,13 @@ import type { Logger } from '@yomorai/telemetry';
  *   comparisons, on one browser with several contexts, and records every finished execution and
  *   comparison. The stage steps that follow assemble those records in plan order.
  * - Scenarios derived from what the first wave's visits found run in a second wave; which ones run is
- *   decided from the first wave's results by the same rule the engine applies (SCEN-007, SCEN-010).
+ *   decided from the first wave's results by the same rule the engine applies (SCEN-007, SCEN-010). The
+ *   second wave does not wait for the whole first wave. A visit's derived scenarios that run whatever the
+ *   other visits find run inside the visit's own batch, as soon as its preview has found them, beside its
+ *   production passes (`ranDerived`). Those that the batch's visits together make sure start as soon as the
+ *   batch has finished, in steps `exec:w2:<batch>:<n>`; those that compete with scenarios not found yet start
+ *   once every visit has run, in steps `exec:w2:all:<n>`. What each step runs depends only on recorded step results, never on the
+ *   order batches finished in, so its name stays deterministic and the scenarios that run are the same.
  * - Deployments that are not ready yet are polled between steps with durable sleep: no step stays open
  *   while waiting. The readiness deadline is fixed by the first probe, a step result, so it is the same on
  *   every replay of the Workflow; later probes are given it.
@@ -62,10 +68,19 @@ export interface ReviewSteps {
   runVision?(): Promise<StageRun>;
   /** The scenarios the plan stage chose (after it has run). */
   planned(): Promise<{ scenarios: Scenario[]; maxScenarios: number; maxDerivedPerRoute: number }>;
-  /** Run one batch: previews, production passes and comparisons of `scenarios`; visits report what they found. */
-  runBatch(name: string, scenarios: Scenario[]): Promise<{ derived: Record<string, Scenario[]> }>;
+  /**
+   * Run one batch: previews, production passes and comparisons of `scenarios`; visits report what they found, and
+   * `ranDerived` the derived scenarios the batch ran itself (those `sureDerived` gives for one visit alone). A result
+   * recorded before batches ran any has none.
+   */
+  runBatch(name: string, scenarios: Scenario[]): Promise<{ derived: Record<string, Scenario[]>; ranDerived?: string[] }>;
   /** The derived scenarios that run, chosen from what every visit found. */
   chooseDerived(planned: Scenario[], found: Record<string, Scenario[]>, limits: { maxScenarios: number; maxDerivedPerRoute: number }): Scenario[];
+  /**
+   * The derived scenarios found by the visits in `seen` (planned scenario ids) that run whatever the other visits
+   * find: always among what `chooseDerived` returns once every visit has been seen, so they may start at once.
+   */
+  sureDerived(planned: Scenario[], found: Record<string, Scenario[]>, seen: string[], limits: { maxScenarios: number; maxDerivedPerRoute: number }): Scenario[];
   now(): number;
   /**
    * Batch steps in flight at once (default: every batch of a wave). The Worker passes the repository's
@@ -151,28 +166,67 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
     if (stopped(o)) return o;
   }
 
-  // Browser work: first wave, the planned scenarios; second wave, what their visits found.
+  // Browser work: first wave, the planned scenarios; second wave, what their visits found. Every batch step, of
+  // either wave, takes one of `maxParallelBatches` lanes, first come first served.
   const plan = await step.do('plan:read', { retries: STAGE_RETRIES, timeout: '2 minutes' }, () => r.planned());
-  const batch = async (wave: string, scenarios: Scenario[]) => {
-    // Batches of at most BATCH_SIZE, but small enough that every browser lane has one: a wave of 12
-    // scenarios with 6 lanes runs as 6 batches of 2, not 3 batches of 4 (fewer, longer, uneven steps).
-    const lanes = Math.max(1, r.maxParallelBatches ?? Math.ceil(scenarios.length / BATCH_SIZE));
-    const groups = chunk(scenarios, Math.min(BATCH_SIZE, Math.max(1, Math.ceil(scenarios.length / lanes))));
-    const results: { derived: Record<string, Scenario[]> }[] = [];
-    let next = 0;
-    const lane = async () => {
-      while (next < groups.length) {
-        const i = next++;
-        results[i] = await step.do('exec:' + wave + ':' + i, { retries: BATCH_RETRIES, timeout: STEP_TIMEOUT }, () => r.runBatch(wave + ':' + i, groups[i]!));
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(groups.length, Math.max(1, r.maxParallelBatches ?? groups.length)) }, lane));
-    return results;
+  const limit = Math.max(1, r.maxParallelBatches ?? Number.POSITIVE_INFINITY);
+  let busy = 0;
+  const waiting: (() => void)[] = [];
+  const exec = async (name: string, scenarios: Scenario[]) => {
+    if (busy < limit) busy++;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await step.do('exec:' + name, { retries: BATCH_RETRIES, timeout: STEP_TIMEOUT }, () => r.runBatch(name, scenarios));
+    } finally {
+      // The lane passes to the next batch waiting, or is free.
+      const next = waiting.shift();
+      if (next) next();
+      else busy--;
+    }
   };
-  const first = await batch('w1', plan.scenarios);
-  const found = Object.assign({}, ...first.map((b) => b.derived)) as Record<string, Scenario[]>;
-  const derived = r.chooseDerived(plan.scenarios, found, plan);
-  if (derived.length) await batch('w2', derived);
+  // Batches of at most BATCH_SIZE, but small enough that every browser lane has one: `demand` scenarios with 6
+  // lanes run as 6 batches of 2, not 3 batches of 4 (fewer, longer, uneven steps).
+  const groupsOf = (scenarios: Scenario[], demand: number) => {
+    const lanes = Math.max(1, r.maxParallelBatches ?? Math.ceil(demand / BATCH_SIZE));
+    return chunk(scenarios, Math.min(BATCH_SIZE, Math.max(1, Math.ceil(demand / lanes))));
+  };
+  const first = groupsOf(plan.scenarios, plan.scenarios.length);
+  const started = new Set<string>();
+  const second: Promise<unknown>[] = [];
+  const launch = (name: string, scenarios: Scenario[], demand: number) =>
+    groupsOf(scenarios, demand).forEach((group, n) => {
+      const batch = exec(name + ':' + n, group);
+      // Awaited below; a failure is handled there, not left unhandled while the first wave still runs.
+      batch.catch(() => {});
+      second.push(batch);
+    });
+  const results = await Promise.all(
+    first.map(async (group, i) => {
+      const result = await exec('w1:' + i, group);
+      // SCEN-007, SCEN-010: the batch itself ran what each visit's page alone made sure, beside the visit's production
+      // passes. What the batch's visits found together makes sure as well starts now. Both depend on this batch's
+      // recorded result alone, so the step names and their scenarios are the same on every replay, whichever batch
+      // finished first. Sized as if every first-wave batch found as many.
+      const ran = new Set(result.ranDerived ?? []);
+      for (const id of ran) started.add(id);
+      const sure = r
+        .sureDerived(
+          plan.scenarios,
+          result.derived,
+          group.map((s) => s.id),
+          plan,
+        )
+        .filter((s) => !ran.has(s.id));
+      for (const s of sure) started.add(s.id);
+      launch('w2:' + i, sure, sure.length * first.length);
+      return result;
+    }),
+  );
+  // The rest of the choice, once every visit has been seen: plan order, never completion order.
+  const found = Object.assign({}, ...results.map((b) => b.derived)) as Record<string, Scenario[]>;
+  const rest = r.chooseDerived(plan.scenarios, found, plan).filter((s) => !started.has(s.id));
+  launch('w2:all', rest, rest.length);
+  await Promise.all(second);
 
   let last: StageRun = { status: 'paused' };
   let vision: Promise<StageRun> | null = null;

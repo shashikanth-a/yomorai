@@ -163,7 +163,7 @@ export interface BatchInput {
   scenarios: Scenario[];
 }
 
-export type BatchAnswer = { ok: true; derived: Record<string, Scenario[]> } | { ok: false; code: string; message: string };
+export type BatchAnswer = { ok: true; derived: Record<string, Scenario[]>; ranDerived: string[] } | { ok: false; code: string; message: string };
 
 /**
  * One scenario batch of a review (LIFE-013, BROWSER-012), run in a Durable Object of its own, addressed by
@@ -198,7 +198,7 @@ export class BatchRunner extends DurableObject<Env> {
         (ports) => runPreparedBatch(ports, inputsOf(env), input.inputKey, input.scenarios, 'batch:' + input.name),
         (e) => e,
       );
-      return { ok: true, derived: r.derived };
+      return { ok: true, derived: r.derived, ranDerived: r.ranDerived };
     } catch (error) {
       if (isPermanent(error)) return { ok: false, code: (error as YomoraiError).code, message: (error as Error).message };
       throw error;

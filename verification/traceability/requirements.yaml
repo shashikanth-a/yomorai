@@ -360,6 +360,8 @@ requirements:
         ref: "[BROWSER-009]"
     tasks:
       - "2.1"
+      - "11.1"
+      - "11.2"
   - id: BROWSER-010
     title: Event-driven readiness
     capability: browser-execution
@@ -3846,6 +3848,8 @@ requirements:
       - "3.1"
       - "3.11"
       - "10.1"
+      - "11.1"
+      - "11.2"
       - "17.1"
   - id: LIFE-014
     title: Permanent errors and deterministic operation keys
@@ -4293,6 +4297,8 @@ requirements:
         ref: "[SCEN-010]"
     tasks:
       - "2.4"
+      - "11.1"
+      - "11.2"
   - id: SCEN-011
     title: Opt-in interaction scenarios only on changed routes
     capability: scenario-planning

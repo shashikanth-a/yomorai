@@ -1160,6 +1160,7 @@ describe('one-click setup: stored credentials in a review run', () => {
         planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
         runBatch: async () => ({ derived: {} }),
         chooseDerived: () => [],
+        sureDerived: () => [],
         now: () => NOW,
       });
     // D1 down for the first poll, back for the second: one durable wait, then the real probe with the client.
@@ -1228,6 +1229,7 @@ describe('one-click setup: stored credentials in a review run', () => {
         planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
         runBatch: async () => ({ derived: {} }),
         chooseDerived: () => [],
+        sureDerived: () => [],
         now: () => now,
       });
     let outcome: Awaited<ReturnType<typeof run>> | null = null;
@@ -1342,6 +1344,7 @@ describe('one-click setup: stored credentials in a review run', () => {
         planned: async () => ({ scenarios: [], maxScenarios: 1, maxDerivedPerRoute: 1 }),
         runBatch: async () => ({ derived: {} }),
         chooseDerived: () => [],
+        sureDerived: () => [],
         now: () => NOW,
       });
     expect(await run(blip.resolve)).toMatchObject({ status: 'succeeded' });
