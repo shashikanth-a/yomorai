@@ -287,6 +287,18 @@ export const trialConfig = (opts: { signedIn?: boolean } = {}): RepoConfig =>
   });
 
 /** Runs the trial's review: production's commit unknown, the changed file placed on no route. */
+/** The reasoning model with its classification calls refused by the provider (MODEL-016), when asked. */
+function classifyRefused(model: ModelProvider, down: boolean): ModelProvider {
+  if (!down) return model;
+  return {
+    ...model,
+    complete: async (r) => {
+      if (r.system.includes('state what this pull request intends')) return model.complete(r);
+      throw new YomoraiError('provider_unavailable', 'Workers AI request failed: AiError (code 3040)', { retryable: true });
+    },
+  };
+}
+
 export async function trialReview(opts: {
   body: string;
   linker?: ModelProvider | null;
@@ -315,6 +327,8 @@ export async function trialReview(opts: {
   modelQuestions?: string[];
   /** The intent model also returns an item the description does not support (INTENT-007). */
   invent?: boolean;
+  /** The reasoning model answers intent but its provider refuses every classification call (MODEL-016). */
+  classifyDown?: boolean;
 }) {
   const engine = await createLocalEngine({
     repository: 'acme/atlas',
@@ -324,7 +338,11 @@ export async function trialReview(opts: {
     browser: heroBrowser({ drift: opts.drift ?? true, stray: opts.stray ?? false }),
     models: opts.noModels
       ? {}
-      : { reasoning: trialReasoner(opts.body, opts.regressionKinds, opts.modelQuestions, { invent: opts.invent ?? false }), linker: opts.linker ?? null, linkerFallback: opts.linkerFallback ?? null },
+      : {
+          reasoning: classifyRefused(trialReasoner(opts.body, opts.regressionKinds, opts.modelQuestions, { invent: opts.invent ?? false }), opts.classifyDown ?? false),
+          linker: opts.linker ?? null,
+          linkerFallback: opts.linkerFallback ?? null,
+        },
     clock: new ManualClock(),
     ids: new SequentialIds(),
     actor: 'local:test',

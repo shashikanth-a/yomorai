@@ -151,6 +151,8 @@ interface ClassifyResult {
   linkProposals?: IntentLinkProposalRecord[];
 }
 
+/** CLASS-007: the gate rules that say a difference was decided without a model's assessment (MODEL-003, -009, -016). */
+const NO_ASSESSMENT_RULES = new Set(['no_assessment', 'invalid_model_output', 'model_output_truncated', 'model_refused', 'provider_unavailable']);
 /** CLASS-020: why a linker call was not made or not answered; each is recorded as an evidence gap. */
 const LINK_CALL_FAILURES = new Set([
   'budget_exhausted',
@@ -1430,15 +1432,26 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       reason: 'intent link proposal for ' + x.differences + ' difference(s) not made (' + x.code + '): ' + x.message,
     }));
     // MODEL-016: differences the provider could not assess are an evidence gap, with the provider's error code.
+    // CLASS-007: one gap per scenario and checkpoint the failed batch covers, so each is weighed against the
+    // differences it actually concerns, not only the batch's first.
     for (const f of providerFailures) {
-      const first = list.find((o) => o.id === f.observationIds[0]) ?? list[0]!;
-      gaps.push({
-        kind: 'model_io',
-        environment: 'preview',
-        scenarioId: first.scenarioId,
-        checkpoint: first.checkpoint,
-        reason: 'AI assessment for ' + f.observationIds.length + ' difference(s) not made (provider_unavailable): ' + f.message,
-      });
+      const places = new Map<string, { scenarioId: string; checkpoint: string; n: number }>();
+      for (const id of f.observationIds) {
+        const o = list.find((x) => x.id === id);
+        if (!o) continue;
+        const key = o.scenarioId + '\u0000' + o.checkpoint;
+        const p = places.get(key) ?? { scenarioId: o.scenarioId, checkpoint: o.checkpoint, n: 0 };
+        p.n++;
+        places.set(key, p);
+      }
+      for (const p of places.values())
+        gaps.push({
+          kind: 'model_io',
+          environment: 'preview',
+          scenarioId: p.scenarioId,
+          checkpoint: p.checkpoint,
+          reason: 'AI assessment for ' + p.n + ' difference(s) not made (provider_unavailable): ' + f.message,
+        });
     }
     const linkProposals: IntentLinkProposalRecord[] = linked?.proposals ?? [];
 
@@ -1580,7 +1593,12 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const quietModelGaps = r.gaps.filter((g) => g.kind === 'model_io').length - modelGaps;
     const gapCount = r.gaps.length - quietModelGaps;
     const partialReasons: string[] = r.notes.filter((n): n is string => Boolean(n));
-    if (unassessed && deps.models.reasoning) partialReasons.push(unassessed + ' difference(s) were decided without a model assessment');
+    // CLASS-007: a difference decided without an assessment weighs on the outcome only when it counts toward the
+    // verdict; the others are said in the note below, never as a reason the review is partial.
+    const unassessedFindings = findings.filter((f) => f.gate.rules.some((rule) => NO_ASSESSMENT_RULES.has(rule)));
+    const quietUnassessed = Math.min(unassessed, unassessedFindings.filter((f) => !affectsVerdict(f)).length);
+    const weighedUnassessed = unassessed - quietUnassessed;
+    if (weighedUnassessed && deps.models.reasoning) partialReasons.push(weighedUnassessed + ' difference(s) were decided without a model assessment');
     const notCompared = r.runs.filter((x) => !x.preview || !x.production).length;
     if (notCompared) partialReasons.push(notCompared + ' scenario(s) did not run in both environments');
     // Source files of the application changed, yet nothing was compared: that is not a clean result.
@@ -1618,6 +1636,11 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         };
     }
     const notes = notesOf(r, vision);
+    if (quietUnassessed && deps.models.reasoning)
+      notes.push(
+        (quietUnassessed === 1 ? '1 difference was' : quietUnassessed + ' differences were') +
+          ' decided without a model assessment; none of them affects the verdict.',
+      );
     if (quietModelGaps)
       notes.push(
         (quietModelGaps === 1 ? '1 AI request could not be made; the differences it concerns' : quietModelGaps + ' AI requests could not be made; the differences they concern') +

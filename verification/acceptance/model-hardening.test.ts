@@ -155,6 +155,30 @@ describe('model I/O hardening', () => {
     expect(drifted.notes ?? []).not.toContainEqual(expect.stringContaining('do not affect the verdict'));
   });
 
+  it('[MODEL-016, CLASS-007] a classification the provider refused about differences that do not affect the verdict is a gap and a note, not a partial review; one that does weigh stays partial', async () => {
+    const { outcome } = await trialReview({ body: BODY_QUOTING_NOTE, classifyDown: true, drift: false, stray: false, categories: ['visual', 'dom'] });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    const report = outcome.report!;
+    const unassessed = report.findings.filter((f) => f.gate.rules.includes('provider_unavailable'));
+    expect(unassessed.length).toBeGreaterThan(0);
+    expect(unassessed.some(affectsVerdict)).toBe(false);
+    // One gap per scenario and checkpoint the refused batch covered, each concerning only what does not weigh.
+    const gaps = report.evidenceGaps.filter((g) => g.kind === 'model_io' && g.reason.startsWith('AI assessment for'));
+    expect(gaps.length).toBe(new Set(unassessed.map((f) => f.observation.scenarioId + '|' + f.observation.checkpoint)).size);
+    expect(report.partial).toBe(false);
+    expect(report.partialReasons ?? []).toEqual([]);
+    expect(report.notes).toContainEqual(expect.stringMatching(/^\d+ differences? (was|were) decided without a model assessment; none of them affects the verdict\.$/));
+    // With production's margin drifting, a refused classification concerns a difference that weighs: partial.
+    const drifted = (await trialReview({ body: BODY_QUOTING_NOTE, classifyDown: true, drift: true, stray: false, categories: ['visual', 'dom'] })).outcome.report!;
+    expect(drifted.partial).toBe(true);
+    // Only the differences that weigh are counted as the reason; the others are said in the note.
+    const weighs = drifted.findings.filter((f) => f.gate.rules.includes('provider_unavailable') && affectsVerdict(f)).length;
+    const quiet = drifted.findings.filter((f) => f.gate.rules.includes('provider_unavailable') && !affectsVerdict(f)).length;
+    expect(weighs).toBeGreaterThan(0);
+    expect(drifted.partialReasons).toContain(weighs + ' difference(s) were decided without a model assessment');
+    expect(drifted.notes).toContain(quiet + ' differences were decided without a model assessment; none of them affects the verdict.');
+  });
+
   it('[CLASS-007] a finding weighs on the verdict exactly when the reports do not list it collapsed', () => {
     const classifications = ['intended_change', 'unintended_change', 'confirmed_regression', 'inconclusive', 'environmental_difference'] as const;
     for (const classification of classifications)
