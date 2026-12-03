@@ -20,14 +20,15 @@ import { startLocalServer, type LocalServer } from '../../../../packages/adapter
 import { sampleObservation } from '../../../../packages/schemas/src/testing.ts';
 import { sampleCandidate, sampleEvidence, sampleFinding, sampleReview, sampleUsage } from '../../../../packages/storage/src/testing.ts';
 import { sampleConfig } from '../../../../verification/e2e/review.ts';
-import { getJson, isApiFailure, repoPath, sendJson } from '../api/client.ts';
-import { fetchAuditVerify, fetchReviewSpend, fetchReviews, fetchSpend, keys } from '../api/queries.ts';
+import { getJson, isApiFailure, onDemand, repoPath, sendJson } from '../api/client.ts';
+import { fetchAuditVerify, fetchReviewSpend, fetchReviews, fetchSpend, keys, retryUnlessClientError } from '../api/queries.ts';
 import { ReviewList } from '../screens/ReviewList.tsx';
 import { Repositories } from '../screens/Repositories.tsx';
 import { Settings } from '../screens/Settings.tsx';
 import { Tests } from '../screens/Tests.tsx';
 import { Usage } from '../screens/Usage.tsx';
 import { Amount, SpendNotice } from '../components/Spend.tsx';
+import { ErrorPanel } from '../components/ui.tsx';
 import { SETTINGS_SECTIONS } from '../screens/settings/sections.ts';
 import { pick, regionsOf, supportedBy } from '../lib/evidence.ts';
 
@@ -503,6 +504,35 @@ describe('dashboard: spend checked while it is written', () => {
       expect(isApiFailure(await answering(bad, () => failure(fetchSpend(REPO, month, 'repository'))))).toBe(true);
     }
     expect(await answering({ ...view, stillWriting: true }, () => fetchReviewSpend('rev-1'))).toMatchObject({ stillWriting: true, verified: false });
+  });
+
+  it('[AUDIT-008, AUDIT-005] a response the dashboard cannot read says so, and is not retried', async () => {
+    const e = await answering({ ok: true }, () => failure(fetchAuditVerify()));
+    expect(isApiFailure(e) && e.unreadable).toBe(true);
+    expect(retryUnlessClientError(0, e)).toBe(false);
+    const panel = renderToStaticMarkup(createElement(ErrorPanel, { error: e }));
+    expect(panel).toContain('The server sent something the dashboard cannot read');
+    expect(panel).not.toContain('could not be reached');
+    // A network failure is still retried, and still says the server could not be reached.
+    const offline = await answering(null, () => failure(Promise.reject(new (class extends Error {})('x'))));
+    expect(retryUnlessClientError(0, offline)).toBe(true);
+  });
+
+  it('[AUDIT-008] a part of the dashboard that could not be downloaded says to reload, and is downloaded again next time', async () => {
+    let calls = 0;
+    const load = onDemand(async () => {
+      calls++;
+      if (calls === 1) throw new TypeError('Failed to fetch dynamically imported module');
+      return { ready: true };
+    });
+    const e = await failure(load());
+    expect(isApiFailure(e) && e.loadFailed).toBe(true);
+    expect((e as Error).message).toContain('Reload the page');
+    expect(renderToStaticMarkup(createElement(ErrorPanel, { error: e }))).toContain('Part of the dashboard could not load');
+    expect(retryUnlessClientError(0, e)).toBe(true);
+    expect(await load()).toEqual({ ready: true });
+    expect(await load()).toEqual({ ready: true });
+    expect(calls).toBe(2);
   });
 
   it('[AUDIT-008, BUDGET-008] a ledger still being written gets a quiet note, not the red "cannot be verified" banner; a failed check keeps it', () => {

@@ -17,6 +17,7 @@ describe('dependency boundaries', () => {
     const r = run(fileURLToPath(new URL('./fixtures/violations', import.meta.url)));
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('apps/web/src/heavy.ts: imports values from "@yomorai/schemas"');
+    expect(r.stderr).toContain('apps/web/src/deep.ts: imports values from "@yomorai/schemas/src/review.ts"');
   });
 
   it('[DEPLOYOPS-003] passes on the real repository', () => {

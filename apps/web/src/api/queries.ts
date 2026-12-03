@@ -20,7 +20,7 @@ import type {
   TestCandidate,
   UsageResponse,
 } from '@yomorai/schemas';
-import { getBlob, getJson, getParsed, isApiFailure, repoPath } from './client.ts';
+import { getBlob, getJson, getParsed, isApiFailure, onDemand, repoPath } from './client.ts';
 
 const enc = encodeURIComponent;
 
@@ -79,7 +79,7 @@ export const fetchAudit = (r: string, beforeSeq: number | null, signal?: AbortSi
  * Typed boundary: the light schemas (`zod/mini`), loaded on the first read that needs them so the code that
  * validates does not weigh on the dashboard's first load.
  */
-const schemas = () => import('@yomorai/schemas/light');
+const schemas = onDemand(() => import('@yomorai/schemas/light'));
 
 /** AUDIT-005, AUDIT-008: read through its schema, so a malformed answer is an error, never a verdict. */
 export const fetchAuditVerify = async (signal?: AbortSignal): Promise<AuditVerifyResponse> => getParsed((await schemas()).AuditVerifyResponse, '/api/audit/verify', signal);
@@ -124,4 +124,5 @@ export function useEvidenceJson<T>(item: Pick<EvidenceView, 'id' | 'contentUrl' 
   });
 }
 
-export const retryUnlessClientError = (count: number, error: unknown): boolean => !(isApiFailure(error) && error.status >= 400 && error.status < 500) && count < 2;
+/** A 4xx or a response the dashboard cannot read is not retried; it would only fail the same way. */
+export const retryUnlessClientError = (count: number, error: unknown): boolean => !(isApiFailure(error) && ((error.status >= 400 && error.status < 500) || error.unreadable)) && count < 2;
