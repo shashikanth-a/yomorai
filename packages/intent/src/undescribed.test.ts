@@ -295,7 +295,7 @@ describe('uncertainty diagnostics', () => {
 
   it("[INTENT-011] a question about Yomorai's mapping of routes to components or files is internal even when it names them", () => {
     // Which route renders a component is Yomorai's route map to work out, not a decision for the author.
-    expect(audienceOf('Which known route renders the Hero component containing hero__note (likely "/")?')).toBe('internal');
+    expect(audienceOf('Which known route renders the Hero component containing hero__badge (likely "/")?')).toBe('internal');
     expect(audienceOf('Which page renders src/components/Hero.tsx?')).toBe('internal');
     expect(audienceOf('What route is the Pricing component mounted on?')).toBe('internal');
     expect(audienceOf('Which routes render the changed HeroZoom component?')).toBe('internal');

@@ -451,7 +451,7 @@ describe('model link proposals', () => {
   it('[CLASS-020] generated class names count for nothing; a name counts only by its whole words', () => {
     const names = (classes: string[], id: string | null = null) => note({}, { elementNames: { id, testId: null, classes, name: null } });
     // CSS modules, emotion/styled hashes and Tailwind utilities say nothing about the element.
-    for (const generated of ['styles_hero__x8f2', 'hero_x8f2', 'css-1hero2', 'mt-4', 'hero__note']) expect(relevantToElement(HERO, names([generated])), generated).toBe(false);
+    for (const generated of ['styles_hero__x8f2', 'hero_x8f2', 'css-1hero2', 'mt-4', 'hero__badge']) expect(relevantToElement(HERO, names([generated])), generated).toBe(false);
     // Whole words only: "heroic" is not "hero", and "heros" in an id is not split into "hero".
     expect(relevantToElement(HERO, names(['heroic-banner']))).toBe(false);
     expect(relevantToElement(HERO, names([], 'superheros'))).toBe(false);

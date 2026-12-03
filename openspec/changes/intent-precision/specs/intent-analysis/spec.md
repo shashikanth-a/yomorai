@@ -61,7 +61,7 @@ ID INTENT-011. Every uncertainty reason and open question SHALL be recorded with
 - **THEN** the question is recorded as internal
 
 #### Scenario: A model's question about which route renders a component
-- **WHEN** the model asks "Which known route renders the Hero component containing hero__note (likely "/")?", "Which page renders src/components/Hero.tsx?" or "What route is the Pricing component mounted on?"
+- **WHEN** the model asks "Which known route renders the Hero component containing hero__badge (likely "/")?", "Which page renders src/components/Hero.tsx?" or "What route is the Pricing component mounted on?"
 - **THEN** each is recorded as internal, although each names a component or file
 
 #### Scenario: A model's question about where the author wants a component
