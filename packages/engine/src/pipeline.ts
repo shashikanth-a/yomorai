@@ -1637,10 +1637,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     }
     const notes = notesOf(r, vision);
     if (quietUnassessed && deps.models.reasoning)
-      notes.push(
-        (quietUnassessed === 1 ? '1 difference was' : quietUnassessed + ' differences were') +
-          ' decided without a model assessment; none of them affects the verdict.',
-      );
+      notes.push((quietUnassessed === 1 ? '1 difference was' : quietUnassessed + ' differences were') + ' decided without a model assessment; none of them affects the verdict.');
     if (quietModelGaps)
       notes.push(
         (quietModelGaps === 1 ? '1 AI request could not be made; the differences it concerns' : quietModelGaps + ' AI requests could not be made; the differences they concern') +
