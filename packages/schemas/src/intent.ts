@@ -111,6 +111,11 @@ export const IntentRecord = z.strictObject({
        * (which may reach any element). Absent in older records: treated as true.
        */
       global: z.boolean().optional(),
+      /**
+       * SCEN-015: with `allRoutes`, true when every reason is a stylesheet or design tokens (how pages look, not what
+       * their links and controls do). Absent in older records and for scoped changes: treated as false.
+       */
+      styleOnly: z.boolean().optional(),
     })
     .optional(),
   /** `undiscoverable` when endpoints cannot be resolved statically (INTENT-006). */

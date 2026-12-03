@@ -4384,10 +4384,11 @@ requirements:
     title: Interactions only where the change reaches
     capability: scenario-planning
     critical: false
-    statement: On a page visited only because the change may alter every page (a stylesheet, the shell, configuration, an unplaceable file), the planner SHALL run the visit and SHALL list the scenarios derived from the page's links and controls as not run, with that reason; they run on pages the change reaches, critical pages and configured scenarios' pages.
+    statement: On a page visited only because a stylesheet or design tokens may change how every page looks, the planner SHALL run the visit and SHALL list the scenarios derived from the page's links and controls as not run, with that reason; they run on pages the change reaches, critical pages and configured scenarios' pages. When any reason the change is global is code, configuration or an unplaceable module, they SHALL run on every visited page.
     spec: openspec/changes/comment-polish/specs/scenario-planning/spec.md
     acceptance:
       - A stylesheet change
+      - A global change in code
     methods:
       - acceptance
       - e2e

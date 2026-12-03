@@ -450,9 +450,11 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       const why = routeNotChangedReason(path, changeScope);
       if (why) return why + ' (budgets.limits.deriveOn: changed_routes)';
     }
-    // SCEN-014: a page visited only because the change is global (a stylesheet, the shell, configuration, an
-    // unplaceable file) is checked by its visit; its links and controls are run only where the change reaches.
-    if (changeScope?.allRoutes && !reachedOrCritical(path)) return 'this page is visited only because the change may alter every page; its links and controls are not run';
+    // SCEN-015: a page visited only because a stylesheet or design tokens may change how every page looks is checked
+    // by its visit; its links and controls run only where the change reaches. A code, configuration or unplaceable
+    // change may break them anywhere, so there they run.
+    if (changeScope?.allRoutes && changeScope.styleOnly === true && !reachedOrCritical(path))
+      return 'this page is visited only because a stylesheet change may alter how every page looks; its links and controls are not run';
     return null;
   };
   /** Routes the import graph reached, configured critical routes and configured scenarios' routes. */
@@ -1095,12 +1097,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           const limited = limitDerived(derived, config.budgets.limits.maxDerivedPerRoute);
           const why = notChangedReason(scenario.route);
           // SCEN-011: on a route whose own source did not change, what the page offers is listed, not run.
-          if (why)
-            onFound(
-              scenario,
-              [],
-              [...limited.kept.map((s) => ({ ...s, status: 'route_not_changed' as const, notes: [...s.notes, 'not run: ' + why] })), ...limited.omitted],
-            );
+          if (why) onFound(scenario, [], [...limited.kept.map((s) => ({ ...s, status: 'route_not_changed' as const, notes: [...s.notes, 'not run: ' + why] })), ...limited.omitted]);
           else onFound(scenario, limited.kept, limited.omitted);
         }
       }
