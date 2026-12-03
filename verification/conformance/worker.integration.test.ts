@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ManualClock, monthKey, SequentialIds, type BlobStore, type BrowserProvider, type ExecutionRequest, type ExecutionResult } from '@yomorai/core';
 import { encodePng } from '@yomorai/analysis-visual';
 import { createApi } from '@yomorai/api';
-import { chooseDerived, type LedgerPort } from '@yomorai/engine';
+import { chooseDerived, sureDerived, type LedgerPort } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
 import { CHECK_NAME, runActionIdentifier, runAgainAction } from '@yomorai/reporting';
 import { STAGES, YomoraiError, type AuditRecord, type Review, type ReviewEvent, type StartReviewResponse } from '@yomorai/schemas';
@@ -912,6 +912,7 @@ describe('worker: review as Workflow steps', () => {
     },
     runBatch: (name, scenarios) => (batches.push(name), runPreparedBatch(portsFor('exec:' + name), w.inputs, inputKey, scenarios, 'batch:' + name)),
     chooseDerived: (planned, found, limits) => chooseDerived(planned, found, limits).run,
+    sureDerived,
     now: () => w.clock.now(),
   });
 
@@ -1407,6 +1408,7 @@ describe('worker: visual description beside classification', () => {
       planned: async () => ({ scenarios: [], maxScenarios: 25, maxDerivedPerRoute: 2 }),
       runBatch: async () => ({ derived: {} }),
       chooseDerived: () => [],
+      sureDerived: () => [],
       now: () => 0,
     };
     const outcome = await runReviewSteps(s.runtime, r);
@@ -1428,6 +1430,8 @@ describe('worker: wide fan-out', () => {
     const sc = (id: string) => ({ id }) as unknown as Parameters<ReviewSteps['runBatch']>[1][number];
     const planned = ['a', 'b', 'c', 'd', 'e', 'f'].map(sc);
     const derived = Array.from({ length: 12 }, (_, i) => sc('d' + i));
+    // Each visit finds two of them, and all of them fit.
+    const foundBy = (id: string) => derived.slice(planned.findIndex((p) => p.id === id) * 2).slice(0, 2);
     const sizes: Record<string, number> = {};
     let inFlight = 0;
     let peak = 0;
@@ -1441,9 +1445,10 @@ describe('worker: wide fan-out', () => {
         peak = Math.max(peak, inFlight);
         await new Promise((resolve) => setTimeout(resolve, 5));
         inFlight--;
-        return { derived: name.startsWith('w1') ? { [list[0]!.id]: [] } : {} };
+        return { derived: name.startsWith('w1') ? { [list[0]!.id]: foundBy(list[0]!.id) } : {} };
       },
-      chooseDerived: () => derived,
+      chooseDerived: (from, found) => from.flatMap((p) => found[p.id] ?? []),
+      sureDerived: (_, found, seen) => seen.flatMap((id) => found[id] ?? []),
       now: () => 0,
       maxParallelBatches: 12,
     };
@@ -1459,6 +1464,135 @@ describe('worker: wide fan-out', () => {
         .map(([, n]) => n),
     ).toEqual(Array.from({ length: 12 }, () => 1));
     expect(peak).toBe(12);
+  });
+});
+
+describe('worker: derived scenarios start with the batch that found them', () => {
+  type Sc = Parameters<ReviewSteps['runBatch']>[1][number];
+  const visitOf = (route: string) => ({ id: 'visit' + route, route, viewport: 'desktop-1280', steps: [{ action: 'visit' }], priority: 50 }) as unknown as Sc;
+  const derivedOf = (route: string, n: number, priority: number) => ({ id: 'derived' + route + '-' + n, route, viewport: 'desktop-1280', steps: [{}, {}], priority }) as unknown as Sc;
+  const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** Review steps over a scripted batch runner: `found` per visit id, and how long each first-wave batch takes. */
+  function scripted(planned: Sc[], found: Record<string, Sc[]>, limits: { maxScenarios: number; maxDerivedPerRoute: number }, delayOf: (name: string) => Promise<unknown>) {
+    const ran: Record<string, string[]> = {};
+    const events: string[] = [];
+    const r: ReviewSteps = {
+      probeDeployments: async () => ({ ready: true }),
+      runUntil: async (stage) => ({ status: stage === 'publish' ? 'succeeded' : 'paused' }),
+      planned: async () => ({ scenarios: planned, ...limits }),
+      runBatch: async (name, list) => {
+        ran[name] = list.map((s) => s.id);
+        events.push('start:' + name);
+        await delayOf(name);
+        events.push('end:' + name);
+        return { derived: Object.fromEntries(list.filter((s) => found[s.id]).map((s) => [s.id, found[s.id]!])) };
+      },
+      chooseDerived: (from, f, l) => chooseDerived(from, f, l).run,
+      sureDerived,
+      now: () => 0,
+      maxParallelBatches: 12,
+    };
+    return { r, ran, events };
+  }
+
+  it('[SCEN-010, BROWSER-009, LIFE-013] a derived scenario starts as soon as the batch that found it has finished, while a slow unrelated first-wave batch still runs', async () => {
+    const planned = ['/a', '/b', '/c'].map(visitOf);
+    const found: Record<string, Sc[]> = { 'visit/a': [derivedOf('/a', 1, 60), derivedOf('/a', 2, 40)], 'visit/b': [derivedOf('/b', 1, 60)], 'visit/c': [derivedOf('/c', 1, 60)] };
+    let release!: () => void;
+    // The batch visiting /c finishes only once the scenarios /a and /b found have run (or, failing that, after 300 ms).
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+      setTimeout(resolve, 300);
+    });
+    const s = stepRuntime();
+    const { r, ran, events } = scripted(planned, found, { maxScenarios: 25, maxDerivedPerRoute: 2 }, async (name) => {
+      if (name === 'w1:2') return slow;
+      await settle(2);
+      if (['end:w2:0:0', 'end:w2:0:1', 'end:w2:1:0'].every((e) => events.includes(e))) release();
+    });
+    expect((await runReviewSteps(s.runtime, r)).status).toBe('succeeded');
+    // The derived scenarios ran in steps named after the batch that found them, before the slow batch ended.
+    expect(ran['w2:0:0']!.length + ran['w2:0:1']!.length + ran['w2:1:0']!.length).toBe(3);
+    for (const name of ['w2:0:0', 'w2:0:1', 'w2:1:0']) expect(events.indexOf('end:' + name)).toBeLessThan(events.indexOf('end:w1:2'));
+    // /c's own derived scenario started once /c had been visited, never before (BROWSER-009).
+    expect(events.indexOf('start:w2:2:0')).toBeGreaterThan(events.indexOf('end:w1:2'));
+    // Every derived scenario that is chosen ran exactly once.
+    const second = Object.entries(ran)
+      .filter(([name]) => name.startsWith('w2:'))
+      .flatMap(([, ids]) => ids);
+    expect(second.sort()).toEqual(
+      Object.values(found)
+        .flat()
+        .map((x) => x.id)
+        .sort(),
+    );
+  });
+
+  it('[SCEN-010, SCEN-005, LIFE-013] under the scenario limit the same derived scenarios run in the same named steps whatever order the batches finish in, and a replay runs none again', async () => {
+    // Four visits find two each; room for 7 of the 8. Each visit's best runs whatever the others find; the rest
+    // compete by priority once every visit has been seen.
+    const routes = ['/a', '/b', '/c', '/d'];
+    const planned = routes.map(visitOf);
+    const found: Record<string, Sc[]> = Object.fromEntries(routes.map((route, i) => ['visit' + route, [derivedOf(route, 1, 90 - 10 * i), derivedOf(route, 2, 10 + 10 * i)]]));
+    const limits = { maxScenarios: planned.length + 7, maxDerivedPerRoute: 2 };
+    const chosen = chooseDerived(planned, found, limits).run.map((x) => x.id);
+    expect(chosen).toHaveLength(7);
+    expect(chosen).not.toContain('derived/a-2');
+    const orders = [
+      [0, 1, 2, 3],
+      [3, 2, 1, 0],
+      [2, 0, 3, 1],
+      [1, 3, 0, 2],
+    ];
+    const finishing = (order: number[]) => (name: string) => settle(name.startsWith('w1:') ? 4 * (order.indexOf(Number(name.slice(3))) + 1) : 1);
+    let reference: Record<string, string[]> | null = null;
+    for (const order of orders) {
+      const s = stepRuntime();
+      const { r, ran, events } = scripted(planned, found, limits, finishing(order));
+      expect((await runReviewSteps(s.runtime, r)).status).toBe('succeeded');
+      const second = Object.entries(ran).filter(([name]) => name.startsWith('w2:'));
+      // Exactly the chosen set, each once.
+      expect(second.flatMap(([, ids]) => ids).sort()).toEqual([...chosen].sort());
+      // Each batch's best started before the last first-wave batch finished; the rest only after it.
+      const lastEnd = events.indexOf('end:w1:' + order[3]);
+      for (const i of order.slice(0, 3)) expect(events.indexOf('start:w2:' + i + ':0')).toBeLessThan(lastEnd);
+      for (const [name] of second.filter(([n]) => n.startsWith('w2:all:'))) expect(events.indexOf('start:' + name)).toBeGreaterThan(lastEnd);
+      // The same steps, with the same scenarios, whatever the order.
+      reference ??= ran;
+      expect(ran).toEqual(reference);
+      // A replay of the finished Workflow, its batches finishing in another order, runs no batch again.
+      const replay = scripted(planned, found, limits, finishing([...order].reverse()));
+      expect((await runReviewSteps(s.runtime, replay.r)).status).toBe('succeeded');
+      expect(replay.ran).toEqual({});
+    }
+    expect(Object.keys(reference!).sort()).toEqual(['w1:0', 'w1:1', 'w1:2', 'w1:3', 'w2:0:0', 'w2:1:0', 'w2:2:0', 'w2:3:0', 'w2:all:0', 'w2:all:1', 'w2:all:2']);
+  });
+
+  it('[BROWSER-012, LIFE-013] first-wave batches and the derived batches started beside them share the browser limit', async () => {
+    const routes = ['/a', '/b', '/c', '/d', '/e'];
+    const planned = routes.map(visitOf);
+    const found: Record<string, Sc[]> = Object.fromEntries(routes.map((route) => ['visit' + route, [derivedOf(route, 1, 60), derivedOf(route, 2, 50)]]));
+    let inFlight = 0;
+    let peak = 0;
+    const s = stepRuntime();
+    const { r, ran } = scripted(planned, found, { maxScenarios: 25, maxDerivedPerRoute: 2 }, async (name) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await settle(name === 'w1:0' ? 2 : 6);
+      inFlight--;
+    });
+    expect((await runReviewSteps(s.runtime, { ...r, maxParallelBatches: 2 })).status).toBe('succeeded');
+    expect(peak).toBe(2);
+    // Every derived scenario still ran, once.
+    const second = Object.entries(ran)
+      .filter(([name]) => name.startsWith('w2:'))
+      .flatMap(([, ids]) => ids);
+    expect(second.sort()).toEqual(
+      Object.values(found)
+        .flat()
+        .map((x) => x.id)
+        .sort(),
+    );
   });
 });
 

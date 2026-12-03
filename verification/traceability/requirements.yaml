@@ -360,6 +360,7 @@ requirements:
         ref: "[BROWSER-009]"
     tasks:
       - "2.1"
+      - "10.1"
   - id: BROWSER-010
     title: Event-driven readiness
     capability: browser-execution
@@ -4285,6 +4286,7 @@ requirements:
         ref: "[SCEN-010]"
     tasks:
       - "2.4"
+      - "10.1"
   - id: SCEN-011
     title: Opt-in interaction scenarios only on changed routes
     capability: scenario-planning

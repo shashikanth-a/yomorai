@@ -115,10 +115,12 @@ Stages 4 to 6 share one dependency-driven pool of browser executions
   from request events, with a bounded wait (`analysis.readiness`).
 
 On Cloudflare the same work is split into Workflow steps: one `stage:<name>`
-step per stage, and `exec:<wave>:<n>` batch steps of four scenarios fanned
-out in parallel, each holding one of the repository's browser slots in its
-`RepoAgent` and comparing screenshots inside the browser
-(`apps/worker/src/review-steps.ts`).
+step per stage, and `exec:<wave>:<n>` batch steps of up to four scenarios
+fanned out in parallel, each holding one of the repository's browser slots in
+its `RepoAgent` and comparing screenshots inside the browser
+(`apps/worker/src/review-steps.ts`). Scenarios derived from a page start as
+soon as the batch that visited it has finished when they are chosen whatever
+the other pages offer; the rest once every page has been visited.
 
 ## Coordinator and ledger: single writers
 

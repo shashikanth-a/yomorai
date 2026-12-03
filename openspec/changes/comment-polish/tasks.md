@@ -66,3 +66,7 @@
 - [x] 9.1 Derived link and control scenarios are listed as not run on pages visited only for a global change (SCEN-015).
 - [x] 9.2 A spacing difference on an unchanged box needs changed pixels on it (VISUAL-009).
 - [x] 9.3 A file named with a possessive ("package.json's") is recognised as the file (GH-011).
+
+## 10. Derived scenarios start with the batch that found them (BROWSER-009, SCEN-010, LIFE-013)
+
+- [x] 10.1 On the Worker, a derived scenario that runs whatever the other visits find starts as soon as the batch that found it has finished; the rest start once every visit has been seen. The chosen set, the step names and what each step runs never depend on completion order (BROWSER-009, SCEN-010, LIFE-013).
