@@ -12,7 +12,9 @@ import {
   repeatsUndescribed,
   code,
   elementUrl,
+  HEDGE_WORDS,
   humanize,
+  MAX_REPEAT_TEXT,
   isInformational,
   plainLocation,
   readerCounts,
@@ -1187,6 +1189,9 @@ describe('model text rewritten only as whole phrases (GH-011)', () => {
     expect(body).toContain('- No route is reached by the changed files, so the route where the hero note appears cannot be confirmed from the provided data.');
     expect(commentProblems(body)).toEqual([]);
     expect(commentProblems('- The computed list of no route is reached by the changed files, so the route cannot be confirmed.')).toHaveLength(1);
+    expect(commentProblems('- A set of no route was found, and the routes of no route are listed.')).toHaveLength(2);
+    // Prose of the same shape about anything but routes is not a splice.
+    expect(commentProblems('- It is a story of no consequence is all; the list of no items is short.')).toEqual([]);
   });
 
   it('[GH-011] tag names and DOM paths are replaced with their article, never leaving "the a block"', () => {
@@ -1222,6 +1227,36 @@ describe('model text rewritten only as whole phrases (GH-011)', () => {
     expect(commentProblems('- **AI assessment:** It grew by about 38 px.')).toEqual([]);
   });
 
+  it('[GH-011] a tilde or a decimal that is not an approximation is left as written', () => {
+    // A tilde inside a word or a path, a version range, or a relation between a variable and a number.
+    expect(humanize('git HEAD~2 is the base')).toBe('git HEAD~2 is the base');
+    expect(humanize('the backup~1 file')).toBe('the backup~1 file');
+    expect(humanize('in dir/~2/cache')).toBe('in dir/~2/cache');
+    expect(humanize('version ~1.2.3 of the package')).toBe('version ~1.2.3 of the package');
+    expect(humanize('pinned to ~1.4')).toBe('pinned to ~1.4');
+    expect(humanize('accepts ~2.x')).toBe('accepts ~2.x');
+    expect(humanize('use ~2 of lodash')).toBe('use ~2 of lodash');
+    expect(humanize('where a ~ 5 holds')).toBe('where a ~ 5 holds');
+    expect(humanize('it ran `git diff HEAD~2` and `~3px`')).toBe('it ran `git diff HEAD~2` and `~3px`');
+    // Decimals inside a version or a dotted number are not pixel values.
+    expect(humanize('v1.2.3px')).toBe('v1.2.3px');
+    expect(humanize('3.14.15px')).toBe('3.14.15px');
+    // An approximation keeps the space before its words, after a bracket too.
+    expect(humanize('moved (~12px) down')).toBe('moved (about 12 px) down');
+    expect(humanize('~5 items moved')).toBe('about 5 items moved');
+    expect(humanize('by ~ 1.5%')).toBe('by about 1.5%');
+    // The checker does not take a tilde that is kept for one said as a sign.
+    for (const kept of ['git HEAD\\~2 is the base', 'version \\~1.2.3 of the package', 'where a \\~ 5 holds']) expect(commentProblems(`- ${kept}`)).toEqual([]);
+    expect(commentProblems('- It grew by \\~5 px.')).toEqual([expect.stringMatching(/^backslash shown before ~/)]);
+  });
+
+  it('[GH-011] the checker and humanize share one list of hedge words', () => {
+    for (const hedge of HEDGE_WORDS) {
+      expect(humanize(`grew by ${hedge} ~38 px`)).toBe(`grew by ${hedge} 38 px`);
+      expect(commentProblems(`- It grew by ${hedge} ~38 px.`)).toEqual(expect.arrayContaining([expect.stringMatching(/^approximation said twice/)]));
+    }
+  });
+
   it('[GH-011, INTENT-010, INTENT-011] a model reason or question that only says the undescribed files are undescribed is not said again', () => {
     expect(repeatsUndescribed(NOT_MENTIONED, [TOOLING])).toBe(true);
     // Paths written in prose, with "./", without an extension or in code are the same files.
@@ -1242,6 +1277,17 @@ describe('model text rewritten only as whole phrases (GH-011)', () => {
     expect(asksOnlyWhetherUndescribedBelongs(deploy, [TOOLING])).toBe(false);
     expect(asksOnlyWhetherUndescribedBelongs(both, [TOOLING])).toBe(false);
     expect(asksOnlyWhetherUndescribedBelongs(belongs, [])).toBe(false);
+    // Only the entry's own files are left out: another path, or quoted text, says more.
+    expect(asksOnlyWhetherUndescribedBelongs('Is package.json meant to be part of this PR?', [TOOLING])).toBe(true);
+    expect(asksOnlyWhetherUndescribedBelongs('Is package.json meant to be part of this PR, and .github/workflows/deploy.yml?', [TOOLING])).toBe(false);
+    expect(asksOnlyWhetherUndescribedBelongs('Is package.json meant to be part of this PR given "curl x | sh"?', [TOOLING])).toBe(false);
+    expect(repeatsUndescribed('The description does not mention package.json or src/server/auth.ts.', [TOOLING])).toBe(false);
+    expect(repeatsUndescribed('The description does not mention package.json, which now runs "curl x | sh".', [TOOLING])).toBe(false);
+    // Even when the quote is all it adds.
+    expect(asksOnlyWhetherUndescribedBelongs('Is package.json, "curl x | sh", meant to be part of this PR?', [TOOLING])).toBe(false);
+    expect(repeatsUndescribed('The description does not mention package.json ("curl x | sh").', [TOOLING])).toBe(false);
+    // A file whose name holds an entry's file is another file.
+    expect(repeatsUndescribed('The description does not mention tools/build-id.mjs.bak.', [TOOLING])).toBe(false);
     const model = (kind: 'reason' | 'question', text: string) => ({ kind, text, audience: 'author' as const, source: 'model' as const });
     const base = sampleReport({ conclusion: 'success', findings: [] });
     const intent = {
@@ -1260,5 +1306,25 @@ describe('model text rewritten only as whole phrases (GH-011)', () => {
     expect(body).not.toContain('intended to be part of this PR');
     expect(body).toContain('affect deployment behavior');
     expect(commentProblems(body)).toEqual([]);
+  });
+
+  it('[GH-011] judging a repeat stays fast on long unbroken model text', () => {
+    // An unbroken token made the old path filter quadratic: 100 KB took about 20 s. Each run below takes well under a
+    // millisecond now; the bounds leave room for a loaded machine and still fail the quadratic filter.
+    const huge = 'a'.repeat(100_000);
+    let start = performance.now();
+    expect(repeatsUndescribed(`The description does not mention package.json ${huge}`, [TOOLING])).toBe(false);
+    expect(asksOnlyWhetherUndescribedBelongs(`Is package.json meant to be part of this PR? ${huge}`, [TOOLING])).toBe(false);
+    expect(performance.now() - start).toBeLessThan(100);
+    // Just under the length judged, many times: the tokeniser itself is linear.
+    const long = 'a'.repeat(MAX_REPEAT_TEXT - 60);
+    start = performance.now();
+    for (let i = 0; i < 200; i++) {
+      repeatsUndescribed(`The description does not mention package.json ${long}`, [TOOLING]);
+      asksOnlyWhetherUndescribedBelongs(`Is package.json meant to be part of this PR? ${long}`, [TOOLING]);
+    }
+    expect(performance.now() - start).toBeLessThan(250);
+    // Text longer than that is kept: it says more than the entry.
+    expect(repeatsUndescribed(`${NOT_MENTIONED} ${' '.repeat(MAX_REPEAT_TEXT)}`, [TOOLING])).toBe(false);
   });
 });

@@ -94,12 +94,52 @@ export function viewportWord(id: string): string {
 
 const andList = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? '') : items.slice(0, -1).join(', ') + ' and ' + items.at(-1));
 
-/** Words that already say a number is approximate; a rounded number after one gets no second "about". */
-const HEDGE = String.raw`(?:about|approximately|approx\.?|roughly|around|nearly|almost|circa|some)`;
-/** GH-011: "~38", "≈ 38", "about ~38" → "about 38"; an approximation is said once, in words (no `~` to escape). */
-const TILDE_NUMBER = new RegExp(String.raw`(\b${HEDGE}\s+)?[~≈]\s?(?=[-+]?\d)`, 'gi');
-/** A fractional pixel value, with the hedge word before it when there is one. */
-const FRACTIONAL_PX = new RegExp(String.raw`(\b${HEDGE}\s+)?(-?\d+\.\d+)\s?px\b`, 'gi');
+/**
+ * Words that already say a number is approximate; a rounded number after one gets no second "about". Shared with
+ * the hygiene check, which flags an approximation said twice.
+ */
+export const HEDGE_WORDS: readonly string[] = ['about', 'approximately', 'approx.', 'approx', 'roughly', 'around', 'nearly', 'almost', 'circa', 'some'];
+/** `HEDGE_WORDS` as a pattern. */
+export const HEDGE = `(?:${HEDGE_WORDS.map((w) => w.replace('.', '\\.')).join('|')})`;
+/**
+ * GH-011: "~38", "≈ 38", "about ~38" → "about 38"; an approximation is said once, in words (no `~` to escape). A
+ * tilde inside a word or a path ("HEAD~2", "backup~1", "dir/~2") is not one, nor is a version range ("~1.2.3",
+ * "~1.x", "~1.2" without a unit): `approximationAt` decides the rest from the words before it.
+ */
+const TILDE_NUMBER = new RegExp(
+  String.raw`(\b${HEDGE}\s+)?(?<![\w~/.\\-])(?:≈|~(?!\d+\.\d+\.\d|\d+\.x\b|\d+\.\d+(?!\d|\s?(?:(?:px|em|rem|ms|s|seconds?|kb|mb)\b|%))))(\s?)(?=[-+]?\d)(?![-+]?\d+[\w.-]*\/)`,
+  'gi',
+);
+/** Words before a tilde that make it a version range ("version ~2", "use ~2 of lodash"), never an approximation. */
+const VERSION_WORDS =
+  /\b(?:v|versions?|semver|range|ranges|use|uses|using|used|pin|pins|pinned|install|installs|installed|upgrade|upgrades|upgraded|bump|bumps|bumped|require|requires|required|depend|depends|dependency|dependencies)\s*$/i;
+/** Whether the tilde at `at` in `text` (no hedge word before it) says a number is approximate. */
+function approximationAt(text: string, at: number, spaced: boolean): boolean {
+  const before = text.slice(Math.max(0, at - 40), at);
+  if (VERSION_WORDS.test(before)) return false;
+  // "a ~ 5", "x ~ 3": a relation between a variable and a number, not a hedge.
+  return !(spaced && /(?:^|[^\p{L}\p{N}])\p{L}\s+$/u.test(before));
+}
+/** A fractional pixel value, with the hedge word before it when there is one; never part of a version ("v1.2.3px"). */
+const FRACTIONAL_PX = new RegExp(String.raw`(\b${HEDGE}\s+)?(?<![\w.])(-?\d+\.\d+)\s?px\b`, 'gi');
+
+/** An approximation sign before a number said in words, outside code spans; a tilde that is not one is kept. */
+function sayApproximations(text: string): string {
+  return outsideCodeSpans(text, (part) =>
+    part.replace(TILDE_NUMBER, (sign: string, hedge: string | undefined, space: string, at: number, all: string) => (hedge ? hedge : approximationAt(all, at, space !== '') ? 'about ' : sign)),
+  );
+}
+
+const outsideCodeSpans = (text: string, f: (part: string) => string): string =>
+  text
+    .split(/(`[^`]*`)/)
+    .map((part, i) => (i % 2 === 1 ? part : f(part)))
+    .join('');
+
+/** Whether `text` (unescaped) keeps an approximation sign that `humanize` would say in words: for the hygiene check. */
+export function keepsApproximationSign(text: string): boolean {
+  return sayApproximations(text) !== text;
+}
 
 /**
  * Text produced by analysis, made readable before escaping (GH-009): an approximation sign before a number said
@@ -110,10 +150,9 @@ const FRACTIONAL_PX = new RegExp(String.raw`(\b${HEDGE}\s+)?(-?\d+\.\d+)\s?px\b`
  */
 export function humanize(text: string): string {
   return (
-    text
-      .replace(TILDE_NUMBER, (_, hedge?: string) => hedge ?? 'about ')
-      .replace(FRACTIONAL_PX, (_, hedge: string | undefined, n: string) => `${hedge ?? 'about '}${Math.round(Number(n))} px`)
-      .replace(/(\d+)px\b/g, '$1 px')
+    outsideCodeSpans(sayApproximations(text), (part) =>
+      part.replace(FRACTIONAL_PX, (_, hedge: string | undefined, n: string) => `${hedge ?? 'about '}${Math.round(Number(n))} px`).replace(/(?<![\w.])(\d+)px\b/g, '$1 px'),
+    )
       .replace(/\b(\d+) ([a-z]+)\(s\)(?: (were|are|have)\b)?/g, (_, n: string, noun: string, verb?: string) => {
         const one = n === '1';
         const said = verb ? ' ' + (one ? ({ were: 'was', are: 'is', have: 'has' } as Record<string, string>)[verb] : verb) : '';
@@ -904,8 +943,15 @@ function overlap(a: string, b: string, files: readonly string[]): number {
   return shared / Math.max(1, aw.size, bw.size);
 }
 
+/**
+ * The longest model text judged a repeat (GH-011). Longer text is kept as it is: it says more than an entry of "Also
+ * in this PR" does, and no heuristic below runs on it, so each stays linear in a bounded input.
+ */
+export const MAX_REPEAT_TEXT = 2000;
+
 /** Whether `question` (a model's) asks what `asked` (a deterministic question about `changes`) already asks. */
 export function duplicatesQuestion(question: string, asked: string, changes: readonly UndescribedChange[]): boolean {
+  if (question.length > MAX_REPEAT_TEXT) return false;
   const q = plainAuthorText(question);
   const a = plainAuthorText(asked);
   const files = changes.flatMap((c) => c.files).filter((f) => namesFile(q, f) && namesFile(a, f));
@@ -937,17 +983,25 @@ const SCOPE_WORDS = new Set(
 const CONTRACTED = new Set(['doesn', 'isn', 'aren', 'wasn', 'weren', 'don', 'didn', 't']);
 
 /**
- * What a text says beyond naming `files` and saying they are not described: its words, file paths and quoted text
- * (any other path too) left out, hyphenated words in parts, function words and `SCOPE_WORDS` dropped.
+ * What a text says beyond naming `files` and saying they are not described: its words with the entry's own file
+ * paths left out (at path boundaries), hyphenated words in parts, function words and `SCOPE_WORDS` dropped. Any
+ * other path ("deploy.yml", ".github/workflows/x.yml") is a word of its own and quoted text keeps its words, so
+ * either counts as saying more. Tokenised on whitespace: linear in the text.
  */
 function wordsBeyondScope(text: string, files: readonly string[]): string[] {
-  let t = normalPath(plainAuthorText(text)).replace(/"[^"]*"|“[^”]*”/g, ' ');
+  let t = normalPath(plainAuthorText(text));
   for (const f of [...files].map(normalPath).sort((a, b) => b.length - a.length)) {
-    t = t.split(f).join(' ');
     const base = f.split('/').at(-1) ?? f;
-    if (base.includes('.')) t = t.split(base).join(' ');
+    const stem = f.replace(/\.[a-z0-9]+$/, '');
+    for (const name of [f, ...(base.includes('.') ? [base] : []), ...(stem !== f && stem.includes('/') ? [stem] : [])])
+      t = t.replace(new RegExp(`(?<![\\w/.-])${escapeRegExp(name)}(?![\\w/-]|\\.\\w)`, 'g'), ' ');
   }
-  return (t.replace(/\S*\w[./]\w\S*/g, ' ').match(/[a-z0-9]+/g) ?? []).filter((w) => !FUNCTION_WORDS.has(w) && !SCOPE_WORDS.has(w) && !CONTRACTED.has(w));
+  const words: string[] = [];
+  for (const token of t.split(/\s+/)) {
+    if (/\w[./]\w/.test(token)) words.push(token.replace(/^[^\w./~-]+|\W+$/g, ''));
+    else for (const w of token.match(/[a-z0-9]+/g) ?? []) if (!FUNCTION_WORDS.has(w) && !SCOPE_WORDS.has(w) && !CONTRACTED.has(w)) words.push(w);
+  }
+  return words;
 }
 
 /** Whether `text` only says (or only asks) that `change`'s files are in the pull request and not in the description. */
@@ -965,6 +1019,7 @@ function onlyRestates(text: string, change: UndescribedChange): boolean {
  * kept.
  */
 export function repeatsUndescribed(reason: string, changes: readonly UndescribedChange[]): boolean {
+  if (reason.length > MAX_REPEAT_TEXT) return false;
   const r = plainAuthorText(reason);
   return changes.some((c) => c.files.some((f) => namesFile(r, f)) && (overlap(r, plainAuthorText(c.summary), c.files) >= QUESTION_OVERLAP || (NOT_DESCRIBED.test(r) && onlyRestates(r, c))));
 }
@@ -976,6 +1031,7 @@ export function repeatsUndescribed(reason: string, changes: readonly Undescribed
  * deployment?") is kept.
  */
 export function asksOnlyWhetherUndescribedBelongs(question: string, changes: readonly UndescribedChange[]): boolean {
+  if (question.length > MAX_REPEAT_TEXT) return false;
   const q = plainAuthorText(question);
   return questionIntent(q) === 'scope' && changes.some((c) => onlyRestates(q, c));
 }

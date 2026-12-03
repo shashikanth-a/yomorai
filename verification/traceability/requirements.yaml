@@ -1934,6 +1934,9 @@ requirements:
       - A model repeats the author question
       - A model asks something else about the same file
       - A model reason repeats an undescribed change
+      - A model note on an undescribed change says more
+      - A model clause rewritten
+      - An approximate number
       - A large pull request
       - The AI disagrees on an intended change
       - The same AI text on many changes
