@@ -50,7 +50,7 @@ ID INTENT-010. The intent record SHALL list, by area and with a summary, the cha
 - **THEN** the build script is still listed as undescribed
 
 ### Requirement: Audience of uncertainty diagnostics
-ID INTENT-011. Every uncertainty reason and open question SHALL be recorded with its audience: `internal` when it is solely about Yomorai's own analysis, either one question of which route or page renders, mounts, imports or reaches a component, module or file, or naming no subject of the pull request; else `author`, whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description.
+ID INTENT-011. Every uncertainty reason and open question SHALL carry its audience: `internal` when solely about Yomorai's own analysis, either only asking which route or page renders, mounts, imports or includes a short code-like component, module or file name, or naming no subject of the pull request; else `author`, whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description.
 
 #### Scenario: Unplaced files and a build script
 - **WHEN** the changed files reach no route and the build script change is undescribed
@@ -71,6 +71,10 @@ ID INTENT-011. Every uncertainty reason and open question SHALL be recorded with
 #### Scenario: A model's question that mixes the mapping with the product
 - **WHEN** the model asks "Which route renders the checkout form, and does it still validate the card number?"
 - **THEN** the question is recorded for the author
+
+#### Scenario: A concern phrased as a mapping question
+- **WHEN** the model asks "Which route renders the login form without authentication?" or "Which page renders the Banner for signed-out users?"
+- **THEN** each is recorded for the author
 
 #### Scenario: A phrasing the rule does not know
 - **WHEN** the model asks "Where does the Hero component show up?"

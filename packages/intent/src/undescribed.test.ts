@@ -302,7 +302,9 @@ describe('uncertainty diagnostics', () => {
     expect(audienceOf('It is unclear which pages import src/lib/format.ts.')).toBe('internal');
     expect(audienceOf('On which page is src/widgets/Banner.tsx rendered?')).toBe('internal');
     expect(audienceOf('Which page does the Pricing component appear on?')).toBe('internal');
-    expect(audienceOf('Which routes are reached by src/lib/format.ts?')).toBe('internal');
+    expect(audienceOf('Which routes include src/lib/format.ts?')).toBe('internal');
+    expect(audienceOf('Which route renders Checkout?')).toBe('internal');
+    expect(audienceOf('Which page renders the hero-banner?')).toBe('internal');
     // About the product's behaviour, or about what the author wants: for the author.
     expect(audienceOf('No route for /login enforces auth.')).toBe('author');
     expect(audienceOf("Affected routes may include the checkout flow, which the description doesn't mention.")).toBe('author');
@@ -320,6 +322,89 @@ describe('uncertainty diagnostics', () => {
     expect(audienceOf('Which page is broken when the cart uses coupons?')).toBe('author');
     expect(audienceOf('Which routes render the Hero component? Does the new copy fit on small screens?')).toBe('author');
     expect(audienceOf('Since validation moved to the server, which route renders the form?')).toBe('author');
+  });
+
+  it('[INTENT-011] a mapping question whose subject is not a short code-like name, or that says more, is for the author', () => {
+    // A security, performance or behaviour concern phrased as "which route renders ..." is the author's to answer.
+    for (const question of [
+      'Which route renders the login form without authentication?',
+      'Which page renders the admin panel that leaks the API key?',
+      'Which page does the payment form that skips csrf validation render?',
+      'Which routes reach the payment API without auth?',
+      'Which page loads slowly?',
+      'Which route renders the checkout form given the card field moved?',
+      'Which page renders the Banner for signed-out users?',
+      // A plain noun phrase is not a component, module or file name.
+      'Which route renders the login form?',
+      'Which page renders the admin panel?',
+      // More than three words in the subject.
+      'Which page renders the new Hero Pricing Banner component?',
+      'Which page renders the new shared Hero Banner?',
+      // Only structural verbs: reaching or loading a route is behaviour.
+      'Which routes are reached by src/lib/format.ts?',
+      'Which page loads src/lib/format.ts?',
+      // A guess that is not a route.
+      'Which page renders the Hero component (likely broken for guests)?',
+    ]) {
+      expect([question, audienceOf(question)]).toEqual([question, 'author']);
+    }
+  });
+
+  it('[INTENT-011] appending any clause to an internal mapping question makes it a question for the author', () => {
+    const internal = [
+      'Which known route renders the Hero component containing hero__badge (likely "/")?',
+      'Which page renders src/components/Hero.tsx?',
+      'What route is the Pricing component mounted on?',
+      'Which route renders Checkout?',
+      'Which routes render the changed HeroZoom component?',
+      'It is unclear which pages import src/lib/format.ts.',
+      'On which page is src/widgets/Banner.tsx rendered?',
+      'Which page does the Pricing component appear on?',
+    ];
+    const clauses = [
+      'that',
+      'which',
+      'who',
+      'with',
+      'without',
+      'for',
+      'to',
+      'given',
+      'while',
+      'unless',
+      'until',
+      'except',
+      'once',
+      'after',
+      'before',
+      'when',
+      'if',
+      'because',
+      'and',
+      'or',
+      'but',
+      'so',
+      'although',
+      'where',
+    ];
+    const phrases = ['signed-out users', 'the cart is empty', 'auth', 'BetaFlag'];
+    for (const base of internal) {
+      expect([base, audienceOf(base)]).toEqual([base, 'internal']);
+      const stem = base.replace(/[?.]$/, '');
+      const unguessed = stem.replace(/\s*\([^()]*\)$/, '');
+      for (const clause of clauses) {
+        for (const phrase of phrases) {
+          for (const variant of [`${stem} ${clause} ${phrase}?`, `${unguessed} ${clause} ${phrase}?`, `${stem}, ${clause} ${phrase}?`]) {
+            expect([variant, audienceOf(variant)]).toEqual([variant, 'author']);
+          }
+        }
+      }
+      // A trailing adverb or adjective about behaviour is a clause too.
+      for (const word of ['slowly', 'incorrectly', 'twice', 'broken', 'insecurely']) {
+        const variant = `${unguessed} ${word}?`;
+        expect([variant, audienceOf(variant)]).toEqual([variant, 'author']);
+      }
+    }
   });
 
   it('[INTENT-011] a phrasing the mapping rule does not know defaults to the author', () => {

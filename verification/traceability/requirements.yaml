@@ -2199,7 +2199,7 @@ requirements:
     title: Audience of uncertainty diagnostics
     capability: intent-analysis
     critical: false
-    statement: "Every uncertainty reason and open question SHALL be recorded with its audience: `internal` when it is solely about Yomorai's own analysis, either one question of which route or page renders, mounts, imports or reaches a component, module or file, or naming no subject of the pull request; else `author`, whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description."
+    statement: "Every uncertainty reason and open question SHALL carry its audience: `internal` when solely about Yomorai's own analysis, either only asking which route or page renders, mounts, imports or includes a short code-like component, module or file name, or naming no subject of the pull request; else `author`, whoever wrote it. Deterministic diagnostics SHALL be complete sentences. Each undescribed area SHALL add one question for the author, unless the pull request has no description."
     spec: openspec/changes/intent-precision/specs/intent-analysis/spec.md
     acceptance:
       - Unplaced files and a build script
@@ -2207,6 +2207,7 @@ requirements:
       - A model's question about which route renders a component
       - A model's question about where the author wants a component
       - A model's question that mixes the mapping with the product
+      - A concern phrased as a mapping question
       - A phrasing the rule does not know
       - A model's sentence about the analysis that names the change
     methods:
