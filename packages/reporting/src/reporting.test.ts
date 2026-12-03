@@ -1327,4 +1327,17 @@ describe('model text rewritten only as whole phrases (GH-011)', () => {
     // Text longer than that is kept: it says more than the entry.
     expect(repeatsUndescribed(`${NOT_MENTIONED} ${' '.repeat(MAX_REPEAT_TEXT)}`, [TOOLING])).toBe(false);
   });
+
+  it('[GH-011] a decimal after a tilde is an approximation before a quantity, and a file name after one is kept', () => {
+    for (const [from, to] of [
+      ['grew ~2.5x', 'grew about 2.5x'],
+      ['~0.5 of the viewport', 'about 0.5 of the viewport'],
+      ['~1.5 lines', 'about 1.5 lines'],
+      ['~2.5 times wider', 'about 2.5 times wider'],
+      ['~1.5 s', 'about 1.5 s'],
+    ] as const)
+      expect(humanize(from)).toBe(to);
+    // A bare decimal may be a version range, and a number with an extension is a file name: both stay as written.
+    for (const kept of ['lodash ~1.2 is required', 'chunk ~3.js loaded', 'see ~2.min.css']) expect(humanize(kept)).toBe(kept);
+  });
 });

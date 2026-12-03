@@ -104,10 +104,15 @@ export const HEDGE = `(?:${HEDGE_WORDS.map((w) => w.replace('.', '\\.')).join('|
 /**
  * GH-011: "~38", "≈ 38", "about ~38" → "about 38"; an approximation is said once, in words (no `~` to escape). A
  * tilde inside a word or a path ("HEAD~2", "backup~1", "dir/~2") is not one, nor is a version range ("~1.2.3",
- * "~1.x", "~1.2" without a unit): `approximationAt` decides the rest from the words before it.
+ * "~1.x", "~1.2" without a unit or quantity) or a file name ("~3.js"): `approximationAt` decides the rest from the words before it.
  */
+/**
+ * What may follow a decimal after a tilde for it to be an approximation ("~2.5x", "~0.5 of the viewport", "~1.5
+ * lines"); a bare "~1.2" stays as written, since it may be a version range. Fail-safe: an unlisted word keeps the sign.
+ */
+const QUANTITY = 'px|em|rem|vh|vw|ms|s|sec|seconds?|minutes?|kb|mb|gb|x|times|fold|of|lines?|rows?|columns?|items?|screens?|viewports?|characters?|words?|percent';
 const TILDE_NUMBER = new RegExp(
-  String.raw`(\b${HEDGE}\s+)?(?<![\w~/.\\-])(?:≈|~(?!\d+\.\d+\.\d|\d+\.x\b|\d+\.\d+(?!\d|\s?(?:(?:px|em|rem|ms|s|seconds?|kb|mb)\b|%))))(\s?)(?=[-+]?\d)(?![-+]?\d+[\w.-]*\/)`,
+  String.raw`(\b${HEDGE}\s+)?(?<![\w~/.\\-])(?:≈|~(?!\d+\.\d+\.\d|\d+\.x\b|\d+\.\d+(?!\d|\s?(?:(?:${QUANTITY})\b|%))))(\s?)(?=[-+]?\d)(?![-+]?\d+(?:[\w.-]*\/|\.[a-z]\w*\b))`,
   'gi',
 );
 /** Words before a tilde that make it a version range ("version ~2", "use ~2 of lodash"), never an approximation. */
