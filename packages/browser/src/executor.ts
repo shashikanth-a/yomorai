@@ -31,6 +31,11 @@ export interface PlaywrightProviderOptions {
    * pages talk to other servers on the loopback interface.
    */
   permissions?: string[];
+  /**
+   * BROWSER-006: told when a context could not be closed after a retry, so a leaked context is visible rather than
+   * silently left open. Omitted: the failure is written to stderr.
+   */
+  onCloseFailure?: (error: unknown) => void;
 }
 
 const GUARD_PROBE_PATH = '/__yomorai_guard_probe__';
@@ -97,6 +102,20 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
     if (active > 0) for (const s of shares) s.seconds += (t - lastTick) / 1000 / active;
     lastTick = t;
   };
+
+  /** BROWSER-006: close a context, retrying once; a context that still will not close is reported, never ignored. */
+  async function closeContext(context: BrowserContext | null | undefined): Promise<void> {
+    if (!context) return;
+    try {
+      await context.close();
+    } catch {
+      try {
+        await context.close();
+      } catch (error) {
+        (o.onCloseFailure ?? ((e: unknown) => console.error('browser_context_close_failed', e instanceof Error ? e.message : String(e))))(error);
+      }
+    }
+  }
 
   async function execute(req: ExecutionRequest): Promise<ExecutionResult> {
     const startedMs = now();
@@ -512,7 +531,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       };
     } finally {
       // BROWSER-006: destroyed on success, failure and cancellation alike.
-      await context?.close().catch(() => {});
+      await closeContext(context);
       tick();
       active--;
       shares.delete(share);

@@ -110,7 +110,7 @@ export const CATALOGUE: Mutation[] = [
     file: 'packages/browser/src/executor.ts',
     find: 'context = await b.newContext({',
     replace: 'context = (b as Browser & { pooledContext?: BrowserContext }).pooledContext ??= await b.newContext({',
-    also: [{ find: 'await context?.close().catch(() => {});', replace: 'void context;' }],
+    also: [{ find: 'await closeContext(context);', replace: 'void context;' }],
     tests: ['verification/model-based/isolation.conformance.test.ts', 'verification/e2e/browser.e2e.test.ts'],
   },
   {

@@ -111,6 +111,9 @@ let engine: LocalEngine;
 let provider: BrowserProvider;
 const contexts: { context: BrowserContext; closed: boolean }[] = [];
 let crashNextPage = false;
+/** BROWSER-006: how many times the next context's close() fails before it succeeds. */
+let failNextClose = 0;
+const closeFailures: unknown[] = [];
 let tracked: BrowserProvider;
 
 const config = RepoConfig.parse({
@@ -160,6 +163,7 @@ beforeAll(async () => {
   tracked = createPlaywrightProvider({
     name: 'tracked-chromium',
     axeSource: axeSource(),
+    onCloseFailure: (e) => void closeFailures.push(e),
     launch: async () => {
       const b: Browser = await chromium.launch();
       const newContext = b.newContext.bind(b);
@@ -168,6 +172,15 @@ beforeAll(async () => {
         const rec = { context, closed: false };
         context.on('close', () => void (rec.closed = true));
         contexts.push(rec);
+        if (failNextClose > 0) {
+          let fails = failNextClose;
+          failNextClose = 0;
+          const close = context.close.bind(context);
+          context.close = async (options) => {
+            if (fails-- > 0) throw new Error('Target page, context or browser has been closed');
+            return close(options);
+          };
+        }
         if (crashNextPage) {
           crashNextPage = false;
           context.newPage = async () => {
@@ -473,6 +486,17 @@ describe('isolation', () => {
     expect(new Set(mine.map((c) => c.context)).size).toBe(4);
     expect(mine.map((c) => c.closed)).toEqual([true, true, true, true]);
   }, 90_000);
+
+  it('[BROWSER-006] a context whose first close fails is closed by the retry; one that keeps failing is reported, never silently left open', async () => {
+    const start = contexts.length;
+    failNextClose = 1;
+    await tracked.execute(request('preview', scenario('close-retry', '/')));
+    expect(contexts.slice(start).map((c) => c.closed)).toEqual([true]);
+    expect(closeFailures).toEqual([]);
+    failNextClose = 2;
+    await tracked.execute(request('preview', scenario('close-fails', '/')));
+    expect(closeFailures).toHaveLength(1);
+  }, 60_000);
 
   it('[BROWSER-006] cookies, local storage and session storage set by one execution are not observable in another with the same profile, sequentially or concurrently', async () => {
     const auth = {
