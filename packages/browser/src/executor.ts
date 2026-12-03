@@ -354,15 +354,15 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         if (req.sink) {
           const sink = req.sink;
           const meta = { checkpoint: cp.name, browserProvider: o.name, browserVersion: b.version() };
-          if (cp.screenshot) {
-            await sink.put({ ...meta, kind: 'screenshot', data: cp.screenshot, ...(cp.screenshotNote ? { note: cp.screenshotNote } : {}) });
-            cp.screenshot = null;
-            (cp.streamed ??= []).push('screenshot');
-          }
-          if (cp.dom) {
-            await sink.put({ ...meta, kind: 'dom_snapshot', data: cp.dom, ...(cp.dom.truncated ? { note: 'snapshot truncated at the node limit' } : {}) });
-            cp.dom = null;
-            (cp.streamed ??= []).push('dom_snapshot');
+          const items: Parameters<typeof sink.put>[0][] = [];
+          if (cp.screenshot) items.push({ ...meta, kind: 'screenshot', data: cp.screenshot, ...(cp.screenshotNote ? { note: cp.screenshotNote } : {}) });
+          if (cp.dom) items.push({ ...meta, kind: 'dom_snapshot', data: cp.dom, ...(cp.dom.truncated ? { note: 'snapshot truncated at the node limit' } : {}) });
+          if (sink.putAll) await sink.putAll(items);
+          else for (const item of items) await sink.put(item);
+          for (const item of items) {
+            if (item.kind === 'screenshot') cp.screenshot = null;
+            else cp.dom = null;
+            (cp.streamed ??= []).push(item.kind);
           }
         }
         // BROWSER-013: the second production pass captures only what self-variance compares.

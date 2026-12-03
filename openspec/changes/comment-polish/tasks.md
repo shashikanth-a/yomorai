@@ -90,3 +90,8 @@
 
 - [x] 13.1 Pass 2 starts when pass 1 has finished, or once pass 1 has opened the route (the browser's `onNavigated`) and 1 s has passed since pass 1's browser execution started, whichever comes first. It waits for pass 1 before deciding whether it is remembered (STORE-006) (BROWSER-017, CLASS-010).
 - [x] 13.2 Preview still precedes production for every scenario: a guarded step can be any step, a navigation included (BROWSER-009, SCEN-008).
+
+## 14. Evidence stored concurrently (STORE-002, STORE-003, BROWSER-015)
+
+- [x] 14.1 An execution stores each checkpoint's evidence at once (the execution's own items with its last checkpoint), checkpoints in order, and the sink stores a checkpoint's screenshot and DOM snapshot at once. Identifiers are allocated in the listed order before any write starts, so they and the index are what storing the items one by one gave; each object is stored under its hash before its metadata, which goes in one transaction where the store can batch; a failed write fails the execution once the rest of its checkpoint has settled, and a retry writes the same items again as no-ops (STORE-002, STORE-003, BROWSER-015).
+- [x] 14.2 The comparison reads a checkpoint's evidence, and the execution's own, at once, each read verified by hash; the first failure in reading order is the one reported (STORE-002).

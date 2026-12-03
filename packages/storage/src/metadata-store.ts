@@ -296,15 +296,29 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   }
 
   async putEvidence(item: EvidenceItem): Promise<void> {
+    const insert = this.evidenceInsert(item);
+    const { changes } = await this.db.run(insert.sql, insert.params);
+    if (changes === 0) await this.sameEvidence(insert.item);
+  }
+
+  /** One transaction for the inserts; an id that already existed is then checked as `putEvidence` checks it. */
+  async putEvidenceMany(items: readonly EvidenceItem[]): Promise<void> {
+    if (items.length === 0) return;
+    const inserts = items.map((item) => this.evidenceInsert(item));
+    const results = await this.db.batch(inserts.map(({ sql, params }) => ({ sql, params })));
+    for (const [i, insert] of inserts.entries()) if (results[i]!.changes === 0) await this.sameEvidence(insert.item);
+  }
+
+  private evidenceInsert(item: EvidenceItem): { sql: string; params: SqlValue[]; item: EvidenceItem } {
     const e = checkWrite(EvidenceItem, item, 'evidence item');
     if (e.note?.startsWith(EVIDENCE_EXPIRED_PREFIX)) {
       throw new YomoraiError('invalid_input', `evidence notes starting with "${EVIDENCE_EXPIRED_PREFIX}" are reserved`);
     }
-    const { changes } = await this.db.run(
-      `INSERT OR IGNORE INTO evidence
+    return {
+      sql: `INSERT OR IGNORE INTO evidence
          (id, review_id, kind, environment, scenario_id, execution_id, checkpoint, attempt, sha256, bytes, expires_at, expired_at, created_at, doc)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-      [
+      params: [
         e.id,
         e.reviewId,
         e.kind,
@@ -319,9 +333,12 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         this.nowIso(),
         JSON.stringify(e),
       ],
-    );
-    if (changes > 0) return;
-    // STORE-003: the id exists. The same content is a retry and a no-op; anything else is refused.
+      item: e,
+    };
+  }
+
+  /** STORE-003: the id exists. The same content is a retry and a no-op; anything else is refused. */
+  private async sameEvidence(e: EvidenceItem): Promise<void> {
     const rows = await this.db.all<{ doc: string }>('SELECT doc FROM evidence WHERE id = ?', [e.id]);
     const existing = rows[0] ? readDoc(EvidenceItem, rows[0].doc, 'evidence item') : null;
     if (!existing || canonicalJson(existing) !== canonicalJson(e)) {

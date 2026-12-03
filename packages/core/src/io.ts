@@ -140,6 +140,8 @@ export interface MetadataStore extends StageResultStore {
 
   /** Write-once per id (STORE-003): a second put with the same id and different content rejects. */
   putEvidence(item: EvidenceItem): Promise<void>;
+  /** `putEvidence` for several items, inserted in one transaction; an id that exists with other content is refused (STORE-003). */
+  putEvidenceMany?(items: readonly EvidenceItem[]): Promise<void>;
   getEvidence(evidenceId: string): Promise<EvidenceItem | null>;
   listEvidence(reviewId: string, filter?: { kind?: EvidenceKind; scenarioId?: string; environment?: Environment }): Promise<EvidenceItem[]>;
   /** Evidence whose retention has passed (STORE-004). */
@@ -389,6 +391,8 @@ export type StreamedKind = 'screenshot' | 'dom_snapshot';
  */
 export interface CheckpointSink {
   put(item: { checkpoint: string; kind: StreamedKind; data: Uint8Array | DomSnapshot; note?: string; browserProvider: string; browserVersion: string }): Promise<void>;
+  /** A checkpoint's items at once, in this order; rejects when any of them was not stored. */
+  putAll?(items: Parameters<CheckpointSink['put']>[0][]): Promise<void>;
 }
 
 export type Readiness = 'app_signal' | 'network_idle' | 'timeout' | 'quiet_window';

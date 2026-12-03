@@ -380,6 +380,22 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     expect(await store.listEvidence('rev-1', { scenarioId: 'sc-1', environment: 'preview' })).toHaveLength(2);
   });
 
+  it('[STORE-003] several evidence items are written in one batch; a retry is a no-op and a changed item is still refused', async () => {
+    const store = await migrated();
+    const items = [
+      sampleEvidence({ id: 'ev-a' }),
+      sampleEvidence({ id: 'ev-b', kind: 'dom_snapshot', sha256: '2'.repeat(64) }),
+      sampleEvidence({ id: 'ev-c', kind: 'ax_tree', sha256: '3'.repeat(64) }),
+    ];
+    await store.putEvidenceMany(items);
+    await expect(store.putEvidenceMany(items)).resolves.toBeUndefined(); // identical content: a harmless retry
+    expect(await codeOf(store.putEvidenceMany([items[0]!, sampleEvidence({ id: 'ev-b', kind: 'dom_snapshot', sha256: '4'.repeat(64) })]))).toBe('invalid_input');
+    await store.putEvidenceMany([]);
+    const after = reopen();
+    expect(await after.getEvidence('ev-b')).toEqual(items[1]);
+    expect((await after.listEvidence('rev-1')).map((e) => e.id).sort()).toEqual(['ev-a', 'ev-b', 'ev-c']);
+  });
+
   it('[STORE-003] the database itself refuses to modify or delete an evidence row', async () => {
     const store = await migrated();
     await store.putEvidence(sampleEvidence());

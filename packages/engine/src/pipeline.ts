@@ -82,7 +82,7 @@ import { noopTracer, scoreRecords, stableSpanId, type Score, type Span } from '@
 import { ALL_CATEGORIES, DEFAULT_EXECUTION_POOL, type EngineDeps, type ReviewInput, type RunRef, type ScenarioRuns } from './context.ts';
 import { chooseDerived, derivationPlan, sureDerived } from './derive.ts';
 import { blockedAuditRecords, describeNavigationFailure } from './navigation.ts';
-import { derivedIds, Semaphore } from './pool.ts';
+import { derivedIds, mapLimit, Semaphore } from './pool.ts';
 import { aggregateObservations } from './aggregate.ts';
 import { matchMemory, proposeNoiseCandidates } from './memory.ts';
 import { baselineCacheKey, cacheEntryFor, productionCommitNow, reuseBaseline } from './baseline-cache.ts';
@@ -384,6 +384,13 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const b = await bytesOf(evidenceId);
     return b ? parse(JSON.parse(dec.decode(b))) : null;
   };
+  /**
+   * Several evidence reads at once, results in the order asked. The first failure in that order is rethrown
+   * after every read has settled, as it would have been had they been read one after another.
+   */
+  const readAll = <const T extends readonly (() => Promise<unknown>)[]>(reads: T) =>
+    mapLimit(reads, reads.length, (read) => read()) as Promise<{ -readonly [K in keyof T]: Awaited<ReturnType<T[K]>> }>;
+  const none = async () => null;
   /** The DOM snapshot among an observation's evidence ids, if it has one. */
   const domOf = async (evidence: string[]): Promise<DomSnapshot | null> => {
     for (const id of evidence) {
@@ -977,18 +984,35 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const common = production ? preview.checkpoints.filter((c) => production.checkpoints.includes(c)) : [];
     for (const cp of common) {
       const id = (kind: string) => prefix + '-' + cp + '-' + kind;
-      const [prodDom, prevDom] = [await jsonOf(production!.index[cp + ':dom_snapshot'], (v) => DomSnapshot.parse(v)), await jsonOf(preview.index[cp + ':dom_snapshot'], (v) => DomSnapshot.parse(v))];
+      // Everything this checkpoint's analyses read, read at once.
+      const visual = wants('visual');
+      const a11y = wants('accessibility');
+      const second = visual && productionSecond?.checkpoints.includes(cp) ? productionSecond : null;
+      const focus = a11y && Boolean(production!.index[cp + ':focus_order'] && preview.index[cp + ':focus_order']);
+      const [prodDom, prevDom, prodPng, secondPng, secondDom, prevPng, prodAx, prevAx, prodAxe, prevAxe, prodFocus, prevFocus] = await readAll([
+        () => jsonOf(production!.index[cp + ':dom_snapshot'], (v) => DomSnapshot.parse(v)),
+        () => jsonOf(preview.index[cp + ':dom_snapshot'], (v) => DomSnapshot.parse(v)),
+        visual ? () => bytesOf(production!.index[cp + ':screenshot']) : none,
+        second ? () => bytesOf(second.index[cp + ':screenshot']) : none,
+        second ? () => jsonOf(second.index[cp + ':dom_snapshot'], (x) => DomSnapshot.parse(x)) : none,
+        visual ? () => bytesOf(preview.index[cp + ':screenshot']) : none,
+        a11y ? () => jsonOf(production!.index[cp + ':ax_tree'], (v) => AxTree.parse(v)) : none,
+        a11y ? () => jsonOf(preview.index[cp + ':ax_tree'], (v) => AxTree.parse(v)) : none,
+        a11y ? () => jsonOf(production!.index[cp + ':axe'], (v) => AxeResult.parse(v)) : none,
+        a11y ? () => jsonOf(preview.index[cp + ':axe'], (v) => AxeResult.parse(v)) : none,
+        focus ? () => jsonOf(production!.index[cp + ':focus_order'], (v) => FocusOrder.parse(v)) : none,
+        focus ? () => jsonOf(preview.index[cp + ':focus_order'], (v) => FocusOrder.parse(v)) : none,
+      ]);
       // CLASS-022: a difference belongs to the page shown at the checkpoint, not the page the scenario started on:
       // a scenario that navigated (from /terms back to /) shows the home page, and its differences are on /.
       const page = shownPage(prevDom ?? prodDom);
       const context = { route: page, viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cp };
 
-      if (wants('visual')) {
-        const second = productionSecond?.checkpoints.includes(cp) ? productionSecond : null;
+      if (visual) {
         const visualInput: CompareVisualInput = {
-          production: { png: await bytesOf(production!.index[cp + ':screenshot']), dom: prodDom },
-          productionSecondPass: second ? { png: await bytesOf(second.index[cp + ':screenshot']), dom: await jsonOf(second.index[cp + ':dom_snapshot'], (x) => DomSnapshot.parse(x)) } : null,
-          preview: { png: await bytesOf(preview.index[cp + ':screenshot']), dom: prevDom },
+          production: { png: prodPng, dom: prodDom },
+          productionSecondPass: second ? { png: secondPng, dom: secondDom } : null,
+          preview: { png: prevPng, dom: prevDom },
           config: config.analysis.visual,
           context,
           evidence: refs(cp, ['screenshot', 'dom_snapshot']),
@@ -1029,29 +1053,29 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         addGaps(r.gaps, cp);
         observations.push(...dynamic(r.observations));
       }
-      if (wants('accessibility')) {
+      if (a11y) {
         const pairs = prodDom && prevDom ? matchNodes(prodDom, prevDom).pairs : undefined;
         const ax = compareAxTree({
-          production: await jsonOf(production!.index[cp + ':ax_tree'], (v) => AxTree.parse(v)),
-          preview: await jsonOf(preview.index[cp + ':ax_tree'], (v) => AxTree.parse(v)),
+          production: prodAx,
+          preview: prevAx,
           ...(pairs ? { domPairs: pairs } : {}),
           context,
           evidence: refs(cp, ['ax_tree']),
           idPrefix: id('ax'),
         });
         const axe = compareAxe({
-          production: await jsonOf(production!.index[cp + ':axe'], (v) => AxeResult.parse(v)),
-          preview: await jsonOf(preview.index[cp + ':axe'], (v) => AxeResult.parse(v)),
+          production: prodAxe,
+          preview: prevAxe,
           context,
           evidence: refs(cp, ['axe']),
           idPrefix: id('axe'),
         });
         addGaps([...ax.gaps, ...axe.gaps], cp);
         observations.push(...dynamic(ax.observations), ...axe.observations.filter((o) => o.kind !== 'axe_violation_resolved'));
-        if (production!.index[cp + ':focus_order'] && preview.index[cp + ':focus_order']) {
+        if (focus) {
           const f = compareFocusOrder({
-            production: await jsonOf(production!.index[cp + ':focus_order'], (v) => FocusOrder.parse(v)),
-            preview: await jsonOf(preview.index[cp + ':focus_order'], (v) => FocusOrder.parse(v)),
+            production: prodFocus,
+            preview: prevFocus,
             context,
             evidence: refs(cp, ['focus_order']),
             idPrefix: id('focus'),
@@ -1072,16 +1096,23 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const cpP = final(preview);
     const exec = (ref: RunRef | null, kind: EvidenceKind) => (ref ? ref.index[final(ref) + ':' + kind] : undefined);
     // CLASS-022: the page the preview showed at its last checkpoint.
-    const finalDom = await jsonOf(exec(preview, 'dom_snapshot'), (v) => DomSnapshot.parse(v));
+    const runtime = wants('runtime') && production;
+    const functional = wants('functional') && production;
+    const [finalDom, previewEvents, productionEvents, productionSteps, previewSteps] = await readAll([
+      () => jsonOf(exec(preview, 'dom_snapshot'), (v) => DomSnapshot.parse(v)),
+      () => jsonOf(exec(preview, 'runtime_events'), (v) => RuntimeEvents.parse(v).events),
+      runtime ? () => jsonOf(exec(production, 'runtime_events'), (v) => RuntimeEvents.parse(v).events) : none,
+      functional ? () => jsonOf(exec(production, 'step_outcomes'), (v) => StepOutcomes.parse(v)) : none,
+      functional ? () => jsonOf(exec(preview, 'step_outcomes'), (v) => StepOutcomes.parse(v)) : none,
+    ]);
     const context = { route: shownPage(finalDom), viewport: scenario.viewport, scenarioId: scenario.id, checkpoint: cpP };
     const execRefs = (kind: EvidenceKind) => ({
       productionEvidence: [exec(production, kind)].filter((x): x is string => Boolean(x)),
       previewEvidence: [exec(preview, kind)].filter((x): x is string => Boolean(x)),
     });
-    const previewEvents = await jsonOf(exec(preview, 'runtime_events'), (v) => RuntimeEvents.parse(v).events);
-    if (wants('runtime') && production) {
+    if (runtime) {
       const r = compareRuntime({
-        production: await jsonOf(exec(production, 'runtime_events'), (v) => RuntimeEvents.parse(v).events),
+        production: productionEvents,
         preview: previewEvents,
         ignore: config.analysis.runtime.ignore,
         productionStoppedBefore: production.stoppedBefore,
@@ -1096,10 +1127,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         ignored.set(key, { key, message: g.message, rule: g.rule, count: (ignored.get(key)?.count ?? 0) + g.count });
       }
     }
-    if (wants('functional') && production) {
+    if (functional) {
       const r = compareSteps({
-        production: await jsonOf(exec(production, 'step_outcomes'), (v) => StepOutcomes.parse(v)),
-        preview: await jsonOf(exec(preview, 'step_outcomes'), (v) => StepOutcomes.parse(v)),
+        production: productionSteps,
+        preview: previewSteps,
         scenario,
         previewRuntime: previewEvents,
         context,
