@@ -1298,6 +1298,7 @@ requirements:
         where: verification/adversarial/
         ref: "[CLASS-007]"
     tasks:
+      - "6.3"
       - "14.1"
   - id: CLASS-008
     title: Explanations cite only collected evidence
@@ -1987,6 +1988,7 @@ requirements:
       - "5.7"
       - "5.8"
       - "5.9"
+      - "6.3"
   - id: INTENT-001
     title: Structured intent record
     capability: intent-analysis
@@ -4327,7 +4329,9 @@ requirements:
       - kind: e2e
         where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[SCEN-014]"
-    tasks: []
+    tasks:
+      - "6.1"
+      - "6.2"
   - id: DEPLOYOPS-001
     title: No central service
     capability: self-hosted-deployment

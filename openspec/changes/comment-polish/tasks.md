@@ -42,3 +42,9 @@
 - [x] 5.7 Roles in words, no mount point, page-level changes on their page and the page a scenario ended on (GH-011).
 - [x] 5.8 Times in words, no pixel coordinates, grammatical safety notes; the hygiene check catches each (GH-011).
 - [x] 5.9 Docs and the landing showcase re-rendered (GH-011).
+
+## 6. Untouched only when outside the scope (SCEN-014, CLASS-007)
+
+- [x] 6.1 The planner visits every known route inside the change's scope (every route for a global change), ranked below routes the import graph reached; only routes outside the scope are listed as `not_affected`; in-scope routes beyond the limit are omitted by the limit (SCEN-014).
+- [x] 6.2 The pipeline joins each scope pattern with every known route it matches (SCEN-014).
+- [x] 6.3 Every surface counts pages skipped as untouched apart from scenarios not fully compared (GH-011, CLASS-007).
