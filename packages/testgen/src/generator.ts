@@ -1,11 +1,12 @@
 /**
  * The engine's `generateTests` hook: one candidate per scenario whose preview
  * run completed, built from stored evidence, type-checked and run once
- * against the preview (TESTGEN-001..003).
+ * against the preview (TESTGEN-001..003). Self-checks run in a bounded pool
+ * (BROWSER-009) but candidates are numbered and stored in run order.
  */
 import type { BlobStore, BrowserProvider, Clock, IdGenerator, MetadataStore } from '@yomorai/core';
-import type { AuthResolver, EngineDeps } from '@yomorai/engine';
-import { BUILTIN_VIEWPORTS, concreteOrigins, StepOutcomes, type TestCandidate } from '@yomorai/schemas';
+import { DEFAULT_EXECUTION_POOL, mapLimit, type AuthResolver, type EngineDeps, type ScenarioRuns } from '@yomorai/engine';
+import { BUILTIN_VIEWPORTS, concreteOrigins, StepOutcomes, type TestCandidate, type ViewportProfile } from '@yomorai/schemas';
 import { sha256Hex } from '@yomorai/security';
 import { candidateFrom } from './candidate.ts';
 import { validateCandidate, type Typecheck } from './selfcheck.ts';
@@ -23,6 +24,11 @@ export interface TestGeneratorOptions {
   auth?: AuthResolver | null;
   /** At most this many candidates per review. Default 20. */
   maxCandidates?: number;
+  /**
+   * Self-checks in flight at once when the repository sets no `budgets.limits.maxConcurrentExecutions`;
+   * the host's execution concurrency. Default 4, the engine's execution pool (BROWSER-009).
+   */
+  concurrency?: number;
   /** Stop starting new self-checks after this long. Default 5 minutes. */
   maxDurationMs?: number;
   baseUrlEnv?: string;
@@ -56,20 +62,31 @@ export function createTestGenerator(opts: TestGeneratorOptions): NonNullable<Eng
     // A retried stage must not store a second candidate for the same scenario.
     const existing = await opts.store.listTestCandidates({ reviewId });
     const done = new Set(existing.map((c) => c.scenarioId));
-    const created: TestCandidate[] = [];
+    const pool = config.budgets.limits.maxConcurrentExecutions ?? opts.concurrency ?? DEFAULT_EXECUTION_POOL;
 
-    for (const run of runs) {
-      if (existing.length + created.length >= limit || opts.clock.now() >= deadline) break;
+    // Evidence is read for every run that could yield a candidate, a bounded number at a time.
+    const usable = runs.filter((run) => {
       const preview = run.preview;
-      if (!preview || !preview.completed || preview.navigationFailed || preview.authChallenge || preview.stoppedBefore !== null) continue;
-      if (done.has(run.scenario.id)) continue;
-      const outcomesKey = Object.keys(preview.index).find((k) => k.endsWith(':step_outcomes'));
-      const previewSteps = await loadSteps(outcomesKey ? preview.index[outcomesKey] : undefined, reviewId);
-      if (!previewSteps) continue;
+      return preview && preview.completed && !preview.navigationFailed && !preview.authChallenge && preview.stoppedBefore === null && !done.has(run.scenario.id);
+    });
+    const steps = await mapLimit(usable, pool, (run) => {
+      const index = run.preview!.index;
+      const outcomesKey = Object.keys(index).find((k) => k.endsWith(':step_outcomes'));
+      return loadSteps(outcomesKey ? index[outcomesKey] : undefined, reviewId);
+    });
+
+    // Candidates and their identifiers are made in run order, before any self-check starts, so
+    // numbering and stored order never depend on which self-check finishes first.
+    const slots: (TestCandidate | null)[] = [];
+    const checks: { slot: number; run: ScenarioRuns; candidate: TestCandidate; viewport: ViewportProfile; executionId: string }[] = [];
+    for (const [i, run] of usable.entries()) {
+      if (existing.length + slots.length >= limit || opts.clock.now() >= deadline) break;
+      const previewSteps = steps[i];
+      if (!previewSteps || done.has(run.scenario.id)) continue;
       const candidate = candidateFrom({
         scenario: run.scenario,
         previewSteps,
-        evidenceIndex: preview.index,
+        evidenceIndex: run.preview!.index,
         reviewId,
         ids: opts.ids,
         viewports: config.viewports,
@@ -80,10 +97,16 @@ export function createTestGenerator(opts: TestGeneratorOptions): NonNullable<Eng
 
       const viewport = profiles[run.scenario.viewport];
       if (!viewport) {
-        created.push({ ...candidate, state: 'invalid', selfCheck: { status: 'not_run', message: `viewport profile ${run.scenario.viewport} is not defined` } });
+        slots.push({ ...candidate, state: 'invalid', selfCheck: { status: 'not_run', message: `viewport profile ${run.scenario.viewport} is not defined` } });
         continue;
       }
-      const executionId = opts.ids.next('ex');
+      checks.push({ slot: slots.length, run, candidate, viewport, executionId: opts.ids.next('ex') });
+      slots.push(null);
+    }
+
+    // Self-checks run in a bounded pool; each result goes back into its own slot.
+    await mapLimit(checks, pool, async ({ slot, run, candidate, viewport, executionId }) => {
+      if (opts.clock.now() >= deadline) return;
       let auth: { origins: string[]; storageState: unknown } | null = null;
       if (run.scenario.authProfile) {
         try {
@@ -94,29 +117,28 @@ export function createTestGenerator(opts: TestGeneratorOptions): NonNullable<Eng
           auth = null;
         }
         if (!auth) {
-          created.push({
+          slots[slot] = {
             ...candidate,
             state: 'invalid',
             selfCheck: { status: 'not_run', message: `the scenario needs auth profile ${run.scenario.authProfile}, which was not available for the self-check` },
-          });
-          continue;
+          };
+          return;
         }
       }
-      created.push(
-        await validateCandidate({
-          candidate,
-          browser: opts.browser,
-          baseUrl: deployments.preview.url,
-          viewport,
-          allowedOrigins: concreteOrigins(env.origins, deployments.preview.url),
-          safeRequests: env.safeRequests,
-          analysis: config.analysis,
-          executionId,
-          auth,
-          ...(opts.typecheck ? { typecheck: opts.typecheck } : {}),
-        }),
-      );
-    }
+      slots[slot] = await validateCandidate({
+        candidate,
+        browser: opts.browser,
+        baseUrl: deployments.preview.url,
+        viewport,
+        allowedOrigins: concreteOrigins(env.origins, deployments.preview.url),
+        safeRequests: env.safeRequests,
+        analysis: config.analysis,
+        executionId,
+        auth,
+        ...(opts.typecheck ? { typecheck: opts.typecheck } : {}),
+      });
+    });
+    const created = slots.filter((c): c is TestCandidate => c !== null);
 
     if (created.length > 0) await opts.store.saveTestCandidates(created);
     return created.length;

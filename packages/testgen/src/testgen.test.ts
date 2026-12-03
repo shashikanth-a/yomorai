@@ -530,4 +530,71 @@ describe('createTestGenerator', () => {
     expect(evidence.saved[0]).toMatchObject({ state: 'invalid', selfCheck: { status: 'not_run' } });
     expect(browser.requests).toHaveLength(0);
   });
+
+  it('[BROWSER-009, TESTGEN-003] self-checks run in a bounded pool, yet candidates are numbered and stored in run order', async () => {
+    const scenarios = Array.from({ length: 7 }, (_, i) => checkoutScenario({ id: `sc-${i}`, name: `Flow ${i}` }));
+    /** A browser whose replays take time, earlier runs longest, so later runs finish first. */
+    const slowBrowser = () => {
+      const browser = new FakeBrowser();
+      const execute = browser.execute.bind(browser);
+      const stats = { inFlight: 0, peak: 0, finished: [] as string[] };
+      browser.execute = async (request) => {
+        stats.inFlight++;
+        stats.peak = Math.max(stats.peak, stats.inFlight);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, (scenarios.length - Number(request.scenario.id.slice(3))) * 4));
+          return await execute(request);
+        } finally {
+          stats.inFlight--;
+          stats.finished.push(request.scenario.id);
+        }
+      };
+      return { browser, stats };
+    };
+    const generateWith = async (concurrency: number | undefined) => {
+      const evidence = new FakeEvidence();
+      for (const s of scenarios) await evidence.putStepOutcomes(`ev-${s.id}`, REVIEW, s.id, successfulOutcomes(s.steps));
+      const { browser, stats } = slowBrowser();
+      const generate = createTestGenerator({
+        store: evidence.store,
+        blobs: evidence.blobs,
+        browser,
+        ids: new SequentialIds(),
+        clock: new ManualClock(0),
+        ...(concurrency === undefined ? {} : { concurrency }),
+      });
+      const runs = scenarios.map((s) => run(s, ref(`ev-${s.id}`)));
+      const count = await generate({ input, runs, deployments: { production, preview } });
+      return { evidence, browser, stats, count, again: () => generate({ input, runs, deployments: { production, preview } }) };
+    };
+    const shape = (r: { evidence: FakeEvidence; browser: FakeBrowser }) => ({
+      saved: r.evidence.saved.map((c) => [c.id, c.scenarioId, c.state]),
+      executions: r.browser.requests.map((q) => [q.scenario.id, q.executionId]).sort(),
+    });
+
+    const sequential = await generateWith(1);
+    expect(sequential.stats.peak).toBe(1);
+    expect(sequential.stats.finished).toEqual(scenarios.map((s) => s.id));
+
+    const pooled = await generateWith(3);
+    // At most the pool size is in flight, and more than one at a time.
+    expect(pooled.stats.peak).toBe(3);
+    // Later runs finished first, but numbering and stored order follow the runs.
+    expect(pooled.stats.finished).not.toEqual(scenarios.map((s) => s.id));
+    expect(pooled.count).toBe(7);
+    expect(shape(pooled)).toEqual(shape(sequential));
+    expect(pooled.evidence.saved.map((c) => c.scenarioId)).toEqual(scenarios.map((s) => s.id));
+    expect(pooled.evidence.saved.every((c) => c.state === 'proposed' && c.selfCheck.status === 'passed')).toBe(true);
+
+    // Without a configured size the engine's default execution pool applies.
+    const byDefault = await generateWith(undefined);
+    expect(byDefault.stats.peak).toBe(4);
+    expect(shape(byDefault)).toEqual(shape(sequential));
+
+    // A retried stage stores nothing twice and replays nothing again.
+    expect(await pooled.again()).toBe(0);
+    expect(pooled.evidence.saved).toHaveLength(7);
+    expect(new Set(pooled.evidence.saved.map((c) => c.scenarioId)).size).toBe(7);
+    expect(pooled.browser.requests).toHaveLength(7);
+  });
 });
