@@ -67,4 +67,19 @@ describe('Workers AI errors', () => {
     expect(error.retryable).toBe(false);
     expect(calls).toHaveLength(1);
   });
+
+  it('[MODEL-016] only documented transient codes are tried again: a too-large request or a blocked account is not', async () => {
+    for (const code of ['3006', '3023', '3036', '8007']) {
+      const { binding, calls } = failing([named(code + ': refused')]);
+      const error = (await workersAiProvider(binding, 'm', { sleep: async () => {} })
+        .complete(request)
+        .catch((e: unknown) => e)) as YomoraiError;
+      expect([code, error.retryable, calls.length]).toEqual([code, false, 1]);
+    }
+    for (const code of ['3040', '3007', '3008']) {
+      const { binding, calls } = failing([named(code + ': try again')]);
+      await workersAiProvider(binding, 'm', { sleep: async () => {} }).complete(request);
+      expect([code, calls.length]).toEqual([code, 2]);
+    }
+  });
 });

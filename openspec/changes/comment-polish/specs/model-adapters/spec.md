@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A provider that cannot answer never fails a review
-ID MODEL-016. A model call refused for a transient reason (capacity, rate, server, or no code) SHALL be tried again a bounded number of times with a wait; a refused input SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model: the differences are decided by the deterministic rules and recorded as an evidence gap with the adapter's short account of the error, never the provider's text.
+ID MODEL-016. A model call refused for a documented transient reason (out of capacity, timeout, aborted) or without a code SHALL be tried again a bounded number of times with a wait; a refused input SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model: the differences are decided by the deterministic rules and recorded as an evidence gap with the adapter's short account of the error, never the provider's text.
 
 #### Scenario: Capacity exceeded once
 - **WHEN** Workers AI answers `3040: Capacity temporarily exceeded` and then succeeds

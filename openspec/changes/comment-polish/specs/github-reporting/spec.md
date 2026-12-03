@@ -120,3 +120,11 @@ ID GH-011. Text Yomorai writes to GitHub (the comment, every check run's title, 
 #### Scenario: Every check text
 - **WHEN** a check is written for a waiting, queued, running, failed, cancelled, superseded, budget-exhausted, not-reviewed, unconfigured or misconfigured commit
 - **THEN** its title and summary pass the same hygiene check
+
+#### Scenario: The check summary
+- **WHEN** a partial review is published
+- **THEN** the check run's summary carries the commit, the verdict, why the review is partial and the dashboard link, and no scenario or gap counts or cost, which stay in the details
+
+#### Scenario: A model that could not be asked
+- **WHEN** 2 intent link calls are refused by the provider
+- **THEN** the review says 2 AI requests could not be made and the differences they concern were decided by the rules alone, never that evidence could not be captured

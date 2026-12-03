@@ -55,11 +55,14 @@ export function workersAiErrorCode(error: unknown): string | null {
 }
 
 /**
- * MODEL-016: 3xxx codes (capacity, rate, server) and errors without a code may pass; 5xxx codes reject the input,
- * and a programming error (TypeError, RangeError, SyntaxError) is not the provider's to fix.
+ * MODEL-016: the documented codes that pass (3040 out of capacity, 3007 timeout, 3008 aborted) and errors without a
+ * code may succeed on another attempt; every other code rejects the request or the account (3006 too large, 3036
+ * daily limit, 5xxx input), and a programming error (TypeError, RangeError, SyntaxError) is not the provider's.
+ * https://developers.cloudflare.com/workers-ai/platform/errors/
  */
+const TRANSIENT_CODES = new Set(['3040', '3007', '3008']);
 const transient = (error: unknown, code: string | null): boolean =>
-  code !== null ? code.startsWith('3') : !(error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError);
+  code !== null ? TRANSIENT_CODES.has(code) : !(error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError);
 
 /** MODEL-016: waits before the second and third attempt at a call Workers AI refused for a transient reason. */
 export const WORKERS_AI_RETRY_DELAYS_MS = [1_000, 4_000, 15_000] as const;

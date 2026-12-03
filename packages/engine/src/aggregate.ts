@@ -4,7 +4,9 @@ import type { Observation } from '@yomorai/schemas';
  * Collapse repeated observations so that one change produces one finding.
  *
  * 1. The same element showing the same change in several scenarios of one
- *    route (every scenario starts by visiting the route) is reported once.
+ *    route (every scenario starts by visiting the route, and one that
+ *    navigated records the page it ended on) is reported once; so is the same
+ *    page-level structure or accessibility count.
  * 2. Many elements showing an identical change (a colour token, a radius, a
  *    uniform shift) become one observation that records how many and which.
  *
@@ -28,7 +30,11 @@ export function aggregateObservations(observations: Observation[]): Observation[
   // Pass 1: the same element and change, seen from several scenarios.
   const byElement = new Map<string, Observation>();
   for (const o of observations) {
-    const element = o.selector ?? (typeof o.facts.target === 'string' ? o.facts.target : o.id);
+    // CLASS-022: a page-level structure or accessibility count has no element; on one page and viewport it is the
+    // same difference whichever scenario reached the page. A functional or runtime outcome stays per scenario.
+    // Its facts (which paths, headings, landmarks) say what changed, so only identical facts are the same difference.
+    const pageLevel = o.category === 'dom' || o.category === 'accessibility' ? 'page:' + JSON.stringify(o.facts) : o.id;
+    const element = o.selector ?? (typeof o.facts.target === 'string' ? o.facts.target : pageLevel);
     const key = [o.category, o.kind, o.route, o.viewport, element, signature(o), o.environmentalCause ?? '', o.deterministicFailure, o.previewOnly].join('|');
     const prior = byElement.get(key);
     if (!prior) byElement.set(key, o);

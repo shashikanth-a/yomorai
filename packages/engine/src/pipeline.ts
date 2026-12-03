@@ -1467,7 +1467,10 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (!r.runs.some((x) => x.preview && x.production) && r.intent.affectedComponents.length > 0)
       partialReasons.push('application files changed but no scenario could be compared; configure routes or scenarios for them');
     const partial = partialReasons.length > 0 || gapCount > 0 || skippedScenarios > 0;
-    if (gapCount) partialReasons.push(gapCount + ' piece(s) of evidence could not be captured');
+    // GH-011: a model that could not be asked is not missing evidence: the pages were captured, the rules decided.
+    const modelGaps = r.gaps.filter((g) => g.kind === 'model_io').length;
+    if (gapCount - modelGaps) partialReasons.push(gapCount - modelGaps + ' piece(s) of evidence could not be captured');
+    if (modelGaps) partialReasons.push((modelGaps === 1 ? '1 AI request' : modelGaps + ' AI requests') + ' could not be made, so the differences they concern were decided by the rules alone');
     if (leftOut.length) partialReasons.push(leftOut.length + ' scenario(s) were left out by the scenario limit');
     // BUDGET-006: the review's cost is the sum of its ledger entries (an estimate at the dated price table).
     const spent = (await deps.store.listSpend({ reviewId })).reduce((n, e) => n + e.costMicros, 0) / 1_000_000;

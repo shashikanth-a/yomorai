@@ -1306,7 +1306,10 @@ export function renderDetails(report: ReviewReport, opts: CommentOptions = {}): 
   return compose(report, opts, 'check', opts.maxLength ?? COMMENT_MAX_LENGTH);
 }
 
-/** The commit, the same verdict sentence as the comment, and the link: the check run's `summary`. */
+/**
+ * The commit, the same verdict sentence as the comment, why a review is partial, and the link: the check run's
+ * `summary`. Counts and cost are in the details, as in the comment (GH-011).
+ */
 export function renderSummary(report: ReviewReport, given: LinkOptions = {}): string {
   const opts = withRepository(report, given);
   const view = viewOf(report);
@@ -1322,7 +1325,6 @@ export function renderSummary(report: ReviewReport, given: LinkOptions = {}): st
           .map((r) => `- ${sentence(r, 300)}`)
           .join('\n')
       : '',
-    `${scenarioSummary(view)} ${plural(report.evidenceGaps.length, 'evidence gap')}. Cost: ${formatCost(report.costUsd)}.`,
     url ? link('Open the review and its evidence in the dashboard', url) : '',
   ]
     .filter((part) => part !== '')

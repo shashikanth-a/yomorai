@@ -28,6 +28,7 @@ import {
   publisher,
   renderCheck,
   renderComment,
+  renderSummary,
   renderHtml,
   renderJson,
   renderNotReviewedCheck,
@@ -1347,5 +1348,15 @@ describe('model text rewritten only as whole phrases (GH-011)', () => {
     expect(repeatsUndescribed('The pull request touches package.json and introduces tools/build-id.mjs, which the description does not mention.', [TOOLING])).toBe(true);
     expect(repeatsUndescribed(`${live.slice(0, -1)}, and it downloads a remote script on install.`, [TOOLING])).toBe(false);
     expect(repeatsUndescribed('The diff also modifies package.json and .github/workflows/deploy.yml, which the description does not mention.', [TOOLING])).toBe(false);
+  });
+
+  it('[GH-011] the check summary carries the verdict, why a review is partial and the link; counts and cost stay in the details', () => {
+    const report = sampleReport({ partial: true, partialReasons: ['2 AI requests could not be made, so the differences they concern were decided by the rules alone'], costUsd: 0.0292 });
+    const summary = renderSummary(report);
+    expect(summary).toContain('- 2 AI requests could not be made, so the differences they concern were decided by the rules alone.');
+    expect(summary).not.toContain('Cost:');
+    expect(summary).not.toMatch(/evidence gaps?\./);
+    expect(summary).not.toContain('compared in both environments');
+    expect(renderComment(report)).toContain('Cost: $0.0292');
   });
 });

@@ -5,7 +5,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { pageOf } from '@yomorai/analysis-dom';
+import { aggregateObservations } from '@yomorai/engine';
 import type { DomSnapshot } from '@yomorai/schemas';
+import { sampleObservation } from '../../packages/schemas/src/testing.ts';
 import { configWith, scriptedReview } from './scripted-review.ts';
 
 const snapshotAt = (url: string) => ({ url }) as DomSnapshot;
@@ -50,5 +52,38 @@ describe('the page a difference is on', () => {
     expect(pageOf('/terms', snapshotAt('https://preview.example.com/terms/'), 'https://preview.example.com')).toBe('/terms');
     // A path that only starts with the base's letters is not under it.
     expect(pageOf('/', snapshotAt('https://preview.example.com/pr-123/'), 'https://preview.example.com/pr-12')).toBe('/pr-123');
+  });
+
+  it('[CLASS-022] a page-level count seen on the same page by several scenarios is one difference; a functional outcome stays per scenario', () => {
+    const count = (id: string, scenarioId: string, route = '/') =>
+      sampleObservation({
+        id,
+        scenarioId,
+        route,
+        category: 'dom',
+        kind: 'structure_change',
+        selector: null,
+        summary: 'Preview has 1 more element',
+        facts: { delta: 1 },
+        previewEvidence: ['ev_' + id],
+      });
+    const merged = aggregateObservations([count('a', 'sc-visit-root'), count('b', 'sc-nav-terms'), count('c', 'sc-nav-privacy'), count('d', 'sc-visit-terms', '/terms')]);
+    expect(merged.map((o) => o.route).sort()).toEqual(['/', '/terms']);
+    expect(merged.find((o) => o.route === '/')!.previewEvidence.sort()).toEqual(['ev_a', 'ev_b', 'ev_c']);
+    // The same counts with different elements are different differences.
+    const other = sampleObservation({
+      id: 'e',
+      scenarioId: 'sc-nav-support',
+      route: '/',
+      category: 'dom',
+      kind: 'structure_change',
+      selector: null,
+      summary: 'Preview has 1 more element',
+      facts: { delta: 1, addedPaths: ['footer>div'] },
+    });
+    expect(aggregateObservations([count('a', 'sc-visit-root'), other])).toHaveLength(2);
+    const step = (id: string, scenarioId: string) =>
+      sampleObservation({ id, scenarioId, route: '/', category: 'functional', kind: 'step_failed', selector: null, summary: 'Step 2 failed', facts: {} });
+    expect(aggregateObservations([step('x', 'sc-a'), step('y', 'sc-b')])).toHaveLength(2);
   });
 });

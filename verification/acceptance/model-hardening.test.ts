@@ -113,6 +113,9 @@ describe('model I/O hardening', () => {
     expect(f.gate.rules).toContain('provider_unavailable');
     expect(report.evidenceGaps.map((g) => g.reason)).toContainEqual(expect.stringMatching(/^AI assessment for \d+ difference\(s\) not made \(provider_unavailable\): .*code 3040/));
     expect(report.partial).toBe(true);
+    // The pages were captured; only the model could not be asked, and the report says so.
+    expect(report.partialReasons).toContainEqual(expect.stringMatching(/^\d+ AI requests? could not be made, so the differences they concern were decided by the rules alone$/));
+    expect((report.partialReasons ?? []).join(' ')).not.toContain('evidence could not be captured');
   });
 
   it('[MODEL-016] when the intent model cannot be reached, the deterministic intent is used and the review finishes', async () => {

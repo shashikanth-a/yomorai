@@ -57,3 +57,6 @@
 ## 8. The page a difference is on (CLASS-022)
 
 - [x] 8.1 Compared checkpoints and the final preview checkpoint record the page shown (`pageOf`) as the observation's route and masked regions (CLASS-022).
+- [x] 8.2 A page-level structure or accessibility count with identical facts on one page and viewport is merged across scenarios; different facts stay apart (CLASS-022).
+- [x] 8.3 The check summary drops counts and cost; a model that could not be asked is said as such, not as missing evidence (GH-011, MODEL-016).
+- [x] 8.4 Only Workers AI's documented transient codes (3040, 3007, 3008) or no code are tried again (MODEL-016).
