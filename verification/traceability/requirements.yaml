@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 267
+count: 269
 critical: 88
 requirements:
   - id: AUDIT-001
@@ -5160,6 +5160,58 @@ requirements:
       - "5.1"
       - "5.2"
       - "5.3"
+  - id: DEPLOYOPS-013
+    title: Operator placement check
+    capability: self-hosted-deployment
+    critical: false
+    statement: On Cloudflare, `GET /healthz/placement`, behind `SELFTEST_TOKEN` like `/healthz/deep`, SHALL report for the Worker, a Workflow step, a new `BatchRunner`, and a named repository's `RepoAgent` and `LedgerObject` the data centre each ran in and its measured round trips to D1 and R2, with the location hint in effect. It SHALL write nothing, read no customer data, return no secret, identifier or repository name, and never create an agent.
+    spec: openspec/changes/placement-near-data/specs/self-hosted-deployment/spec.md
+    acceptance:
+      - Steps far from the data
+      - Unknown repository
+      - What a probe reads
+      - Far from the data
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOYOPS-013]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOYOPS-013]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "3.1"
+      - "3.2"
+  - id: DEPLOYOPS-014
+    title: Review work placed near its data
+    capability: self-hosted-deployment
+    critical: false
+    statement: "On Cloudflare, each review's Workflow instance and batch runners, and each repository agent and installation ledger, SHALL be created with a location hint: `YOMORAI_LOCATION_HINT` when valid, otherwise the region D1 reports serving from, read once per isolate; with neither, without a hint as before. Existing objects keep their location, and their state SHALL NOT be moved or recreated."
+    spec: openspec/changes/placement-near-data/specs/self-hosted-deployment/spec.md
+    acceptance:
+      - A review on a deployment whose agent is far from D1
+      - Hint set by the operator
+      - Invalid hint or a replica
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DEPLOYOPS-014]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[DEPLOYOPS-014]"
+    tasks:
+      - "2.1"
+      - "2.2"
+      - "3.1"
+      - "3.2"
   - id: AUTH-001
     title: Authentication modes
     capability: test-authentication

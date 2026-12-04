@@ -46,7 +46,7 @@ describe('deploy package (scripts/build-deploy.ts)', () => {
     expect((config.assets as { run_worker_first: string[] }).run_worker_first).toEqual(expect.arrayContaining(['/api/*', '/webhooks/*', '/auth/*', '/setup', '/setup/*']));
     const durable = (config.durable_objects as { bindings: { name: string }[] }).bindings.map((b) => b.name);
     expect(durable).toEqual(['REPO_AGENT', 'LEDGER', 'BATCH_RUNNER']);
-    expect(bindingsOf(config)).toEqual(['AI', 'ASSETS', 'BATCH_RUNNER', 'BROWSER', 'DB', 'EVIDENCE', 'LEDGER', 'REPO_AGENT', 'REVIEW_WORKFLOW']);
+    expect(bindingsOf(config)).toEqual(['AI', 'ASSETS', 'BATCH_RUNNER', 'BROWSER', 'DB', 'EVIDENCE', 'LEDGER', 'PLACEMENT_PROBE', 'REPO_AGENT', 'REVIEW_WORKFLOW']);
   });
 
   it('[DEPLOYOPS-007] everything else is the Worker configuration unchanged: Durable Object migrations, Workflow, limits, placement, cron and variables', () => {

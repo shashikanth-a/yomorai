@@ -79,8 +79,13 @@ export async function modelKeyValues(models: RepoConfig['models'], secrets: Secr
 
 /** The parts of the Worker's environment a model test needs: the ledger namespace and the Workers AI binding. */
 export interface ModelTestEnv {
-  LEDGER: { idFromName(name: string): unknown; get(id: unknown): { reserve(input: unknown): Promise<unknown>; settle(opId: string, usd: number): Promise<unknown> } };
+  LEDGER: {
+    idFromName(name: string): unknown;
+    get(id: unknown, options?: { locationHint?: string }): { reserve(input: unknown): Promise<unknown>; settle(opId: string, usd: number): Promise<unknown> };
+  };
   AI?: WorkersAiBindingLike | undefined;
+  /** DEPLOYOPS-014: options a ledger is first created with (its location hint). Absent: none. */
+  ledgerOptions?: () => Promise<{ locationHint?: string }>;
 }
 
 /**
@@ -88,13 +93,13 @@ export interface ModelTestEnv {
  * `modelFor` builds it; the installation's ledger reserves and settles the call.
  */
 export function modelCallsOf(env: ModelTestEnv, settings: Record<string, string | undefined>, fetcher: typeof fetch = (input, init) => fetch(input, init)): ModelCalls {
-  const ledger = (installationId: string) => env.LEDGER.get(env.LEDGER.idFromName(installationId));
+  const ledger = async (installationId: string) => env.LEDGER.get(env.LEDGER.idFromName(installationId), env.ledgerOptions ? await env.ledgerOptions() : undefined);
   const policy = deploymentKeyPolicy(settings);
   return {
     refusal: (ref, gateway) => deploymentKeyIssue(ref, { policy }, gateway),
     provider: (ref, gateway) =>
       deploymentModelProvider(ref, { secrets: envSecretStore(env), fetch: fetcher, cloudflareAccountId: settings.CLOUDFLARE_ACCOUNT_ID, ai: env.AI ?? null, policy }, gateway),
-    reserve: async (installationId, input) => (await ledger(installationId).reserve(input)) as Awaited<ReturnType<ModelCalls['reserve']>>,
-    settle: async (installationId, opId, usd) => void (await ledger(installationId).settle(opId, usd)),
+    reserve: async (installationId, input) => (await (await ledger(installationId)).reserve(input)) as Awaited<ReturnType<ModelCalls['reserve']>>,
+    settle: async (installationId, opId, usd) => void (await (await ledger(installationId)).settle(opId, usd)),
   };
 }
