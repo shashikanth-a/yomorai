@@ -358,7 +358,7 @@ They read no customer data.
 | `GET /healthz/deep` | Database schema version, a write-once evidence write and read-back in R2, and one Browser Run page with the accessibility engine: this deployment's `/healthz/page`, or `?url=<https origin>`. Browser Run has been seen to get 404 from the deployment's own `workers.dev` hostname without the request reaching the Worker; pass `?url=` with another site you control in that case. |
 | `POST /healthz/review` | Starts a full review of two origins with a pull request you supply, and answers `202 { reviewId, repository, baseSha, headSha }`. |
 | `GET /healthz/review/<id>` | The review's state, per-stage timings, findings, spend by category and stage, and every metered operation (each model call with its tokens, reasoning tokens, latency, status and output limit). |
-| `GET /healthz/placement` | Where the Worker, a Workflow step, a new `BatchRunner` and, with `?repository=owner/name` (a repository with reviews), its `RepoAgent` and its installation's `LedgerObject` run, each with its round trips to D1 and R2 and D1's region, and the location hint in effect. See [Placement](#placement). |
+| `GET /healthz/placement` | Where the Worker, a Workflow step, a `BatchRunner` (one per location hint, reused by later checks) and, with `?repository=owner/name` (a repository with reviews), its `RepoAgent` and its installation's `LedgerObject` run, each with its round trips to D1 and R2 and D1's region, and the location hint in effect. See [Placement](#placement). |
 | `POST /healthz/models` | Calls each default Workers AI model (or `{ "models": ["@cf/..."] }`) with every documented reasoning effort and a `json_schema` answer, an image, and a 32-token output limit, and reports what each accepted. |
 
 The review is the real one: the `ReviewWorkflow` runs every stage, on Browser
@@ -412,7 +412,7 @@ location hint (DEPLOYOPS-014):
 
 | `YOMORAI_LOCATION_HINT` | Hint used |
 |---|---|
-| empty (default) | The region D1 reports serving from (`served_by_region`), read once per isolate. No hint if D1 does not say. |
+| empty (default) | The region of D1's primary (`served_by_region` of a query in a `first-primary` session), kept per isolate once known. While D1 does not say (or a replica answered), no hint, and D1 is asked again after 30 s. |
 | `wnam`, `enam`, `weur`, `eeur`, `apac`, `oc` (or `apac-ne`, `apac-se`) | That one. Set it to D1's region (`wrangler d1 info <name>`, `running_in_region`) to save the one query per isolate. |
 | anything else | Ignored and reported by `/healthz/placement`; D1's region is used. |
 
@@ -429,7 +429,8 @@ slowest of three round trips to D1 (`probe.database.minMs`, `maxMs`, with D1's
 few milliseconds; a component more than 50 ms from D1 makes the check report
 `ok: false` with a note. The Workflow step is measured by a one-step Workflow,
 started by the repository's agent when you name a repository (as review
-Workflows are) and by the Worker otherwise; its instances are kept a day.
+Workflows are) and by the Worker otherwise; the check deletes each instance
+once it has read it (one still running at its deadline is kept a day).
 
 **Existing objects do not move.** A repository's `RepoAgent` holds its
 reviews, approvals and browser sessions, and an installation's `LedgerObject`

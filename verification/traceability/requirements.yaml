@@ -5164,7 +5164,7 @@ requirements:
     title: Operator placement check
     capability: self-hosted-deployment
     critical: false
-    statement: On Cloudflare, `GET /healthz/placement`, behind `SELFTEST_TOKEN` like `/healthz/deep`, SHALL report for the Worker, a Workflow step, a new `BatchRunner`, and a named repository's `RepoAgent` and `LedgerObject` the data centre each ran in and its measured round trips to D1 and R2, with the location hint in effect. It SHALL write nothing, read no customer data, return no secret, identifier or repository name, and never create an agent.
+    statement: On Cloudflare, `GET /healthz/placement`, behind `SELFTEST_TOKEN` like `/healthz/deep`, SHALL report for the Worker, a Workflow step, a `BatchRunner` per hint, and a named repository's `RepoAgent` and `LedgerObject` the data centre each ran in and its measured round trips to D1 and R2, with the location hint in effect. It SHALL keep no probe Workflow instance it has read, read no customer data, return no secret, identifier or repository name, and never create an agent.
     spec: openspec/changes/placement-near-data/specs/self-hosted-deployment/spec.md
     acceptance:
       - Steps far from the data
@@ -5185,13 +5185,14 @@ requirements:
       - "1.1"
       - "1.2"
       - "1.3"
+      - "2.3"
       - "3.1"
       - "3.2"
   - id: DEPLOYOPS-014
     title: Review work placed near its data
     capability: self-hosted-deployment
     critical: false
-    statement: "On Cloudflare, each review's Workflow instance and batch runners, and each repository agent and installation ledger, SHALL be created with a location hint: `YOMORAI_LOCATION_HINT` when valid, otherwise the region D1 reports serving from, read once per isolate; with neither, without a hint as before. Existing objects keep their location, and their state SHALL NOT be moved or recreated."
+    statement: "On Cloudflare, each review's Workflow instance and batch runners, and each repository agent and installation ledger, SHALL be created with a location hint: `YOMORAI_LOCATION_HINT` when valid, otherwise the region of D1's primary, kept per isolate once known and asked again after 30 s while unknown; with neither, without a hint as before. Existing objects keep their location, and their state SHALL NOT be moved or recreated."
     spec: openspec/changes/placement-near-data/specs/self-hosted-deployment/spec.md
     acceptance:
       - A review on a deployment whose agent is far from D1
@@ -5210,6 +5211,7 @@ requirements:
     tasks:
       - "2.1"
       - "2.2"
+      - "2.3"
       - "3.1"
       - "3.2"
   - id: AUTH-001

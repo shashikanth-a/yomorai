@@ -21,7 +21,7 @@ import { createSessions } from './session.ts';
 import { pruneNotReviewedRecords } from './checks.ts';
 import { pruneDeliveryRecords, type RepoAgentPort } from './webhook.ts';
 import { ReviewWorkflow } from './workflow.ts';
-import { locationHintOf, placedStub, placedWorkflow, placementCheck, probeHere, stubOptions, type AgentPlacement, type ProbeInstanceStatus, type ProbeReport } from './placement.ts';
+import { locationHintOf, placedStub, placedWorkflow, placementCheck, probeHere, probeRunnerName, stubOptions, type AgentPlacement, type ProbeInstanceStatus, type ProbeReport } from './placement.ts';
 import { PlacementProbeWorkflow, probeDepsOf, probeInstanceOptions } from './placement-probe.ts';
 
 /**
@@ -119,10 +119,12 @@ async function handlePlacement(request: Request, env: Env): Promise<Response> {
     {
       hint: () => locationHintOf(env),
       here: () => probeHere(probeDepsOf(env)),
-      // A new object each time, so it shows where the hint places new objects; it stores nothing.
-      batchRunner: async () => {
+      // One object per hint, created with it and reused by later checks: it shows where the hint places new objects
+      // without leaving an object behind per check. It stores nothing.
+      batchRunner: async (hint) => {
         if (!env.BATCH_RUNNER) throw new Error('this deployment has no BATCH_RUNNER binding');
-        const runner = (await placedStub(env, env.BATCH_RUNNER, 'placement-probe:' + crypto.randomUUID())) as unknown as { placementProbe(): Promise<ProbeReport> };
+        const ns = env.BATCH_RUNNER;
+        const runner = ns.get(ns.idFromName(probeRunnerName(hint)), hint ? { locationHint: hint } : {}) as unknown as { placementProbe(): Promise<ProbeReport> };
         return runner.placementProbe();
       },
       startWorkflow: async () => {
@@ -132,6 +134,10 @@ async function handlePlacement(request: Request, env: Env): Promise<Response> {
       workflowStatus: async (id) => {
         if (!env.PLACEMENT_PROBE) throw new Error('this deployment has no PLACEMENT_PROBE Workflow binding');
         return (await (await env.PLACEMENT_PROBE.get(id)).status()) as ProbeInstanceStatus;
+      },
+      deleteWorkflow: async (id) => {
+        const binding = env.PLACEMENT_PROBE as (Workflow & { deleteBatch?: (ids: string[]) => Promise<unknown> }) | undefined;
+        if (typeof binding?.deleteBatch === 'function') await binding.deleteBatch([id]);
       },
       repositoryKnown: async (name) => (await storeOf(env).listReviews({ repository: name, limit: 1 })).items.length > 0,
       agent: async (name) => {

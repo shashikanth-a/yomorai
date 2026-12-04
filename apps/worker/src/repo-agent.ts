@@ -9,7 +9,7 @@ import type { Env } from './env.ts';
 import { sqlKv } from './kv.ts';
 import { clock, loggerOf, storeOf } from './platform.ts';
 import { RepoCore, type RepoSetup, type StartOptions } from './repo-core.ts';
-import { placedStub, placedWorkflow, probeHere, type AgentPlacement, type ProbeReport } from './placement.ts';
+import { placedStub, placedWorkflow, probeHere, withBindings, type AgentPlacement, type ProbeReport } from './placement.ts';
 import { probeDepsOf, probeInstanceOptions } from './placement-probe.ts';
 
 export { BROWSER_KEEP_ALIVE_MS } from './browser-sessions.ts';
@@ -50,14 +50,18 @@ export class RepoAgent extends Agent<Env> {
 
   /**
    * DEPLOYOPS-014: the Workflow instances this agent starts (reviews, and the placement probe) are created with the
-   * deployment's location hint, near D1, wherever this object itself runs.
+   * deployment's location hint, near D1, wherever this object itself runs. The SDK's `runWorkflow` creates instances
+   * through `this.env[name]` and passes no hint, so those two bindings are replaced in the environment the base class
+   * keeps; `withBindings` carries every other binding over exactly (descriptors and prototype, not a spread).
    */
   constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, {
-      ...env,
-      REVIEW_WORKFLOW: placedWorkflow(env.REVIEW_WORKFLOW, env),
-      ...(env.PLACEMENT_PROBE ? { PLACEMENT_PROBE: placedWorkflow(env.PLACEMENT_PROBE, env) } : {}),
-    });
+    super(
+      ctx,
+      withBindings(env, {
+        REVIEW_WORKFLOW: placedWorkflow(env.REVIEW_WORKFLOW, env),
+        ...(env.PLACEMENT_PROBE ? { PLACEMENT_PROBE: placedWorkflow(env.PLACEMENT_PROBE, env) } : {}),
+      }),
+    );
   }
 
   private slotsBuilt: BrowserSlots | null = null;
