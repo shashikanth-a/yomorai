@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { NavLink, useParams } from 'react-router';
 import type { ConfigResponse, ValidateConfigResponse } from '@yomorai/schemas';
@@ -10,7 +10,10 @@ import { useRepoName, useRights } from '../lib/repo.ts';
 import { toYaml } from '../lib/yaml.ts';
 import { Form, type FormCtx } from './settings/fields.tsx';
 import { SETTINGS_SECTIONS, type SectionId } from './settings/sections.ts';
-import { Analysis, AuthProfiles, Budgets, Environments, General, Models, Precapture, Retention, Routes, Tokens, Trust } from './settings/Sections.tsx';
+import { Analysis, AuthProfiles, Budgets, Environments, General, Precapture, Retention, Routes, Tokens, Trust } from './settings/Sections.tsx';
+
+/** DASH-013: the models section and its catalogue are downloaded when the section is opened. */
+const Models = lazy(() => import('./settings/Models.tsx'));
 
 type Issue = { path: string; message: string };
 
@@ -84,6 +87,8 @@ export function Settings() {
       setSaveError(null);
       setSaved('Saved version ' + r.version + '.');
       void client.invalidateQueries({ queryKey: keys.repo(repository) });
+      // DASH-013: the models in effect follow the saved configuration.
+      void client.invalidateQueries({ queryKey: keys.models(repository) });
     },
     onError: (e) => {
       setSaved(null);
@@ -127,7 +132,11 @@ export function Settings() {
       case 'analysis':
         return <Analysis />;
       case 'models':
-        return <Models />;
+        return (
+          <Suspense fallback={<SkeletonRows rows={6} label="Loading the models section" />}>
+            <Models repository={repository} saved={config.data?.config.models as Record<string, unknown> | undefined} />
+          </Suspense>
+        );
       case 'retention':
         return <Retention />;
       case 'budgets':

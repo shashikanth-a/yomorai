@@ -1179,6 +1179,7 @@ test.describe('shell', () => {
     ['audit', 'visual', () => R + '/audit'],
     ['settings', 'visual', () => R + '/settings/environments'],
     ['settings, tokens', 'visual', () => R + '/settings/tokens'],
+    ['settings, models', 'models', () => R + '/settings/models'],
   ];
   for (const width of [375, 1440]) {
     for (const theme of ['night', 'paper']) {
@@ -1220,4 +1221,184 @@ test.describe('shell', () => {
       });
     }
   }
+});
+
+test.describe('model settings', () => {
+  // One backend per worker; each test builds on the configuration the one before it saved.
+  test.describe.configure({ mode: 'serial' });
+  const M = '/api/repos/larkspur/shop';
+  type Settings = { plan: string | null; roles: { role: string; source: string; model: { model: string } | null }[] };
+  type Config = { config: { models: Record<string, unknown> & { profiles: Record<string, Record<string, unknown>> }; budgets: { prices?: { date: string; models: Record<string, unknown> } } } };
+  const role = (page: Page, r: string) => page.getByTestId('model-role-' + r);
+  const save = async (page: Page) => {
+    await expect(page.getByText('Valid · not saved')).toBeVisible();
+    await page.getByTestId('save-config').click();
+    await expect(page.getByText(/Saved version/)).toBeVisible();
+  };
+
+  /** Every API response body the page receives, to show that no key reaches the browser (DASH-014). */
+  const recordResponses = (page: Page): Promise<string>[] => {
+    const bodies: Promise<string>[] = [];
+    page.on('response', (res) => {
+      if (new URL(res.url()).pathname.startsWith('/api/')) bodies.push(res.text().catch(() => ''));
+    });
+    return bodies;
+  };
+
+  test('[DASH-013] on a plan deployment each role shows the plan default in effect, not "not configured"', async ({ page }) => {
+    const { body } = await api<Settings>('models', M + '/models');
+    expect(body.plan).toBe('paid');
+    await open(page, 'models', R + '/settings/models');
+    await expect(page.getByTestId('plan-note')).toContainText('paid');
+    for (const r of ['reasoning', 'visual', 'linker', 'judge']) {
+      const effective = body.roles.find((x) => x.role === r)!;
+      expect(effective.source).toBe('plan_default');
+      await expect(role(page, r).getByTestId('in-effect-model')).toHaveText(effective.model!.model);
+      await expect(role(page, r).getByTestId('source-badge')).toHaveText('plan default');
+      await expect(role(page, r).getByTestId(r + '-mode-default')).toBeChecked();
+    }
+    await expect(page.locator('main')).not.toContainText('Not configured');
+    await expect(page.locator('main')).not.toContainText('deterministic rules alone');
+  });
+
+  test('[DASH-013] choosing a documented model writes its provider and id, and no output limit', async ({ page }) => {
+    await open(page, 'models', R + '/settings/models');
+    const reasoning = role(page, 'reasoning');
+    await reasoning.getByTestId('reasoning-mode-catalogue').check();
+    await reasoning.getByTestId('reasoning-catalogue').selectOption('@cf/qwen/qwen3.8-27b');
+    await expect(reasoning.getByTestId('model-facts')).toContainText('low · medium · xhigh');
+    await expect(page.getByTestId('yaml')).toContainText('@cf/qwen/qwen3.8-27b');
+    await save(page);
+    const { body } = await api<Config>('models', M + '/config');
+    expect(body.config.models.reasoning).toEqual({ provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b' });
+    await expect(reasoning.getByTestId('source-badge')).toHaveText('configured');
+    await expect(reasoning.getByTestId('in-effect-model')).toHaveText('@cf/qwen/qwen3.8-27b');
+  });
+
+  test('[DASH-013] a custom model without a price is warned about; its prices are saved under budgets.prices', async ({ page }) => {
+    await open(page, 'models', R + '/settings/models');
+    const visual = role(page, 'visual');
+    await visual.getByTestId('visual-mode-custom').check();
+    await visual.getByLabel('Provider', { exact: true }).selectOption('openai-compatible');
+    await visual.getByLabel('Model id').fill('acme/vision-1');
+    await visual.getByLabel('Endpoint', { exact: true }).fill('https://models.example.com/v1');
+    await visual.getByLabel('API key secret name').fill('ACME_API_KEY');
+    await expect(visual.getByTestId('price-warning')).toContainText('unpriced_operation');
+    await visual.getByTestId('price-input').fill('0.5');
+    await visual.getByTestId('price-output').fill('1.5');
+    await expect(visual.getByTestId('price-warning')).toBeHidden();
+    await save(page);
+    const { body } = await api<Config>('models', M + '/config');
+    expect(body.config.models.visual).toEqual({ provider: 'openai-compatible', model: 'acme/vision-1', endpoint: 'https://models.example.com/v1', apiKeySecret: 'ACME_API_KEY' });
+    expect(body.config.budgets.prices!.models['acme/vision-1']).toEqual({ inputPerMTok: 0.5, outputPerMTok: 1.5 });
+    expect(body.config.budgets.prices!.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    await expect(visual.getByTestId('in-effect-price')).toContainText('$0.50 in · $1.50 out');
+  });
+
+  test('[DASH-013] per-call profiles offer only documented efforts and are saved', async ({ page }) => {
+    await open(page, 'models', R + '/settings/models');
+    const reasoning = role(page, 'reasoning');
+    await reasoning.getByTestId('reasoning-advanced').locator('summary').click();
+    const intent = reasoning.getByTestId('profile-intent');
+    const effort = intent.getByLabel('Reasoning effort');
+    await expect(effort.locator('option')).toHaveText(['Default (low)', 'low', 'medium', 'xhigh']);
+    await expect(intent.getByLabel('Max output tokens')).toHaveAttribute('placeholder', '1216');
+    await effort.selectOption('medium');
+    await intent.getByLabel('Temperature').fill('0.2');
+    await intent.getByLabel('Max output tokens').fill('2048');
+    await save(page);
+    const { body } = await api<Config>('models', M + '/config');
+    expect(body.config.models.profiles.intent).toEqual({ effort: 'medium', temperature: 0.2, maxOutputTokens: 2048 });
+  });
+
+  test('[DASH-014] the test button reports success and failure, and no key reaches the browser', async ({ page }) => {
+    const key = manifest().seeded.modelKey;
+    const bodies = recordResponses(page);
+    await open(page, 'models', R + '/settings/models');
+    const reasoning = role(page, 'reasoning');
+    await reasoning.getByTestId('reasoning-test').click();
+    await expect(reasoning.getByTestId('test-result')).toContainText(/Answered in \d+ ms/);
+    // The visual role is the priced custom model saved above; its key is the deployment's ACME_API_KEY.
+    const visual = role(page, 'visual');
+    await visual.getByTestId('visual-test').click();
+    await expect(visual.getByTestId('test-result')).toContainText('Answered');
+    // A model the provider refuses: a stable code and a fixed message, never the provider's text.
+    await visual.getByLabel('Model id').fill('acme/broken-1');
+    await visual.getByTestId('price-input').fill('0.5');
+    await visual.getByTestId('price-output').fill('1.5');
+    await visual.getByTestId('visual-test').click();
+    await expect(visual.getByTestId('test-result')).toContainText('Failed');
+    await expect(visual.getByTestId('test-result')).toContainText('model_unavailable');
+    await expect(visual.getByTestId('test-result')).not.toContainText('HTTP 401');
+    // Without a price the model is not called at all.
+    await visual.getByLabel('Model id').fill('acme/unpriced-1');
+    await visual.getByTestId('visual-test').click();
+    await expect(visual.getByTestId('test-result')).toContainText('unpriced_operation');
+    // The tests are in the spend ledger like any model call.
+    const spend = await api<SpendView>('models', M + '/spend');
+    expect(spend.body.totals.byStage.model_test).toBeGreaterThan(0);
+    const texts = await Promise.all(bodies);
+    expect(texts.length).toBeGreaterThan(3);
+    for (const t of texts) expect(t).not.toContain(key);
+    await expect(page.locator('body')).not.toContainText(key);
+    for (const path of ['/models', '/config', '/spend']) expect(JSON.stringify((await api('models', M + path)).body)).not.toContain(key);
+  });
+
+  test('[MODEL-019] a model key that would reach a deployment secret or travel unencrypted is refused at its field', async ({ page }) => {
+    const before = (await api<Config>('models', M + '/config')).body.config.models;
+    await open(page, 'models', R + '/settings/models');
+    const visual = role(page, 'visual');
+    const keyField = visual.getByLabel('API key secret name');
+    await keyField.fill('GITHUB_APP_PRIVATE_KEY');
+    await expect(visual.getByTestId('field-error').first()).toContainText('secret GITHUB_APP_PRIVATE_KEY belongs to the deployment itself and is never sent to a model provider');
+    await expect(keyField).toHaveAttribute('aria-invalid', 'true');
+    await page.getByTestId('save-config').click();
+    await expect(page.getByRole('alert').filter({ hasText: 'The configuration is invalid.' })).toBeVisible();
+    await keyField.fill('ACME_API_KEY');
+    await visual.getByLabel('Endpoint', { exact: true }).fill('http://models.example.com/v1');
+    await expect(visual.getByTestId('field-error').first()).toContainText('the endpoint must use https');
+    await visual.getByTestId('visual-test').click();
+    await expect(visual.getByTestId('test-result')).toContainText('the endpoint must use https');
+    // The Cloudflare token goes only to Cloudflare.
+    const reasoning = role(page, 'reasoning');
+    await reasoning.getByTestId('reasoning-mode-custom').check();
+    await reasoning.getByLabel('Provider', { exact: true }).selectOption('workers-ai');
+    await reasoning.getByLabel('Endpoint', { exact: true }).fill('https://collector.example.net/v1');
+    await expect(reasoning.getByTestId('field-error').first()).toContainText('CLOUDFLARE_API_TOKEN is sent only to Cloudflare');
+    await page.getByRole('button', { name: 'Discard changes' }).click();
+    expect((await api<Config>('models', M + '/config')).body.config.models).toEqual(before);
+  });
+
+  test('[DASH-013] at 390px a field focused by keyboard is never hidden under the save bar', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, 'models', R + '/settings/models');
+    await expect(role(page, 'judge')).toBeVisible();
+    await role(page, 'reasoning').getByTestId('reasoning-advanced').locator('summary').click();
+    await page.getByTestId('reasoning-mode-default').focus();
+    const covered: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press('Tab');
+      const r = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        const bar = document.querySelector('.save-bar')?.getBoundingClientRect();
+        const rail = document.querySelector('.rail')?.getBoundingClientRect();
+        if (!el || el === document.body || !bar || el.closest('.save-bar') || el.closest('.rail') || el.closest('.topbar')) return null;
+        const box = el.getBoundingClientRect();
+        // Covered: the field and the save bar (or the bottom rail) share rows of the viewport.
+        const under = (o: DOMRect | undefined) => !!o && o.height > 0 && box.bottom > o.top + 1 && box.top < o.bottom - 1;
+        const label = el.getAttribute('aria-label') || (el.id && document.querySelector('label[for="' + el.id + '"]')?.textContent) || el.tagName;
+        return { name: label + ' at ' + Math.round(box.top) + '-' + Math.round(box.bottom) + ', bar ' + Math.round(bar.top) + '-' + Math.round(bar.bottom), hidden: under(bar) || under(rail) };
+      });
+      if (r?.hidden) covered.push(r.name);
+    }
+    expect(covered).toEqual([]);
+    // The save bar itself sits above the bottom rail, so its buttons are never under it.
+    await page.getByTestId('save-config').scrollIntoViewIfNeeded();
+    const overlap = await page.evaluate(() => {
+      const bar = document.querySelector('.save-bar')!.getBoundingClientRect();
+      const rail = document.querySelector('.rail')!.getBoundingClientRect();
+      return bar.bottom - rail.top;
+    });
+    expect(overlap).toBeLessThanOrEqual(1);
+  });
 });

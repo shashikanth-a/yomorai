@@ -95,8 +95,20 @@ dialog.palette { width: min(620px, calc(100vw - 24px)); margin-top: 12vh; border
 .yaml-pane { position: sticky; top: calc(var(--bar) + 20px); display: grid; gap: 8px; min-width: 0; }
 .yaml-pane .code-block { max-height: calc(100dvh - var(--bar) - 150px); font-size: 12px; }
 .save-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--rule-strong); z-index: 5; }
+/* Keyboard focus scrolls a field clear of the sticky top bar and of the save bar (and the bottom rail on phones). */
+html:has(.save-bar) { scroll-padding-top: calc(var(--bar) + 12px); scroll-padding-bottom: 96px; }
+/* On phones the save bar sits above the bottom rail (56px), not under it. */
+@media (max-width: 720px) { html:has(.save-bar) { scroll-padding-bottom: 176px; } .save-bar { bottom: 56px; } }
 .issue-list { display: grid; gap: 4px; font-size: 12.5px; }
 .issue-list code { color: var(--signal-text); }
+/* Models (DASH-013) */
+.model-effect { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--rule); background: var(--surface); min-width: 0; }
+.model-effect .mono { overflow-wrap: anywhere; }
+/* Fields of different heights (one with a hint) keep their own height. */
+.models-grid { align-items: start; }
+.advanced > summary { cursor: pointer; font-size: 13px; padding: 4px 0; width: fit-content; }
+.advanced > summary::marker { color: var(--muted); }
+.advanced[open] > summary { margin-bottom: 4px; }
 
 /* Tests */
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 28px; align-items: start; }

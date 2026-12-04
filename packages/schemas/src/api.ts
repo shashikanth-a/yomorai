@@ -60,6 +60,9 @@ import type { Scenario } from './scenario.ts';
  *   GET    /api/repos/:owner/:repo/tokens             -> ApiTokenView[]            (maintainer)
  *   POST   /api/repos/:owner/:repo/tokens             -> CreateTokenResponse       body CreateTokenRequest  (maintainer)
  *   DELETE /api/repos/:owner/:repo/tokens/:tokenId    -> { ok: true }                                      (maintainer)
+ *   GET    /api/repos/:owner/:repo/models             -> ModelSettingsResponse     (light; models in effect and catalogue, DASH-013)
+ *   POST   /api/repos/:owner/:repo/models/test        -> ModelTestResponse         body ModelTestRequest   (maintainer, not tokens;
+ *                                                        6 a minute per repository, else 429 `rate_limited`; DASH-014)
  *   POST   /webhooks/github                           -> { ok: true }  (GitHub only; signature verified before parsing)
  *   GET    /auth/github/login , /auth/github/callback , POST /auth/logout   (dashboard sign-in)
  */

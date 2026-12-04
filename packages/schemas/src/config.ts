@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Id, isOriginPattern, Origin, OriginEntry, originAllowed, originPatternHost, Permission, PROJECT_SCOPED_SUFFIXES, Severity, sharedPatternHost } from './common.ts';
 import { ScenarioStep, ViewportProfile, BUILTIN_VIEWPORTS } from './scenario.ts';
 import { DOCUMENTED_MODELS, effortsFor, modelFamily, samplingParametersFor, structuredModesFor } from './models.ts';
+import { modelKeyConfigIssues } from './model-keys.ts';
 
 const Glob = z.string().min(1);
 
@@ -422,6 +423,8 @@ export const RepoConfig = z
       s.viewports?.forEach((v, j) => viewports.has(v) || issue(['scenarios', i, 'viewports', j], `unknown viewport profile "${v}"`));
     });
     for (const issueOf of modelProfileIssues(cfg.models)) issue(issueOf.path, issueOf.message);
+    // MODEL-019: no model reference may send a deployment secret, or any key unencrypted or to the wrong host.
+    for (const issueOf of modelKeyConfigIssues(cfg.models)) issue(issueOf.path, issueOf.message);
     // DEPLOY-007: the production guard and the navigation allowlist compare production origins exactly.
     cfg.environments.production.origins.forEach(
       (o, i) =>

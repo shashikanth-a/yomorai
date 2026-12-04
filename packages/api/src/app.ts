@@ -5,7 +5,9 @@ import { acceptNoiseCandidate, dismissNoiseCandidate, rememberFinding, removeMem
 import { z } from 'zod';
 import {
   ApproveRequest,
+  BudgetConfig,
   CancelRequest,
+  ModelTestRequest,
   CreateTokenRequest,
   hostedConfigIssues,
   PutAuthProfileRequest,
@@ -54,6 +56,7 @@ import { encryptBlob, profileAad, sha256Hex, toHex } from '@yomorai/security';
 import { blobStatus, evidenceExpiredAt, exportReview, readVerified, reusableEvidence, reviewEvidence, type ReviewDocumentReader } from '@yomorai/storage';
 import { decide } from '@yomorai/testgen';
 import type { ApiHost, Identity, StoredConfig } from './host.ts';
+import { modelSettings, modelTestRefusal, runModelTest } from './models.ts';
 import { measuredIo, ServerTiming } from './timing.ts';
 
 /**
@@ -125,6 +128,7 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   model_unavailable: 503,
   deployment_not_ready: 409,
   preview_not_found_for_sha: 409,
+  rate_limited: 429,
 };
 
 /** An error with the HTTP status it should be answered with. */
@@ -153,6 +157,8 @@ const AUDIT_VERIFY_KEY = 'audit:verify';
 const AUDIT_VERIFY_TTL_MS = 10 * 60_000;
 /** AUDIT-005: the most repositories one verification request checks the caller's permission on. */
 const AUDIT_VERIFY_REPOSITORIES = 50;
+/** DASH-014: model tests per repository per minute, across every instance of the API. */
+const MODEL_TESTS_PER_MINUTE = 6;
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
@@ -1169,6 +1175,74 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     const config = await host.loadConfig(a.repository);
     const id = scope === 'installation' ? await host.installationId(a.repository) : a.repository;
     return c.json(await readSpendView(store, { kind: scope, id, period }, priceBook(config?.config.budgets.prices ?? null)));
+  });
+
+  /* ------------------------------------------------------------- models */
+
+  /**
+   * DASH-013: the models in effect per role (configured, the plan's default, derived from the reasoning model, or
+   * none), each call site's resolved profile, and the catalogue of documented models with their prices.
+   */
+  app.get('/api/repos/:owner/:repo/models', async (c) => {
+    const { host } = c.var.io;
+    const a = await access(c, repoOf(c), SETTINGS_READ);
+    const stored = await host.loadConfig(a.repository);
+    return c.json(modelSettings(stored?.config ?? null, baseHost.modelPlan?.() ?? null, baseHost.modelCalls !== undefined));
+  });
+
+  /**
+   * DASH-014: one tiny request to a chosen model with the deployment's own keys. Maintainers only, never API
+   * tokens (it spends money); at most MODEL_TESTS_PER_MINUTE a minute per repository, counted in the store so
+   * every instance shares the count; priced, reserved and recorded in the spend ledger like any model call.
+   * The answer carries a stable code and a fixed message, never a key or the provider's error text.
+   */
+  app.post('/api/repos/:owner/:repo/models/test', async (c) => {
+    const { host, store } = c.var.io;
+    const a = await access(c, repoOf(c), SETTINGS);
+    const request = await body(c, ModelTestRequest);
+    const calls = baseHost.modelCalls;
+    if (!calls) throw new HttpError(503, 'provider_unavailable', 'This deployment does not call models from the dashboard; use yomorai doctor.');
+    const refusal = modelTestRefusal(request.model);
+    if (refusal) throw invalid('The model cannot be tested: ' + refusal.message + '.', { issues: [{ path: 'model.' + refusal.field, message: refusal.message }] });
+    const minute = Math.floor(clock.now() / 60_000);
+    const prefix = 'modeltest:' + a.repository + ':';
+    let slot = false;
+    for (let i = 0; i < MODEL_TESTS_PER_MINUTE && !slot; i++) slot = await store.claimState(prefix + minute + ':' + i, now());
+    if (!slot) {
+      throw new HttpError(429, 'rate_limited', 'At most ' + MODEL_TESTS_PER_MINUTE + ' model tests a minute per repository; try again shortly.', {
+        retryAfterSeconds: 60 - Math.floor((clock.now() / 1000) % 60),
+      });
+    }
+    // Slots of earlier minutes are not needed again.
+    await background(
+      c,
+      store.pruneState(prefix, iso(clock.now() - 120_000), 50).catch(() => 0),
+    );
+    const stored = await host.loadConfig(a.repository);
+    const result = await runModelTest(
+      {
+        calls,
+        repository: a.repository,
+        installationId: await host.installationId(a.repository),
+        config: stored?.config ?? null,
+        defaultBudgets: BudgetConfig.parse({}),
+        testId: host.ids.next('mt'),
+        now: () => clock.now(),
+        appendSpend: (entries) => store.appendSpend(entries),
+      },
+      request,
+    );
+    baseHost.logger.info('model_test', {
+      repository: a.repository,
+      actor: a.identity.login,
+      role: request.role,
+      provider: result.provider,
+      model: result.model,
+      ok: result.ok,
+      errorCode: result.errorCode,
+      latencyMs: result.latencyMs,
+    });
+    return c.json(result);
   });
 
   /* ------------------------------------------------- repository settings */

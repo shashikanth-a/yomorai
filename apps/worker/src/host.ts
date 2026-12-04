@@ -1,4 +1,4 @@
-import { reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type CoordinatorFacade, type Identity, type ScopeUsage } from '@yomorai/api';
+import { reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type CoordinatorFacade, type Identity, type ModelCalls, type ScopeUsage } from '@yomorai/api';
 import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type MetadataStore, type PullRequestSnapshot } from '@yomorai/core';
 import {
   hostedConfigIssues,
@@ -43,6 +43,8 @@ export interface WorkerHostParts {
   /** GH-007: `DASHBOARD_URL`, or the origin this host serves (index.ts builds one host per origin). */
   dashboardUrl: string | null;
   upgradeEvents?: (request: Request, review: Review) => Promise<Response>;
+  /** DASH-014: model tests from the dashboard, with the deployment's keys and the installation's ledger. */
+  modelCalls?: ModelCalls;
   /** Longest time a permission answer from GitHub may be reused. At most 60 s; default 30 s. */
   permissionCacheMs?: number;
   eventPollMs?: number;
@@ -261,6 +263,9 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
   return {
     // DEPLOY-008: the Worker discovers previews itself; configurations it could never verify are refused.
     hosted: true,
+    // MODEL-015, DASH-013: the plan whose defaults apply to a repository that configures no models.
+    modelPlan: () => (p.settings.YOMORAI_PLAN === 'paid' || p.settings.YOMORAI_PLAN === 'free' ? p.settings.YOMORAI_PLAN : null),
+    ...(p.modelCalls ? { modelCalls: p.modelCalls } : {}),
     store,
     blobs: p.blobs,
     clock,
