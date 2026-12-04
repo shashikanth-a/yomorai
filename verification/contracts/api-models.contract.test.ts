@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { MEASURED_OUTPUT_TOKENS, PLAN_DEFAULTS } from '@yomorai/ai';
 import { createApi, type ApiHost, type ModelCalls } from '@yomorai/api';
 import { BudgetLedger, ManualClock, SequentialIds, type ModelProvider, type ModelRequest } from '@yomorai/core';
-import { ApiError, DOCUMENTED_MODELS, ModelSettingsResponse, ModelTestResponse, RepoConfig, YomoraiError, type Permission, type RepoConfigInput } from '@yomorai/schemas';
+import { ApiError, DOCUMENTED_MODELS, type DeploymentKeyPolicy, ModelSettingsResponse, ModelTestResponse, RepoConfig, YomoraiError, type Permission, type RepoConfigInput } from '@yomorai/schemas';
 import { sha256Hex } from '@yomorai/security';
 import type { Logger } from '@yomorai/telemetry';
 import { SqlMetadataStore } from '@yomorai/storage';
@@ -51,6 +51,7 @@ async function world(
     behaviour?: (model: string) => 'ok' | 'unavailable' | 'no_key' | 'refused';
     tests?: boolean;
     calls?: Partial<ModelCalls>;
+    policy?: DeploymentKeyPolicy;
   } = {},
 ) {
   const clock = new ManualClock();
@@ -81,6 +82,9 @@ async function world(
     installationId: async () => '42',
     loadConfig: (repository: string) => store.getConfig(repository),
     modelPlan: () => opts.plan ?? null,
+    modelKeyPolicy: () => opts.policy ?? null,
+    saveConfig: async (name: string, loaded: { version: string; config: RepoConfig }, author: string, audit: never) =>
+      void (await store.saveConfig(name, loaded.version, loaded.config, author, audit)),
     ...(opts.tests === false
       ? {}
       : {
@@ -424,5 +428,41 @@ describe('API contract: model test (DASH-014)', () => {
     expect(res.status).toBe(422);
     expect(JSON.stringify(await res.json())).toContain('MODEL_ENDPOINTS');
     expect(w.calls).toHaveLength(0);
+  });
+});
+
+describe('API contract: the deployment’s model key policy on validate and save (MODEL-019)', () => {
+  const CONFIG = '/api/repos/acme/shop/config';
+  const withModel = (reasoning: Record<string, unknown>) => ({ config: sampleConfig({ models: { reasoning } } as Partial<RepoConfigInput>) });
+  const openRouter = { provider: 'openai-compatible', model: 'acme/reasoner', endpoint: 'https://openrouter.example.com/api/v1', apiKeySecret: 'OPENROUTER_API_KEY' };
+  const issuesOf = async (res: Response) => ((await res.json()) as { details: { issues: { path: string; message: string }[] } }).details.issues;
+
+  it('[MODEL-019] saving a configuration whose key or endpoint the deployment does not allow is refused at the field', async () => {
+    const w = await world({ policy: { cloudflareAccountId: 'acct0123', endpoints: [], keyNames: [] } });
+    const name = await w.call('maint-mia', 'PUT', CONFIG, withModel(openRouter));
+    expect(name.status).toBe(422);
+    expect(await issuesOf(name)).toEqual([{ path: 'models.reasoning.apiKeySecret', message: expect.stringMatching(/not a model key of this deployment.*MODEL_KEY_NAMES/) }]);
+
+    const v = await world({ policy: { cloudflareAccountId: 'acct0123', endpoints: [], keyNames: ['OPENROUTER_API_KEY'] } });
+    const endpoint = await v.call('maint-mia', 'PUT', CONFIG, withModel(openRouter));
+    expect(endpoint.status).toBe(422);
+    expect(await issuesOf(endpoint)).toEqual([{ path: 'models.reasoning.endpoint', message: expect.stringMatching(/add it to the deployment variable MODEL_ENDPOINTS/) }]);
+    const gateway = await v.call('maint-mia', 'PUT', CONFIG, withModel({ provider: 'workers-ai', model: GEMMA, endpoint: 'https://gateway.ai.cloudflare.com/v1/other/gw/workers-ai/v1' }));
+    expect(gateway.status).toBe(422);
+    expect((await issuesOf(gateway))[0]).toMatchObject({ path: 'models.reasoning.endpoint', message: expect.stringMatching(/own Cloudflare account/) });
+    const validated = (await (await v.call('maint-mia', 'POST', CONFIG + '/validate', withModel(openRouter))).json()) as { ok: boolean; issues?: { path: string }[] };
+    expect(validated).toMatchObject({ ok: false, issues: [{ path: 'models.reasoning.endpoint' }] });
+    // Nothing was saved.
+    expect((await v.store.getConfig(REPO))?.config.models.reasoning).toBeUndefined();
+  });
+
+  it('[MODEL-019] a configuration the deployment allows is saved, and a local run without a policy keeps its own rule', async () => {
+    const w = await world({ policy: { cloudflareAccountId: 'acct0123', endpoints: ['https://openrouter.example.com/api/v1'], keyNames: ['OPENROUTER_API_KEY'] } });
+    expect((await w.call('maint-mia', 'PUT', CONFIG, withModel(openRouter))).status).toBe(200);
+    expect((await w.store.getConfig(REPO))?.config.models.reasoning).toMatchObject({ endpoint: openRouter.endpoint, apiKeySecret: 'OPENROUTER_API_KEY' });
+    expect((await w.call('maint-mia', 'PUT', CONFIG, withModel({ provider: 'workers-ai', model: GEMMA }))).status).toBe(200);
+    expect((await w.call('maint-mia', 'PUT', CONFIG, withModel({ provider: 'deepseek', model: 'deepseek-flash' }))).status).toBe(200);
+    const local = await world();
+    expect((await local.call('maint-mia', 'PUT', CONFIG, withModel(openRouter))).status).toBe(200);
   });
 });

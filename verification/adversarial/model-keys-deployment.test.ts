@@ -230,4 +230,21 @@ describe('model keys on the deployment', () => {
     expect(prepared).toMatchObject({ ok: false, code: 'invalid_config' });
     expect(prepared.ok === false && prepared.message).toMatch(/models\.profiles\.classify\.effort: model "@cf\/qwen\/qwen3\.8-27b" documents no reasoning effort "high"/);
   });
+
+  it('[MODEL-019] a review on a deployment whose policy refuses the configuration’s key stops before it runs, naming the field', async () => {
+    const shared = configWith({ reasoning: { provider: 'openai-compatible', model: 'acme/reasoner', endpoint: 'https://models.example.com/v1' } });
+    const github = {
+      getRepository: async () => ({ defaultBranch: 'main', isOrgRepo: false }),
+      getFile: async (_r: string, name: string) => (name === 'yomorai.config.json' ? JSON.stringify(shared) : null),
+    };
+    const store = { getConfig: async () => null, saveConfig: async () => undefined };
+    const review = { target: { repository: 'acme/shop', prNumber: 7, headSha: 'a'.repeat(40) } };
+    const ctx = { github: github as never, store, inputs: null as never, logger: createLogger({ sink: () => {} }) };
+    const prepared = await prepareReview({ ...ctx, keyPolicy: { cloudflareAccountId: null, endpoints: [], keyNames: [] } }, review as never);
+    expect(prepared).toMatchObject({ ok: false, code: 'invalid_config' });
+    expect(prepared.ok === false && prepared.message).toMatch(/models\.reasoning\.endpoint: .*MODEL_ENDPOINTS/);
+    // Listed by the operator, the same configuration passes this check (and fails later only for want of a pull request here).
+    const listed = await prepareReview({ ...ctx, keyPolicy: { cloudflareAccountId: null, endpoints: ['https://models.example.com/v1'], keyNames: [] } }, review as never).catch((e: unknown) => e);
+    expect(listed).not.toMatchObject({ ok: false, code: 'invalid_config' });
+  });
 });

@@ -3,7 +3,7 @@ import type { CoordinatorFacade } from '@yomorai/api';
 import { iso, policyMayApprove, type Clock, type DeliveryResult, type GitHubPort, type MetadataStore, type OpResult, type PullRequestEvent, type PullRequestSnapshot } from '@yomorai/core';
 import { receiveWebhook, type WebhookEvent } from '@yomorai/github';
 import { CHECK_NAME, COMMENT_MARKER, md, parseRunActionIdentifier, tickedApproval } from '@yomorai/reporting';
-import { hostedConfigIssues, YomoraiError, permissionAtLeast, type ConfigIssue, type Permission, type Review } from '@yomorai/schemas';
+import { deploymentModelKeyIssues, hostedConfigIssues, YomoraiError, permissionAtLeast, type ConfigIssue, type DeploymentKeyPolicy, type Permission, type Review } from '@yomorai/schemas';
 import type { Logger } from '@yomorai/telemetry';
 import {
   checkKind,
@@ -64,6 +64,8 @@ export interface WebhookContext {
   dashboardUrl: string | null;
   /** MODEL-015: the deployment's plan (`YOMORAI_PLAN`); a configuration's profiles must suit its default models. */
   plan?: AccountPlan | null;
+  /** MODEL-019: where the deployment's model keys may go; a configuration that sends one elsewhere is refused. */
+  keyPolicy?: DeploymentKeyPolicy | null;
   /** AUTHZ-008: start the production-baseline pre-capture of a default-branch deployment. */
   startPrecapture?(input: PrecaptureRequest): Promise<void>;
   /** DEPLOYOPS-011: suggestions of unconfigured repositories, reused for ten minutes; absent, none are reused. */
@@ -291,7 +293,11 @@ async function prepare(ctx: WebhookContext, repository: string, installationId: 
     agent,
     setup,
     pathTriggers: effective.config.triggers.paths.length > 0,
-    configIssues: [...hostedConfigIssues(effective.config), ...planProfileIssues(effective.config.models, ctx.plan ?? null)],
+    configIssues: [
+      ...hostedConfigIssues(effective.config),
+      ...planProfileIssues(effective.config.models, ctx.plan ?? null),
+      ...deploymentModelKeyIssues(effective.config.models, ctx.keyPolicy ?? null),
+    ],
   };
 }
 

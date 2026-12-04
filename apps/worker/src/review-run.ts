@@ -18,9 +18,11 @@ import { runReview, type EngineCoordinator, type EngineDeps, type LedgerPort, ty
 import { publisher } from '@yomorai/reporting';
 import {
   deploymentKeyPolicy,
+  deploymentModelKeyIssues,
   RepoConfig,
   YomoraiError,
   type CommentImageRef,
+  type DeploymentKeyPolicy,
   type ErrorCode,
   type ModelRole,
   type PullRequestInfo,
@@ -111,6 +113,8 @@ export interface PrepareContext {
   github: GitHubPort;
   /** MODEL-015: the deployment's plan (`YOMORAI_PLAN`), whose default models the configuration's profiles must suit. */
   plan?: AccountPlan | null;
+  /** MODEL-019: where the deployment's model keys may go; a configuration that sends one elsewhere stops the review. */
+  keyPolicy?: DeploymentKeyPolicy | null;
   store: Pick<MetadataStore, 'getConfig' | 'saveConfig'>;
   /** Where the prepared input is kept between workflow steps. Not the evidence store. */
   inputs: BlobStore;
@@ -126,7 +130,7 @@ export async function prepareReview(ctx: PrepareContext, review: Review): Promis
   const effective = await effectiveConfig(ctx.github, ctx.store, repository);
   if (!effective) return { ok: false, code: 'invalid_config', message: 'The repository has no Yomorai configuration on its default branch or in the dashboard.' };
   // MODEL-014, MODEL-015: a profile the plan's default model does not document stops the review before anything runs.
-  const planned = planProfileIssues(effective.config.models, ctx.plan ?? null);
+  const planned = [...planProfileIssues(effective.config.models, ctx.plan ?? null), ...deploymentModelKeyIssues(effective.config.models, ctx.keyPolicy ?? null)];
   if (planned.length > 0) return { ok: false, code: 'invalid_config', message: 'Configuration is invalid: ' + formatIssues(planned) };
   const info = await ctx.github.getPullRequest(repository, prNumber);
   const changed = await ctx.github.listChangedFiles(repository, prNumber);

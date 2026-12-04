@@ -199,8 +199,11 @@ Workers AI reference is not quietly sent through the binding instead.
 
 **On a deployment, an allowlist.** One Worker's keys serve every repository
 it reviews, so a maintainer of one repository must not be able to send them
-anywhere. Where a review or the Test button builds a provider on the
-deployment, these also hold (the message names the field and what to change):
+anywhere. On the deployment these also hold, when a configuration is
+validated or saved in the dashboard, checked on a pull request (a failing
+check names the field) and prepared for a review, and again where a review or
+the Test button builds a provider (the message names the field and what to
+change):
 
 - Only model key names resolve: `DEEPSEEK_API_KEY`, `MODEL_API_KEY`,
   `CLOUDFLARE_API_TOKEN` and the names the operator lists in the Worker

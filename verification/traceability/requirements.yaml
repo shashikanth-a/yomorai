@@ -3186,12 +3186,17 @@ requirements:
     title: Model keys go only to model providers
     capability: model-adapters
     critical: false
-    statement: "No model reference SHALL name a deployment secret as `apiKeySecret`, send a key over plain HTTP except to loopback, or put credentials in its endpoint. On a deployment it SHALL be an allowlist: only default key names and `MODEL_KEY_NAMES` resolve; the Cloudflare token goes only to its own account's Workers AI API and configured gateway, `DEEPSEEK_API_KEY` only to DeepSeek, other keys only to defaults or `MODEL_ENDPOINTS`. Validation, provider build and model test apply it."
+    statement: "No model reference SHALL name a deployment secret as `apiKeySecret`, send a key over plain HTTP except to loopback, or put credentials in its endpoint. On a deployment it SHALL be an allowlist: only default key names and `MODEL_KEY_NAMES` resolve; the Cloudflare token goes only to its own account's Workers AI API and gateway, `DEEPSEEK_API_KEY` only to DeepSeek, other keys only to defaults or `MODEL_ENDPOINTS`. Config checks, provider build and model test apply it."
     spec: openspec/changes/dashboard-model-settings/specs/model-adapters/spec.md
     acceptance:
       - A deployment secret as a model key
       - The Cloudflare token to another host
       - Plain HTTP
+      - Shared keys to an unlisted host
+      - The Cloudflare token to a foreign gateway or account
+      - A key name the deployment does not list
+      - Saved or checked on a deployment
+      - A local run
     methods:
       - acceptance
       - integration
@@ -3209,6 +3214,7 @@ requirements:
       - "4.2"
       - "5.1"
       - "5.4"
+      - "5.5"
   - id: PERF-001
     title: Lighthouse measurement
     capability: performance-analysis

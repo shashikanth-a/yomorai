@@ -214,3 +214,13 @@ export function modelKeyConfigIssues(
   check(['judge'], models.judge);
   return out;
 }
+
+/**
+ * MODEL-019: on a deployment, the issues its own key policy finds in a configuration's models, with dotted paths,
+ * for configuration checks (API validate and save, the webhook's check, review preparation). Null policy (a local
+ * run): none, since validation already applied the rule every configuration meets.
+ */
+export function deploymentModelKeyIssues(models: Parameters<typeof modelKeyConfigIssues>[0], policy: DeploymentKeyPolicy | null | undefined): { path: string; message: string }[] {
+  if (!policy) return [];
+  return modelKeyConfigIssues(models, policy).map((i) => ({ path: i.path.join('.'), message: i.message }));
+}

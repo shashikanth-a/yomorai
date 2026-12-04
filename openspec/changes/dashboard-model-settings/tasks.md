@@ -34,3 +34,4 @@
 - [x] 5.2 The model test: the deployment's policy refusal at the field, no call to a non-public address (literal everywhere, resolved on Node) unless a loopback-bound local run, a sent price only fills an unpriced model and is marked on the ledger entry, limits per person and installation, the reservation released when settling fails (DASH-014).
 - [x] 5.3 The dashboard reads the test's answer through `ModelTestResponse` (DASH-014).
 - [x] 5.4 Tests for 5.1 to 5.3; docs/models.md, docs/configuration.md, docs/self-hosting.md, docs/security/threat-model.md (MODEL-019, DASH-014).
+- [x] 5.5 On a deployment the key policy also applies when a configuration is validated or saved (`ApiHost.modelKeyPolicy`), by the webhook's configuration check and in review preparation, with the message at the field (MODEL-019).

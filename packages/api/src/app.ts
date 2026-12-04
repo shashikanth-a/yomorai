@@ -10,6 +10,7 @@ import {
   CancelRequest,
   ModelTestRequest,
   CreateTokenRequest,
+  deploymentModelKeyIssues,
   hostedConfigIssues,
   PutAuthProfileRequest,
   PutConfigRequest,
@@ -683,7 +684,9 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
       // MODEL-014, MODEL-015: on a deployment with a plan, profiles are checked against the plan's default models too,
       // so a setting the model in effect does not document is refused when it is saved, not when a review calls it.
       const planned = planProfileIssues(loaded.config.models, baseHost.modelPlan?.() ?? null);
-      const issues = [...hosted, ...planned];
+      // MODEL-019: on a deployment, its own policy on where model keys go, so a refused key is refused when saved.
+      const keys = deploymentModelKeyIssues(loaded.config.models, baseHost.modelKeyPolicy?.() ?? null);
+      const issues = [...hosted, ...planned, ...keys];
       return issues.length > 0 ? { ok: false, issues } : { ok: true, loaded };
     } catch (error) {
       if (error instanceof YomoraiError && error.code === 'invalid_config') {

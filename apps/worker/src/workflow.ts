@@ -2,7 +2,7 @@ import { AgentWorkflow, type AgentWorkflowEvent, type AgentWorkflowStep } from '
 import { NonRetryableError } from 'cloudflare:workflows';
 import { chooseDerived, precaptureProduction, sureDerived } from '@yomorai/engine';
 import { effectiveConfig } from './repo-config.ts';
-import type { Scenario, YomoraiError } from '@yomorai/schemas';
+import { deploymentKeyPolicy, type Scenario, type YomoraiError } from '@yomorai/schemas';
 import { dashboardUrlOf, publishReviewCheck } from './checks.ts';
 import { settingsOf, type Env } from './env.ts';
 import { planOf } from './plan.ts';
@@ -129,7 +129,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       return prepareStep(resolveGithub, async (github) => {
         const review = await agent.getReview(reviewId);
         if (!review) return { ok: false, code: 'stale_review', message: 'The review no longer exists.' };
-        return prepareReview({ github, store: storeOf(env), inputs, logger, plan: planOf(settingsOf(env)) }, review);
+        return prepareReview({ github, store: storeOf(env), inputs, logger, plan: planOf(settingsOf(env)), keyPolicy: deploymentKeyPolicy(settingsOf(env)) }, review);
       });
     });
 
