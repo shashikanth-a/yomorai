@@ -17,6 +17,17 @@ All notable changes to this project. The format follows
   of capacity, instead of failing the call at once. Over REST (the CLI, the MCP server, the Action, DeepSeek and any
   OpenAI-compatible endpoint) an HTTP 429 is waited out the same way, for as long as `Retry-After` asks up to 30 s
   (MODEL-016).
+- Browser Run sessions are closed when a review's browser work ends, instead of being disconnected and left to idle.
+  A session belongs to the review that acquired it and is reused only between that review's own batches and waves;
+  once every batch has run the review closes all of them, and `finish` closes any opened since (test-candidate
+  self-checks), on success, failure, cancellation or a budget stop. The keep-alive drops from 10 minutes to 60 s, a
+  safety net for a crashed step. Before, sessions idled for their 10-minute keep-alive: on the measured deployment
+  about 80 to 85% of the billed browser time. Each review now starts its browsers cold, about 1.3 s later than one
+  that reused a previous review's session.
+- Browser time in the spend ledger matches what Browser Run bills: session wall time from acquisition to close, idle
+  included. Each closed session adds a `browser_session_idle` entry beside its executions' `browser_seconds`; a new
+  session reserves 4 minutes of browser time before it is acquired, and a budget that cannot cover it stops the
+  review (`budget_exhausted`). Costs per review shown before this change left out the idle time.
 
 ## [0.0.5]
 

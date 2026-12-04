@@ -2,7 +2,6 @@ import { AgentWorkflow, type AgentWorkflowEvent, type AgentWorkflowStep } from '
 import { NonRetryableError } from 'cloudflare:workflows';
 import { chooseDerived, precaptureProduction, sureDerived } from '@yomorai/engine';
 import { effectiveConfig } from './repo-config.ts';
-import type { GitHubPort } from '@yomorai/core';
 import type { Scenario, YomoraiError } from '@yomorai/schemas';
 import { dashboardUrlOf, publishReviewCheck } from './checks.ts';
 import type { Env } from './env.ts';
@@ -29,7 +28,7 @@ import {
 } from './review-run.ts';
 import { finishReview, runReviewSteps, type StepRuntime } from './review-steps.ts';
 import { browserLimitOf } from './browser-slots.ts';
-import { withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } from './engine-ports.ts';
+import { closeReviewBrowsers, preparedConfig, withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } from './engine-ports.ts';
 
 /**
  * One Workflow instance per review (design D2), started by the repository's
@@ -52,9 +51,12 @@ import { withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } fro
  *                           the visit that found them, or start as soon as it has finished
  *                           (`exec:w2:<batch>:<n>`); the rest once every visit has run
  *                           (`exec:w2:all:<n>`)
- *   finish                  release what the review still holds in the ledger, drop the
- *                           prepared input, and show the final state on the check run when
- *                           the review ended without a report
+ *   browsers:release        once every batch has run: close the review's browser sessions and
+ *                           meter their time as billed (BROWSER-018, BUDGET-011)
+ *   finish                  close what browsers the review still has (test-candidate self-checks),
+ *                           release what it still holds in the ledger, drop the prepared input,
+ *                           and show the final state on the check run when the review ended
+ *                           without a report
  *
  * Every step sets its own timeout (at most 30 minutes) and retries; permanent failures end the
  * Workflow without retries (LIFE-014). Nothing large is returned from a step: results are in D1
@@ -83,9 +85,6 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     const context: PortsContext = { env, reviewId, repository, installationId, github: resolveGithub, agent, ledger, logger, dashboardUrl };
     const nonRetryable = (e: YomoraiError) => new NonRetryableError(e.message, e.code);
     const withPorts = <T>(holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> => withEnginePorts(context, holder, run, nonRetryable);
-    /** Ports for a step that has resolved the client already: no second resolution. */
-    const withPortsOf = <T>(github: GitHubPort, holder: string, run: (ports: EnginePorts) => Promise<T>): Promise<T> =>
-      withEnginePorts({ ...context, github: async () => github }, holder, run, nonRetryable);
     /**
      * A batch runs in its own Durable Object (`BatchRunner`), so its screenshots, DOM snapshots and browser
      * connection use that object's isolate and memory, not this instance's, whose steps share one isolate.
@@ -103,12 +102,17 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         return precaptureStep(resolveGithub, async (github): Promise<{ status: string; reason?: string }> => {
           const effective = await effectiveConfig(github, storeOf(env), repository);
           if (!effective) return { status: 'skipped', reason: 'no configuration' };
-          const r = await withPortsOf(github, 'precapture', (ports) =>
-            precaptureProduction(
-              { store: ports.store, blobs: ports.blobs, browser: ports.browser, ledger: ports.ledger, clock: ports.clock, fetch: ports.fetch, installationId, secretValues: ports.secretValues },
-              { repository, config: effective.config, commit: pre.sha, productionUrl: pre.url, ref: pre.ref, defaultBranch: pre.defaultBranch },
-            ),
-          );
+          // A client resolved already (no second resolution), and the configuration new browser sessions are reserved under.
+          const r = await withEnginePorts(
+            { ...context, github: async () => github, config: async () => effective.config },
+            'precapture',
+            (ports) =>
+              precaptureProduction(
+                { store: ports.store, blobs: ports.blobs, browser: ports.browser, ledger: ports.ledger, clock: ports.clock, fetch: ports.fetch, installationId, secretValues: ports.secretValues },
+                { repository, config: effective.config, commit: pre.sha, productionUrl: pre.url, ref: pre.ref, defaultBranch: pre.defaultBranch },
+              ),
+            nonRetryable,
+          ).finally(() => closeReviewBrowsers(context).catch(() => {}));
           await ledger.closeReview(reviewId);
           return { status: r.status, ...('reason' in r ? { reason: r.reason } : {}) };
         });
@@ -142,6 +146,8 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       outcome = { status: 'failed', reason: message };
     } else {
       const inputKey = prepared.inputKey;
+      // BUDGET-012: new browser sessions are reserved under the review's budgets and priced at its table.
+      context.config = preparedConfig(env, inputKey);
       outcome = await runReviewSteps(runtime, {
         // One deadline: the one the first probe recorded, or, in the first probe's step, computed once from now.
         probeDeployments: (recordedMs) => {
@@ -167,6 +173,10 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         sureDerived: (planned, found, seen, limits) => sureDerived(planned, found, seen, limits),
         now: () => Date.now(),
         maxParallelBatches: browserLimitOf(env),
+        releaseBrowsers: async () => {
+          const closed = await closeReviewBrowsers(context);
+          logger.info('browsers_closed', { sessions: closed.closed, wallMs: closed.wallMs, idleMs: closed.idleMs });
+        },
       });
     }
 
@@ -176,6 +186,8 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
         // Idempotent, so a retried step is safe: closing a closed review releases nothing more; deleting a deleted
         // input is a no-op.
         cleanup: async () => {
+          // BROWSER-018: before the ledger closes the review, so each session's reservation is settled with its time.
+          await closeReviewBrowsers(context);
           await ledger.closeReview(reviewId);
           if (prepared.ok) await inputs.delete(prepared.inputKey);
         },

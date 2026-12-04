@@ -1,14 +1,16 @@
 import { Agent } from 'agents';
 import { randomIds, type PullRequestEvent } from '@yomorai/core';
 import type { AuditInput, ErrorCode, StageName } from '@yomorai/schemas';
-import { browserLimitOf, BrowserSlots, launchIntervalOf, type SlotAnswer } from './browser-slots.ts';
+import { connect } from '@cloudflare/playwright';
+import { closeBrowserRunSession } from '@yomorai/adapters-cloudflare';
+import { BROWSER_KEEP_ALIVE_MS, closeReviewSessions } from './browser-sessions.ts';
+import { browserLimitOf, BrowserSlots, launchIntervalOf, type DrainedSession, type SessionMeter, type SlotAnswer } from './browser-slots.ts';
 import type { Env } from './env.ts';
 import { sqlKv } from './kv.ts';
 import { clock, loggerOf, storeOf } from './platform.ts';
 import { RepoCore, type RepoSetup, type StartOptions } from './repo-core.ts';
 
-/** Keep-alive of warm Browser Run sessions: under the documented maximum. */
-export const BROWSER_KEEP_ALIVE_MS = 10 * 60_000;
+export { BROWSER_KEEP_ALIVE_MS } from './browser-sessions.ts';
 
 export interface ReviewWorkflowParams {
   reviewId: string;
@@ -96,9 +98,35 @@ export class RepoAgent extends Agent<Env> {
     await this.core.flush();
   }
 
-  /** The workflow ended in an error it could not recover from: the review must not stay `running`. */
+  /**
+   * The workflow ended in an error it could not recover from: the review must not stay `running`, and the
+   * browsers it acquired are closed and metered now, not left to their keep-alive (BROWSER-018).
+   */
   override async onWorkflowError(_workflowName: string, workflowId: string, error: string): Promise<void> {
     await this.core.workflowFailed(workflowId, 'The review workflow stopped: ' + error);
+    await this.closeBrowsers(workflowId).catch((e: unknown) =>
+      loggerOf(this.env, { component: 'repo-agent' }).warn('browsers_not_closed', { reviewId: workflowId, message: e instanceof Error ? e.message : String(e) }),
+    );
+  }
+
+  /** BROWSER-018, BUDGET-011: close and meter every session the review acquired. */
+  private closeBrowsers(reviewId: string) {
+    const env = this.env;
+    return closeReviewSessions(
+      {
+        drain: async (id) => this.slots.drainSessions(id),
+        forget: async (ids) => this.slots.forgetSessions(ids),
+        close: (sessionId) => closeBrowserRunSession(env.BROWSER, connect as never, sessionId),
+        store: storeOf(env),
+        settle: async (installationId, opId, usd) => {
+          const ledger = env.LEDGER.get(env.LEDGER.idFromName(installationId)) as unknown as { settle(opId: string, usd: number): Promise<void> };
+          await ledger.settle(opId, usd);
+        },
+        now: () => clock.now(),
+        keepAliveMs: BROWSER_KEEP_ALIVE_MS,
+      },
+      reviewId,
+    );
   }
 
   /* RPC: configuration and reads */
@@ -157,14 +185,24 @@ export class RepoAgent extends Agent<Env> {
   releaseBrowser(holder: string): void {
     this.slots.release(holder);
   }
-  takeSession(): string | null {
-    return this.slots.takeSession(clock.now());
+  takeSession(reviewId: string): string | null {
+    return this.slots.takeSession(reviewId, clock.now());
   }
-  giveSession(sessionId: string): void {
-    this.slots.giveSession(sessionId, clock.now());
+  registerSession(sessionId: string, reviewId: string, meter: SessionMeter | null): void {
+    this.slots.registerSession(sessionId, reviewId, meter, clock.now());
   }
-  dropSession(sessionId: string): void {
-    this.slots.dropSession(sessionId);
+  giveSession(sessionId: string, busyMs: number): void {
+    this.slots.giveSession(sessionId, busyMs, clock.now());
+  }
+  dropSession(sessionId: string, busyMs: number): void {
+    this.slots.dropSession(sessionId, busyMs, clock.now());
+  }
+  /* RPC: the end of a review's browser work (BROWSER-018) */
+  drainSessions(reviewId: string): DrainedSession[] {
+    return this.slots.drainSessions(reviewId);
+  }
+  forgetSessions(sessionIds: string[]): void {
+    this.slots.forgetSessions(sessionIds);
   }
   reserveLaunch(): number {
     return this.slots.reserveLaunch(clock.now());

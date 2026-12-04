@@ -3,17 +3,18 @@ import { DurableObject } from 'cloudflare:workers';
 import { getAgentByName } from 'agents';
 import pixelmatchSource from './generated/pixelmatch.txt';
 import axeSource from './generated/axe.min.txt';
-import { browserRunProvider } from '@yomorai/adapters-cloudflare';
-import type { BrowserProvider, GitHubPort } from '@yomorai/core';
+import { browserRunProvider, closeBrowserRunSession } from '@yomorai/adapters-cloudflare';
+import { meterMicros, priceBook, scopesFor, type BrowserProvider, type GitHubPort } from '@yomorai/core';
 import type { EngineCoordinator, LedgerPort } from '@yomorai/engine';
 import type { Logger } from '@yomorai/telemetry';
-import type { CommentImageRef, Review, Scenario, YomoraiError } from '@yomorai/schemas';
+import { YomoraiError, type CommentImageRef, type RepoConfig, type Review, type Scenario } from '@yomorai/schemas';
 import { dashboardUrlOf } from './checks.ts';
 import { settingsOf, type Env } from './env.ts';
 import { agentName, clock, evidenceOf, githubOf, inputsOf, loggerOf, performanceOf, redactedValues, secretsOf, storeOf } from './platform.ts';
-import { BROWSER_KEEP_ALIVE_MS, type RepoAgent } from './repo-agent.ts';
-import { isPermanent, runPreparedBatch, withResolvedGithub, type EnginePorts } from './review-run.ts';
-import { contextsPerBrowserOf, type SlotAnswer } from './browser-slots.ts';
+import type { RepoAgent } from './repo-agent.ts';
+import { isPermanent, loadPrepared, runPreparedBatch, withResolvedGithub, type EnginePorts } from './review-run.ts';
+import { contextsPerBrowserOf, type DrainedSession, type SessionMeter, type SlotAnswer } from './browser-slots.ts';
+import { BROWSER_KEEP_ALIVE_MS, closeReviewSessions, SESSION_RESERVE_MS, type ClosedSessions } from './browser-sessions.ts';
 import { commentImageKey, commentImageUrl } from './comment-images.ts';
 
 /**
@@ -42,10 +43,13 @@ export interface AgentRpc {
   resumeFromHumanAuth(reviewId: string, actor: string): ReturnType<EngineCoordinator['awaitHumanAuth']>;
   acquireBrowser(holder: string): Promise<SlotAnswer>;
   releaseBrowser(holder: string): Promise<void>;
-  takeSession(): Promise<string | null>;
-  giveSession(sessionId: string): Promise<void>;
-  dropSession(sessionId: string): Promise<void>;
+  takeSession(reviewId: string): Promise<string | null>;
+  registerSession(sessionId: string, reviewId: string, meter: SessionMeter | null): Promise<void>;
+  giveSession(sessionId: string, busyMs: number): Promise<void>;
+  dropSession(sessionId: string, busyMs: number): Promise<void>;
   reserveLaunch(): Promise<number>;
+  drainSessions(reviewId: string): Promise<DrainedSession[]>;
+  forgetSessions(sessionIds: string[]): Promise<void>;
 }
 
 export interface LedgerRpc extends LedgerPort {
@@ -68,6 +72,41 @@ export interface PortsContext {
   logger: Logger;
   /** GH-007: base URL of published links; `DASHBOARD_URL` when absent. */
   dashboardUrl?: string | null;
+  /**
+   * BUDGET-011: the review's configuration, for the budget scopes and prices a new browser session is reserved
+   * and metered under. Without it sessions are still closed, but not metered.
+   */
+  config?: () => Promise<RepoConfig | null>;
+}
+
+/** BUDGET-012: the configuration a step's sessions are reserved under, read from the review's prepared input. */
+export const preparedConfig = (env: Env, inputKey: string | null | undefined) => {
+  let read: Promise<RepoConfig | null> | null = null;
+  return () => (read ??= inputKey ? loadPrepared(inputsOf(env), inputKey).then((input) => input.config) : Promise.resolve(null));
+};
+
+/**
+ * BROWSER-018, BUDGET-011: close every Browser Run session the review acquired and meter its time as billed.
+ * Called when the review's browser work has ended, and again when the review finishes; the second call finds
+ * only what was acquired since (test-candidate self-checks).
+ */
+export function closeReviewBrowsers(c: Pick<PortsContext, 'env' | 'agent' | 'reviewId'>): Promise<ClosedSessions> {
+  const env = c.env;
+  return closeReviewSessions(
+    {
+      drain: (id) => c.agent.drainSessions(id),
+      forget: (ids) => c.agent.forgetSessions(ids),
+      close: (sessionId) => closeBrowserRunSession(env.BROWSER, connect as never, sessionId),
+      store: storeOf(env),
+      settle: async (installationId, opId, usd) => {
+        const ledger = env.LEDGER.get(env.LEDGER.idFromName(installationId)) as unknown as LedgerRpc;
+        await ledger.settle(opId, usd);
+      },
+      now: () => clock.now(),
+      keepAliveMs: BROWSER_KEEP_ALIVE_MS,
+    },
+    c.reviewId,
+  );
 }
 
 /**
@@ -78,11 +117,39 @@ export interface PortsContext {
 export function enginePorts(c: PortsContext, holder: string, github: GitHubPort | null): { ports: EnginePorts; done: () => Promise<void> } {
   const { env, agent, ledger } = c;
   let slot = false;
+  // BUDGET-012: tickets of reservations made for new sessions, until each session is registered with its meter.
+  const tickets = new Map<string, SessionMeter>();
+  let sequence = 0;
   const remote = browserRunProvider(env.BROWSER, {
     launch: launch as never,
     acquire: acquire as never,
     connect: connect as never,
-    sessions: { take: () => agent.takeSession(), give: (id) => agent.giveSession(id), drop: (id) => agent.dropSession(id), launchTurn: () => agent.reserveLaunch() },
+    sessions: {
+      take: () => agent.takeSession(c.reviewId),
+      give: (id, usage) => agent.giveSession(id, usage.busyMs),
+      drop: (id, usage) => agent.dropSession(id, usage.busyMs),
+      launchTurn: () => agent.reserveLaunch(),
+      reserve: async () => {
+        const config = (await c.config?.()) ?? null;
+        if (!config) return null;
+        const book = priceBook(config.budgets.prices ?? null);
+        const opId = c.reviewId + ':browser-session:' + holder + ':' + clock.now().toString(36) + '-' + ++sequence;
+        const scopes = scopesFor({ reviewId: c.reviewId, repository: c.repository, installationId: c.installationId, nowMs: clock.now(), budgets: config.budgets });
+        const r = await ledger.reserve({ opId, reviewId: c.reviewId, amountUsd: meterMicros(book, 'browser', SESSION_RESERVE_MS) / 1_000_000, scopes });
+        if (!r.ok)
+          throw new YomoraiError(
+            'budget_exhausted',
+            'The ' + r.scope.split(':')[0] + ' budget cannot cover a new browser (needs up to $' + r.requestedUsd.toFixed(4) + ', $' + r.remainingUsd.toFixed(4) + ' left).',
+          );
+        tickets.set(opId, { opId, repository: c.repository, installationId: c.installationId, priceTableVersion: book.version, browserHourMicros: book.browserHourMicros });
+        return opId;
+      },
+      opened: async (sessionId, ticket) => {
+        const meter = ticket ? (tickets.get(ticket) ?? null) : null;
+        if (ticket) tickets.delete(ticket);
+        await agent.registerSession(sessionId, c.reviewId, meter);
+      },
+    },
     axeSource,
     pixelmatchSource,
     keepAliveMs: BROWSER_KEEP_ALIVE_MS,
@@ -139,7 +206,8 @@ export function enginePorts(c: PortsContext, holder: string, github: GitHubPort 
   return {
     ports,
     done: async () => {
-      // LIFE-006: no remote browser outlives the step; a healthy session stays warm for the next one.
+      // LIFE-006: no remote browser connection outlives the step; a healthy session stays warm for the review's next
+      // step, and the review closes it when its browser work ends (BROWSER-018).
       await remote.close().catch(() => {});
       if (slot) await agent.releaseBrowser(holder);
     },
@@ -190,6 +258,7 @@ export class BatchRunner extends DurableObject<Env> {
       agent,
       ledger,
       logger,
+      config: preparedConfig(env, input.inputKey),
     };
     try {
       const r = await withEnginePorts(

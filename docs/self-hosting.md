@@ -518,6 +518,26 @@ never called: the review fails with `unpriced_operation`. Prices in
 | `deepseek-v4-pro` | $1.32 / $3.96 | same |
 | any other model | no price: refused (`unpriced_operation`) | add it under `budgets.prices` |
 
+**Browser time is metered as Browser Run bills it**: per session, from the
+moment it is acquired until it closes, idle time included. Each execution
+records the time it kept its browser busy (`browser_seconds`); when the
+session closes, one more entry (`browser_session_idle`) records the rest of
+its wall time, so a review's browser entries add up to its sessions' billed
+time. A session belongs to the review that acquired it and is reused only
+between that review's own batches and waves. Once every batch has run, the
+review closes all of its sessions (the browser itself, not just the
+connection), and `finish` closes any opened since, on success, failure,
+cancellation or a budget stop alike. Sessions are acquired with a 60 s
+keep-alive, so one that a crashed step leaves open closes within a minute of
+its last use. Before this, sessions were only disconnected and kept warm
+for 10 minutes; on the measured deployment about 80 to 85% of the billed
+browser time was that idle keep-alive. Each new session reserves 4 minutes
+of browser time ($0.006 at the default price) before it is acquired; a
+budget that cannot cover it stops the review with `budget_exhausted`. The
+cost of closing sessions is a cold start: about 1.3 s more before a
+review's first execution starts, measured against reviews that could reuse
+a previous review's session.
+
 Free allowances (Workers AI's 10,000 neurons a day, Browser Run's included
 hours) are noted in the table but never subtracted. Workers AI responses
 report tokens, not neurons, so models are priced by token at the dollar

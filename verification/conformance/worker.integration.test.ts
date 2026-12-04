@@ -1496,17 +1496,20 @@ describe('worker: browser slots of a repository', () => {
 
   it('[BROWSER-011, BROWSER-012] warm sessions are reused one holder at a time, and a failed or stale one is never offered again', () => {
     const slots = new BrowserSlots(memoryKv(new Map()), { limit: 2, leaseMs: 60_000, keepAliveMs: 600_000 });
-    expect(slots.takeSession(0)).toBeNull();
-    slots.giveSession('s1', 0);
-    slots.giveSession('s2', 0);
-    const taken = slots.takeSession(1000);
+    expect(slots.takeSession('rev-a', 0)).toBeNull();
+    slots.registerSession('s1', 'rev-a', null, 0);
+    slots.registerSession('s2', 'rev-a', null, 0);
+    slots.giveSession('s1', 0, 0);
+    slots.giveSession('s2', 0, 0);
+    const taken = slots.takeSession('rev-a', 1000);
     expect(['s1', 's2']).toContain(taken);
     expect(slots.freeSessions()).toBe(1);
-    slots.dropSession(taken === 's1' ? 's2' : 's1');
-    expect(slots.takeSession(1000)).toBeNull();
+    slots.dropSession(taken === 's1' ? 's2' : 's1', 0, 1000);
+    expect(slots.takeSession('rev-a', 1000)).toBeNull();
     // Idle past its keep-alive, the service has closed it.
-    slots.giveSession('s3', 0);
-    expect(slots.takeSession(600_000)).toBeNull();
+    slots.registerSession('s3', 'rev-a', null, 0);
+    slots.giveSession('s3', 0, 0);
+    expect(slots.takeSession('rev-a', 600_000)).toBeNull();
   });
 });
 

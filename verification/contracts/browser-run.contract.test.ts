@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser } from 'playwright';
-import { browserRunProvider, classifyLaunchError, openWithRetry } from '@yomorai/adapters-cloudflare';
+import { browserRunProvider, classifyLaunchError, closeBrowserRunSession, openWithRetry } from '@yomorai/adapters-cloudflare';
 import { request, scenario, type SampleServer } from '../e2e/sample.ts';
 
 /**
@@ -153,6 +153,28 @@ describe('Browser Run sessions', { timeout: 60_000 }, () => {
       expect(turns).toHaveLength(2);
     } finally {
       await Promise.all([...sessions.values()].map((b) => b.close().catch(() => {})));
+    }
+  });
+
+  it('[BROWSER-018] closing a session ends the browser itself, where closing a connected browser only disconnects; a session already gone reports so', async () => {
+    const session = await chromium.launch({ headless: true });
+    let connects = 0;
+    // As Browser Run's `connect`: a view of the session whose close() only disconnects.
+    const connect = async (_binding: never, id: string) => {
+      if (id !== 's1' || !session.isConnected()) throw new Error('session ' + id + ' is closed');
+      connects++;
+      return new Proxy(session, { get: (t, p) => (p === 'close' ? async () => {} : Reflect.get(t, p, t)) });
+    };
+    try {
+      // Only disconnecting leaves the session open (it would idle until its keep-alive).
+      await (await connect(undefined as never, 's1')).close();
+      expect(session.isConnected()).toBe(true);
+      expect(await closeBrowserRunSession({ fetch: async () => undefined } as never, connect as never, 's1')).toBe(true);
+      await expect.poll(() => session.isConnected(), { timeout: 10_000 }).toBe(false);
+      expect(await closeBrowserRunSession({ fetch: async () => undefined } as never, connect as never, 's1')).toBe(false);
+      expect(connects).toBe(2);
+    } finally {
+      await session.close().catch(() => {});
     }
   });
 });
