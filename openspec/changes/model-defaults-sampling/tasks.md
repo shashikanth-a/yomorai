@@ -23,3 +23,10 @@
 
 - [x] 4.1 Contract, acceptance and unit tests tagged MODEL-014, MODEL-015, MODEL-017 and BUDGET-007.
 - [x] 4.2 Providers, configuration reference, self-hosting price table and defaults, CHANGELOG.
+
+## 5. Per-model output limits and spend dates
+
+- [x] 5.1 qwen3.8-27b intent (32 replies) and classification (15 replies) output tokens measured live at an output limit of 16,384; limits 3,520 and 5,696 in `MEASURED_OUTPUT_TOKENS_BY_MODEL`, read first by `measuredLimit` (MODEL-014).
+- [x] 5.2 The Workers AI binding adapter reports a chat-completions reply with `content: null` as empty text with its finish reason, so a reply whose reasoning used the whole limit is repaired as cut off; the reasoning field is never the answer (MODEL-009, MODEL-014).
+- [x] 5.3 Spend views name each price table version with its own date, or mixed versions each with its date (BUDGET-008).
+- [x] 5.4 Tests tagged MODEL-014, MODEL-009 and BUDGET-008; CHANGELOG, concepts, status and self-hosting docs.

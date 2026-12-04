@@ -553,7 +553,10 @@ installation by day and month: in the API (`/api/reviews/<id>/spend`,
 `/api/repos/<owner>/<repo>/spend`), the dashboard (Spend page, cost panel
 on a review), the CLI (`yomorai review` prints a summary; `yomorai spend`),
 MCP (`get_review_status`), on traces, and in the pull-request comment when
-`report.costFooter` is on (off by default).
+`report.costFooter` is on (off by default). Each view names the price table
+version its entries were priced with and that version's own date; a period
+whose entries were priced by several versions is shown as mixed versions,
+each with its date.
 
 ## Default models per plan
 

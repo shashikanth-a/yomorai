@@ -23,6 +23,10 @@ ID MODEL-009. A model reply cut off by the output limit SHALL never be parsed as
 - **WHEN** a classification reply ends because it reached the output token limit
 - **THEN** the batch is retried once with a doubled limit or split in two, and the first reply is recorded as `truncated`
 
+#### Scenario: Reasoning used the whole limit
+- **WHEN** a reasoning model's reply reaches the output token limit before any answer text, its reasoning in a separate field and no content
+- **THEN** the reply is recorded as `truncated` with empty text, never parsed from its reasoning, and repaired once with a doubled limit like any cut-off reply
+
 ### Requirement: Repair retry includes the previous reply
 ID MODEL-010. A retry after invalid structured output SHALL include the model's previous reply and the validation errors, within the retry bound of MODEL-003.
 
@@ -56,11 +60,15 @@ ID MODEL-013. On the Cloudflare deployment, model requests routed through the AI
 - **THEN** no proposal is parsed from it and the batch's observations are decided as `inconclusive` with reason `model_output_truncated`
 
 ### Requirement: Per-call model profiles
-ID MODEL-014. Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, sampling (MODEL-017), timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95. Each call SHALL record its profile.
+ID MODEL-014. Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, sampling (MODEL-017), timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95, per model where they differ. Each call SHALL record its profile.
 
 #### Scenario: Profile recorded
 - **WHEN** a classification batch is sent with the default profile
 - **THEN** its model I/O record names the model, the effort, the output limit, the sampling (temperature, and top-p and top-k when sent) and the structured-output mode that were used
+
+#### Scenario: A model with its own measured limit
+- **WHEN** the intent call site uses `@cf/qwen/qwen3.8-27b`, whose measured intent replies are longer than the default model's, and the profile sets no output limit
+- **THEN** the request carries the limit measured for that model at that call site, not the default model's
 
 #### Scenario: Unsupported setting
 - **WHEN** a profile sets a reasoning effort for a model whose page documents no reasoning control

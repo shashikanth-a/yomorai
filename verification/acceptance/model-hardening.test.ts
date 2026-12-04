@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { completeJson, PLAN_DEFAULTS, providerMessage, resolveProfile, ScriptedModel, withPlanDefaults } from '@yomorai/ai';
+import { completeJson, MEASURED_OUTPUT_TOKENS, measuredLimit, PLAN_DEFAULTS, providerMessage, resolveProfile, ScriptedModel, withPlanDefaults } from '@yomorai/ai';
 import { affectsVerdict, decide, gateFixesOutcome } from '@yomorai/core';
 import { isSecondary, renderCheck, renderComment } from '@yomorai/reporting';
 import { modelProfileWarnings, parseRepoConfig, YomoraiError, type RepoConfigInput } from '@yomorai/schemas';
@@ -366,6 +366,28 @@ describe('model I/O hardening', () => {
     expect(resolveProfile(none, 'visual', 'some-undocumented-model').maxOutputTokens).toBe(3776);
     // Every default is documented and accepts what its call site needs.
     for (const plan of ['free', 'paid'] as const) expect(issuesOf(withPlanDefaults(none, plan))).toEqual([]);
+  });
+
+  it("[MODEL-014] the Free plan reasoning model gets the intent and classification limits measured on it, not the paid default's", () => {
+    const none = configWith().models;
+    const qwen = withPlanDefaults(none, 'free').reasoning!.model;
+    const glm = withPlanDefaults(none, 'paid').reasoning!.model;
+    expect(qwen).toBe('@cf/qwen/qwen3.8-27b');
+    // Measured on qwen3.8-27b at effort low (2026-12-04): intent p95 2,335 → 3,520, above glm-5.3's 1,216 that cut off
+    // about half of qwen's intent replies; classification p95 3,758 → 5,696.
+    expect(resolveProfile(none, 'intent', qwen)).toMatchObject({ effort: 'low', maxOutputTokens: 3520 });
+    expect(resolveProfile(none, 'classify', qwen).maxOutputTokens).toBe(5696);
+    // A repair or fallback answers either request: the larger of the two.
+    expect(resolveProfile(none, 'repair', qwen).maxOutputTokens).toBe(Math.max(3520, 5696));
+    expect(resolveProfile(none, 'fallback', qwen).maxOutputTokens).toBe(Math.max(3520, 5696));
+    // The engine's task context reads the same function.
+    expect(measuredLimit('intent', qwen, 'low')).toBe(3520);
+    // Every other model keeps the call site's limit, measured on glm-5.3; qwen's vision limit is unchanged.
+    for (const site of ['intent', 'classify', 'repair'] as const) expect(resolveProfile(none, site, glm).maxOutputTokens).toBe(MEASURED_OUTPUT_TOKENS[site].limit);
+    expect(resolveProfile(none, 'intent', 'some-undocumented-model').maxOutputTokens).toBe(1216);
+    expect(resolveProfile(none, 'visual', qwen).maxOutputTokens).toBe(3776);
+    // A configured limit still wins.
+    expect(resolveProfile({ ...none, profiles: { intent: { maxOutputTokens: 2000 } } }, 'intent', qwen).maxOutputTokens).toBe(2000);
   });
 
   it("[MODEL-015] a judge of the classifier's family is rejected; the describer's family is accepted with a warning; an unverified model is refused", () => {

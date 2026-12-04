@@ -45,6 +45,31 @@ const modelCall = (e: SpendEntry): SpendView['modelCalls'][number] => ({
   costMicros: e.costMicros,
 });
 
+/**
+ * The date of a price table version (BUDGET-007): the given table's own date for its version; else the date the
+ * version names, since a version is its table's date and a sequence (`2026-12-01.1`), and a table with prices from
+ * a repository's configuration is `<version>+config-<date>` dated by that configuration; else `unknown`. Never
+ * another table's date.
+ */
+export function priceTableDateOf(version: string, book: Pick<PriceBook, 'version' | 'date'> = PRICE_TABLE): string {
+  if (version === book.version) return book.date;
+  const config = /\+config-(\d{4}-\d{2}-\d{2})$/.exec(version);
+  if (config) return config[1]!;
+  const own = /^(\d{4}-\d{2}-\d{2})(?:\.\d+)?$/.exec(version);
+  return own ? own[1]! : 'unknown';
+}
+
+/**
+ * BUDGET-008: the price table a view names. The entries say which table priced them: one version is shown with
+ * its own date; entries priced by several tables are shown as mixed versions, each with its own date, never one
+ * version beside another's date. A view without entries names the current table.
+ */
+export function priceTableOfEntries(versions: readonly string[], book: Pick<PriceBook, 'version' | 'date'> = PRICE_TABLE): SpendView['priceTable'] {
+  if (versions.length === 0) return { version: book.version, date: book.date };
+  if (versions.length === 1) return { version: versions[0]!, date: priceTableDateOf(versions[0]!, book) };
+  return { version: 'mixed versions: ' + versions.join(', '), date: versions.map((v) => priceTableDateOf(v, book)).join(', ') };
+}
+
 /** A view over entries already in hand. */
 export function spendView(input: { scope: SpendView['scope']; entries: readonly SpendEntry[]; verified: boolean; book?: Pick<PriceBook, 'version' | 'date'> }): SpendView {
   return spendViewOf({ scope: input.scope, summary: summarizeEntries(input.entries), modelEntries: input.entries, verified: input.verified, ...(input.book ? { book: input.book } : {}) });
@@ -60,7 +85,6 @@ export function spendViewOf(input: {
   book?: Pick<PriceBook, 'version' | 'date'>;
 }): SpendView {
   const book = input.book ?? PRICE_TABLE;
-  const versions = input.summary.priceTableVersions;
   const review = input.scope.kind === 'review';
   return {
     scope: input.scope,
@@ -68,8 +92,7 @@ export function spendViewOf(input: {
     byDay: review ? {} : input.summary.byDay,
     byMonth: review ? {} : input.summary.byMonth,
     modelCalls: review ? input.modelEntries.filter((e) => e.category === 'model').map(modelCall) : [],
-    // The entries say which table priced them; a view over several tables names them all.
-    priceTable: { version: versions.length ? versions.join(', ') : book.version, date: book.date },
+    priceTable: priceTableOfEntries(input.summary.priceTableVersions, book),
     verified: input.verified,
     ...(!input.verified && input.stillWriting ? { stillWriting: true as const } : {}),
     notice: SPEND_NOTICE,

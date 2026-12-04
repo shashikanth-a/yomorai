@@ -155,6 +155,10 @@ paid-plan defaults (`glm-5.3`, `qwen3.8-27b`, `deepseek-v4.1-flash-1017`,
 `gemma-4-26b-a4b-it`) in the self-test. Their output limits are set from those
 replies (intent 1,216, classification 4,160, vision 3,776 tokens; Workers AI
 reported no reasoning tokens separately, so the counts include any reasoning).
+On 2026-12-04 `qwen3.8-27b`, the Free plan's reasoning model, was measured on
+its own over the REST API (intent 32 replies, p95 2,335; classification 15
+replies, p95 3,758): it gets its own limits, intent 3,520 and classification
+5,696.
 No test calls a live model: the nightly evaluations' live runs are skipped for
 want of credentials. Not verified:
 

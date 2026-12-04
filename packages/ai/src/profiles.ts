@@ -47,8 +47,37 @@ export const MEASURED_OUTPUT_TOKENS: Record<CallSite, { p95: number | null; limi
  */
 export const REASONING_VISUAL_OUTPUT_TOKENS = { p95: 2495, limit: 3776 } as const;
 
+/**
+ * MODEL-014: limits measured per model where a model's outputs at a call site differ from the model the call site's
+ * limit was measured on. Each limit is 1.5 × p95 rounded up to 64; repair and fallback take the larger of the model's
+ * intent and classification limits, as above.
+ *
+ * `@cf/qwen/qwen3.8-27b` (the Free plan's reasoning model), measured live on 2026-12-04 over Workers AI REST with the
+ * request the engine builds (the compilable `json_schema` reply schema, effort `low`, temperature 0) and an output
+ * limit of 16,384 so that no reply was cut off; every reply finished (`stop`) with answer text. Workers AI counts the
+ * reasoning, returned apart in `message.reasoning`, in `completion_tokens` and reports no reasoning tokens separately.
+ * - intent: the replay set's 8 captured intent requests × 4 runs, 32 replies: median 1,222, mean 1,300, 95th
+ *   percentile 2,335, maximum 2,859 output tokens; 1.5 × 2,335 = 3,503 → 3,520. 16 of the 32 were longer than the
+ *   default intent limit (1,216, measured on `glm-5.3`): about half of qwen's intent replies were cut off or, when the
+ *   reasoning alone used the limit, came back without text (see the Workers AI adapter).
+ * - classification: the replay set's 5 classification calls through `runReplay` (proposals and the gate) × 3 runs,
+ *   15 replies (one call timed out, 3046, and its retry is counted): median 2,592, mean 2,457, 95th percentile and
+ *   maximum 3,758 output tokens; 1.5 × 3,758 = 5,637 → 5,696. Within the default (4,160, measured on `glm-5.3`, p95
+ *   2,753), but with 11% headroom instead of the 50% the rule leaves. Every reply that came back was schema-valid.
+ */
+export const MEASURED_OUTPUT_TOKENS_BY_MODEL: Readonly<Record<string, Partial<Record<CallSite, { p95: number; limit: number }>>>> = {
+  '@cf/qwen/qwen3.8-27b': {
+    intent: { p95: 2335, limit: 3520 },
+    classify: { p95: 3758, limit: 5696 },
+    repair: { p95: 3758, limit: 5696 },
+    fallback: { p95: 3758, limit: 5696 },
+  },
+};
+
 /** The measured output limit of a call site for a model at an effort (MODEL-014). */
 export function measuredLimit(site: CallSite, model: string, effort: string): number {
+  const own = MEASURED_OUTPUT_TOKENS_BY_MODEL[model]?.[site];
+  if (own) return own.limit;
   if (site !== 'visual') return MEASURED_OUTPUT_TOKENS[site].limit;
   const documented = DOCUMENTED_MODELS[model];
   // A model the catalogue does not know may reason: it gets the larger limit.

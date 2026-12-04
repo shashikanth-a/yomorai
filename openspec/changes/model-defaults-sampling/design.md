@@ -89,3 +89,21 @@ Regression recall was 1.000 in every run. A difference of 0.019 in agreement is 
 - **DeepSeek v4.1 Flash (paid-plan judge): temperature 0**; the vendor publishes no recommendation, and it was not measured.
 
 Runs used Workers AI's REST API from outside Cloudflare; latencies include the upload and are higher than inside a Worker. Rate-limit (3021) and capacity (3040) refusals were waited out and retried; the latency recorded is the successful attempt's. The data (real pull requests and screenshots of a live deployment) is kept outside the repository.
+
+## D5. Output limits per model (MODEL-014, MODEL-009)
+
+The call-site limits were measured on the paid plan's `glm-5.3`. The Free plan's `qwen3.8-27b` was measured on its own on 2026-12-04 over Workers AI REST, with the request the engine builds (the compilable `json_schema` reply schema, effort `low`, temperature 0) and an output limit of 16,384, so no reply was cut off (data and scripts kept with the sampling benchmark, `qwen-limits.mts`, `qwen-classify.mts`):
+
+| Call site | Replies | Median | Mean | p95 | Max | Limit (1.5 × p95, up to 64) | Default limit |
+|---|---|---|---|---|---|---|---|
+| intent (8 captured requests × 4) | 32 | 1,222 | 1,300 | 2,335 | 2,859 | 3,520 | 1,216 |
+| classification (replay set × 3) | 15 | 2,592 | 2,457 | 3,758 | 3,758 | 5,696 | 4,160 |
+
+16 of the 32 intent replies were longer than 1,216 tokens. At 1,216 the same 8 requests gave 3 replies with `finish_reason: "length"`, one of them with `content: null`: qwen returns its reasoning in `message.reasoning`, counts it in `completion_tokens`, and when the reasoning alone uses the limit the answer has no content. The binding adapter took that for an answer without text (`invalid_model_output`), which completeJson does not repair, so the call failed; the REST adapter already read a null content as empty text. Now both report empty text with the finish reason, the call is recorded `truncated` and repaired once with double the limit (MODEL-009). The reasoning is never parsed as the answer.
+
+`measuredLimit` reads `MEASURED_OUTPUT_TOKENS_BY_MODEL[model][site]` first; repair and fallback take the larger of the model's two limits. Only qwen has entries; other models keep the call-site limits.
+
+## D6. Price table version and date in spend views (BUDGET-008)
+
+Ledger entries carry the price table version that priced them, not its date. A view named its entries' versions but the current table's date. A version is its table's date and a sequence (`2026-12-04.1`), and a table with configured prices is `<version>+config-<date>`, so `priceTableDateOf` dates a version from itself (the current table's own date for its own version; `unknown` for a version that names none). One version: that version and its date. Several: `mixed versions: a, b` with the dates `da, db` in the same order. No entries: the current table.
+

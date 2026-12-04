@@ -31,6 +31,14 @@ ID BUDGET-008. Spend SHALL be shown per review (by category — models, browsers
 - **WHEN** `yomorai review` finishes
 - **THEN** it prints the review's total and its per-category and per-model amounts, with the price table date and the estimate notice
 
+#### Scenario: Entries priced by an older table
+- **WHEN** a repository's spend for a month holds only entries priced by an earlier price table version than the current one
+- **THEN** the view names that version and that version's date, not the current table's date
+
+#### Scenario: Entries priced by several tables
+- **WHEN** a view's entries were priced by two price table versions
+- **THEN** it says the versions are mixed, names each, and gives each version's own date
+
 #### Scenario: Comment footer off by default
 - **WHEN** a repository has not enabled the cost footer
 - **THEN** the pull-request comment contains no cost information

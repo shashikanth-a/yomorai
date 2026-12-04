@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { completeJson } from '@yomorai/ai';
+import { createRedactor } from '@yomorai/security';
 import { YomoraiError } from '@yomorai/schemas';
+import { z } from 'zod';
 import { WORKERS_AI_RETRY_DELAYS_MS, workersAiErrorCode, workersAiProvider } from './ai.ts';
 
 const request = { system: 's', messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'q' }] }], maxOutputTokens: 10 };
@@ -112,5 +115,40 @@ describe('Workers AI sampling', () => {
     expect(inputs[1]).toMatchObject({ temperature: 0.6, top_p: 0.95, top_k: 20 });
     await expect(workersAiProvider(binding, 'some-undocumented-model').complete({ ...request, topK: 20 })).rejects.toMatchObject({ code: 'invalid_config' });
     expect(inputs).toHaveLength(2);
+  });
+});
+
+describe('Workers AI reasoning that uses the whole output limit', () => {
+  // As qwen3.8-27b answered live on 2026-12-04 at 1,216 output tokens: the reasoning in `message.reasoning`, no content.
+  const cutOff = {
+    choices: [{ finish_reason: 'length', message: { role: 'assistant', content: null, reasoning: 'The user wants the intent of this pull request...' } }],
+    usage: { prompt_tokens: 1510, completion_tokens: 1216, total_tokens: 2726 },
+  };
+  const answered = { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '{"answer":"ok"}', reasoning: 'Done.' } }], usage: { prompt_tokens: 1510, completion_tokens: 1900 } };
+
+  it('[MODEL-014] [MODEL-009] a reply whose reasoning used the whole limit is reported as cut off with empty text, not as a missing answer, and the reasoning is never the answer', async () => {
+    const res = await workersAiProvider({ run: async () => cutOff }, '@cf/qwen/qwen3.8-27b').complete({ ...request, maxOutputTokens: 1216 });
+    expect(res).toMatchObject({ text: '', finishReason: 'length', usage: { inputTokens: 1510, outputTokens: 1216 } });
+    // A result with no message at all is still not an answer.
+    await expect(workersAiProvider({ run: async () => ({ choices: [] }) }, '@cf/qwen/qwen3.8-27b').complete(request)).rejects.toMatchObject({ code: 'invalid_model_output' });
+  });
+
+  it('[MODEL-014] [MODEL-009] such a reply is repaired once with double the limit, and the repaired answer is used', async () => {
+    const limits: unknown[] = [];
+    const replies = [cutOff, answered];
+    const provider = workersAiProvider({ run: async (_m, input) => (limits.push(input.max_completion_tokens), replies.shift()) }, '@cf/qwen/qwen3.8-27b');
+    const profile = { callSite: 'intent' as const, effort: 'low', maxOutputTokens: 1216, temperature: 0, structuredOutput: 'json_object' as const, timeoutMs: 10_000, retries: 1 };
+    const out = await completeJson({
+      task: 'infer intent',
+      promptVersion: 'intent-v1',
+      target: { provider, profile },
+      request: { ...request, json: true, maxOutputTokens: 1216 },
+      schema: z.strictObject({ answer: z.string() }),
+      redactor: createRedactor([]),
+      retention: 'metadata_only',
+    });
+    expect(out.value).toEqual({ answer: 'ok' });
+    expect(limits).toEqual([1216, 2432]);
+    expect(out.io.calls.map((c) => c.status)).toEqual(['truncated', 'ok']);
   });
 });

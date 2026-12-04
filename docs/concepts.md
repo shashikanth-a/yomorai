@@ -462,7 +462,8 @@ Every place a model is called has a profile (`models.profiles`): model,
 reasoning effort as the model documents it, output limit, temperature,
 timeout, retries and structured-output mode. Defaults favour speed: the
 lowest documented effort, temperature 0, and output limits of about 1.5
-times the measured 95th percentile. A setting a model does not document is
+times the measured 95th percentile, per call site and, where a model's
+replies are measurably longer (the Free plan's `qwen3.8-27b`), per model. A setting a model does not document is
 a configuration error, never a silently ignored parameter.
 
 - **Images are redacted first.** Before any crop goes to a vision model,

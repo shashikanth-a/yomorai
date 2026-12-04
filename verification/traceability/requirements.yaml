@@ -2937,6 +2937,7 @@ requirements:
     spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
     acceptance:
       - Truncated reply
+      - Reasoning used the whole limit
     methods:
       - acceptance
       - integration
@@ -2950,6 +2951,8 @@ requirements:
     tasks:
       - "4.2"
       - "4.9"
+      - "5.2"
+      - "5.4"
   - id: MODEL-010
     title: Repair retry includes the previous reply
     capability: model-adapters
@@ -3035,10 +3038,11 @@ requirements:
     title: Per-call model profiles
     capability: model-adapters
     critical: false
-    statement: "Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, sampling (MODEL-017), timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95. Each call SHALL record its profile."
+    statement: "Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, sampling (MODEL-017), timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95, per model where they differ. Each call SHALL record its profile."
     spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
     acceptance:
       - Profile recorded
+      - A model with its own measured limit
       - Unsupported setting
     methods:
       - acceptance
@@ -3055,6 +3059,9 @@ requirements:
       - "3.1"
       - "4.1"
       - "4.7"
+      - "5.1"
+      - "5.2"
+      - "5.4"
   - id: MODEL-015
     title: Default Workers AI models per plan
     capability: model-adapters
@@ -5421,6 +5428,8 @@ requirements:
     spec: openspec/changes/review-speed-and-hardening/specs/usage-budget/spec.md
     acceptance:
       - CLI summary
+      - Entries priced by an older table
+      - Entries priced by several tables
       - Comment footer off by default
     methods:
       - acceptance
@@ -5430,6 +5439,8 @@ requirements:
         ref: "[BUDGET-008]"
     tasks:
       - "2.4"
+      - "5.3"
+      - "5.4"
       - "8.3"
       - "8.4"
   - id: BUDGET-009

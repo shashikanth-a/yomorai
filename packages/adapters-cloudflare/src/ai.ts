@@ -26,14 +26,22 @@ function toContent(content: ModelContent[]): unknown {
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
-/** The text of a Workers AI answer, whichever of the two documented shapes it has. */
+/**
+ * The text of a Workers AI answer, whichever of the two documented shapes it has. A chat-completions message whose
+ * `content` is null has no answer text yet: a reasoning model (`qwen3.8-27b` on 2026-12-04) whose reasoning, returned
+ * in `message.reasoning` and counted in `completion_tokens`, used the whole output limit answers with
+ * `finish_reason: "length"` and `content: null`. That is an answer cut off by the limit, with empty text, so the
+ * caller repairs it with a larger limit (MODEL-009); it is not a missing answer. The reasoning is never the answer.
+ */
 function textOf(result: unknown): string | null {
   if (!isObject(result)) return null;
   if (typeof result.response === 'string') return result.response;
   if (isObject(result.response)) return JSON.stringify(result.response);
   const choice = Array.isArray(result.choices) ? result.choices[0] : null;
   const message = isObject(choice) && isObject(choice.message) ? choice.message : null;
-  return message && typeof message.content === 'string' ? message.content : null;
+  if (!message) return null;
+  if (typeof message.content === 'string') return message.content;
+  return message.content === null || message.content === undefined ? '' : null;
 }
 
 // A 1x1 transparent PNG, used only to check that a model accepts image input.

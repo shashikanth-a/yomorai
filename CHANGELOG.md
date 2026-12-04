@@ -6,6 +6,18 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- Free plan intent no longer fails on about half of its calls. Its reasoning model, `@cf/qwen/qwen3.8-27b`, writes
+  longer replies than the paid plan's `glm-5.3`, on which the intent limit (1,216 tokens) was measured: measured live,
+  16 of its 32 intent replies were longer, so they were cut off, and those whose reasoning alone used the limit came
+  back with no content, which the Workers AI binding adapter reported as an answer without text instead of a cut-off
+  reply, so it was never repaired. Output limits are now per model where a model's measurements differ: qwen gets
+  intent 3,520 (p95 2,335) and classification, repair and fallback 5,696 (p95 3,758); every other model keeps the call
+  site's limit. A reply whose reasoning used the whole limit is now reported as cut off with empty text and repaired
+  once with double the limit (MODEL-014, MODEL-009).
+- Spend views name the price table version each period's entries were priced with and that version's own date. They
+  showed the entries' version beside the current table's date; a period priced by several versions now says "mixed
+  versions" and dates each one (BUDGET-008).
+
 - Workers AI's gemma (`@cf/google/gemma-4-26b-a4b-it`, the Free plan's visual model and the default intent linker)
   answers `json_schema` requests again. It refused every reply schema with error 8007: its grammar engine (xgrammar)
   cannot combine a pattern with a length limit, which every id had, nor compile zod's `starts_with` format. The schema
