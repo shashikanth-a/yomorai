@@ -46,6 +46,12 @@ export interface GrammarProblem {
 const isNode = (v: unknown): v is Node => typeof v === 'object' && v !== null && !Array.isArray(v);
 const typesOf = (n: Node): Set<string> => new Set(typeof n.type === 'string' ? [n.type] : Array.isArray(n.type) ? n.type.filter((t): t is string => typeof t === 'string') : []);
 const hasLength = (n: Node) => 'minLength' in n || 'maxLength' in n;
+/**
+ * Whether a node's keywords for `kind` values apply: it has that type, or no type at all. An untyped node (zod's
+ * `unrepresentable: 'any'`, or `{}` with keywords) constrains every value its keywords are about, and xgrammar refuses
+ * the same keyword combinations there.
+ */
+const appliesTo = (types: Set<string>, ...kinds: string[]): boolean => types.size === 0 || kinds.some((k) => types.has(k));
 
 /** Keywords whose value is one subschema, a list of subschemas, or a map of name to subschema. */
 const ONE = ['items', 'additionalProperties', 'not', 'propertyNames', 'contains', 'if', 'then', 'else', 'unevaluatedProperties', 'unevaluatedItems'] as const;
@@ -66,18 +72,18 @@ function children(n: Node, path: string): [Node, string][] {
 function nodeProblems(n: Node): string[] {
   const types = typesOf(n);
   const out: string[] = [];
-  if ((types.has('integer') || types.has('number')) && 'multipleOf' in n) out.push('multipleOf');
-  if (types.has('array')) for (const k of ['uniqueItems', 'contains', 'minContains', 'maxContains']) if (k in n) out.push(k);
-  if (types.has('string') && typeof n.format === 'string' && !GRAMMAR_FORMATS.has(n.format)) out.push('format "' + n.format + '"');
-  if (types.has('string') && ('pattern' in n || 'format' in n) && hasLength(n)) out.push(('pattern' in n ? 'pattern' : 'format') + ' with minLength/maxLength');
-  if (types.has('object') && 'propertyNames' in n) {
+  if (appliesTo(types, 'integer', 'number') && 'multipleOf' in n) out.push('multipleOf');
+  if (appliesTo(types, 'array')) for (const k of ['uniqueItems', 'contains', 'minContains', 'maxContains']) if (k in n) out.push(k);
+  if (appliesTo(types, 'string') && typeof n.format === 'string' && !GRAMMAR_FORMATS.has(n.format)) out.push('format "' + n.format + '"');
+  if (appliesTo(types, 'string') && ('pattern' in n || 'format' in n) && hasLength(n)) out.push(('pattern' in n ? 'pattern' : 'format') + ' with minLength/maxLength');
+  if (appliesTo(types, 'object') && 'propertyNames' in n) {
     const names = n.propertyNames;
     if (isNode(names) && ('pattern' in names || 'format' in names) && hasLength(names)) out.push('propertyNames with a pattern and minLength/maxLength');
     if ('patternProperties' in n) out.push('propertyNames with patternProperties');
     if ('properties' in n) out.push('propertyNames with properties');
     if ('unevaluatedProperties' in n && n.unevaluatedProperties !== true) out.push('propertyNames with unevaluatedProperties');
   }
-  if (types.has('object') && isNode(n.patternProperties)) {
+  if (appliesTo(types, 'object') && isNode(n.patternProperties)) {
     if ('properties' in n) out.push('patternProperties with properties');
     if (Object.keys(n.patternProperties).length > 1) out.push('more than one patternProperties pattern');
   }
@@ -114,7 +120,7 @@ function project(n: Node): Node {
   for (const k of MAP) if (isNode(out[k])) out[k] = Object.fromEntries(Object.entries(out[k] as Node).map(([name, c]) => [name, isNode(c) ? project(c) : c]));
 
   const types = typesOf(out);
-  if (types.has('string')) {
+  if (appliesTo(types, 'string')) {
     if (typeof out.format === 'string' && !GRAMMAR_FORMATS.has(out.format)) delete out.format;
     if (hasLength(out) && ('pattern' in out || 'format' in out)) {
       const folded = typeof out.pattern === 'string' && !('format' in out) ? foldLength(out.pattern, out.minLength as number | undefined, out.maxLength as number | undefined) : null;
@@ -123,10 +129,10 @@ function project(n: Node): Node {
       delete out.maxLength;
     }
   }
-  if (types.has('integer') || types.has('number')) delete out.multipleOf;
-  if (types.has('array')) for (const k of ['uniqueItems', 'contains', 'minContains', 'maxContains']) delete out[k];
+  if (appliesTo(types, 'integer', 'number')) delete out.multipleOf;
+  if (appliesTo(types, 'array')) for (const k of ['uniqueItems', 'contains', 'minContains', 'maxContains']) delete out[k];
   // Dropping a name constraint only widens what the grammar allows; zod still checks every name.
-  if (types.has('object')) delete out.propertyNames;
+  if (appliesTo(types, 'object')) delete out.propertyNames;
   return out;
 }
 

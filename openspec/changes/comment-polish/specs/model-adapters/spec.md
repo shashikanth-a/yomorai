@@ -3,11 +3,23 @@
 ## ADDED Requirements
 
 ### Requirement: A provider that cannot answer never fails a review
-ID MODEL-016. A model call refused for a documented transient reason (out of capacity, timeout, aborted) or without a code SHALL be tried again a bounded number of times with a wait; other refusals SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model, the differences decided by the rules and recorded as a gap with the adapter's short account of the error, never the provider's text.
+ID MODEL-016. A model call refused for a documented transient reason, a rate limit or no code SHALL be tried again a bounded number of times with a wait, all within one deadline; other refusals SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model, the differences decided by the rules and recorded as a gap with the adapter's short account of the error, never the provider's text.
 
 #### Scenario: Capacity exceeded once
 - **WHEN** Workers AI answers `3040: Capacity temporarily exceeded` and then succeeds
 - **THEN** the call returns the answer after one wait
+
+#### Scenario: One deadline per call
+- **WHEN** an adapter call has a timeout (the call site profile's `timeoutMs`, else 120 s) and its attempts are slow or rate limited with a `Retry-After`
+- **THEN** every attempt gets only what is left of that timeout, a wait the rest cannot fit is not made, and the call fails as `provider_unavailable` saying the next wait would pass its deadline
+
+#### Scenario: The caller aborts during a wait
+- **WHEN** the request's signal aborts while the adapter waits before another attempt
+- **THEN** the wait ends at once and the call fails as `provider_unavailable` (`AbortError`); a structured call does not try it again nor hand it to the fallback
+
+#### Scenario: A structured call has a time budget
+- **WHEN** a structured call retries an unavailable model, repairs a cut-off reply or retries invalid output
+- **THEN** its attempts with one model take at most the profile's `timeoutMs` × (1 + `retries`), each attempt's timeout capped by what is left, and none starts once it is spent; the fallback model gets a budget of its own
 
 #### Scenario: The provider stays unavailable during classification
 - **WHEN** every classification call fails with `provider_unavailable` after its retries

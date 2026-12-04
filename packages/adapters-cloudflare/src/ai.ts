@@ -1,4 +1,4 @@
-import { effortParameters, finishReasonOf, responseFormat, samplingFields } from '@yomorai/ai';
+import { DEFAULT_CALL_TIMEOUT_MS, effortParameters, finishReasonOf, responseFormat, samplingFields, timerSleep, waitUnlessAborted } from '@yomorai/ai';
 import type { ModelCapabilities, ModelContent, ModelProvider, ModelRequest, ModelResponse } from '@yomorai/core';
 import { YomoraiError } from '@yomorai/schemas';
 
@@ -78,32 +78,80 @@ const transient = (error: unknown, code: string | null): boolean =>
 /** MODEL-016: waits before the second and third attempt at a call Workers AI refused for a transient reason. */
 export const WORKERS_AI_RETRY_DELAYS_MS = [1_000, 4_000, 15_000] as const;
 
-export function workersAiProvider(binding: WorkersAiBindingLike, model: string, opts: { gateway?: { id: string }; sleep?: (ms: number) => Promise<void> } = {}): ModelProvider {
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  async function run(input: Record<string, unknown>, cache?: ModelRequest['cache']): Promise<unknown> {
+export interface WorkersAiProviderOptions {
+  gateway?: { id: string };
+  /** MODEL-016: how a wait between attempts is spent (tests pass a recorder). It may stop early when `signal` aborts. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** MODEL-016: the clock of a call's deadline (tests pass a fake one). */
+  now?: () => number;
+}
+
+export function workersAiProvider(binding: WorkersAiBindingLike, model: string, opts: WorkersAiProviderOptions = {}): ModelProvider {
+  const sleep = opts.sleep ?? timerSleep;
+  const now = opts.now ?? Date.now;
+  const failed = (kind: string, code: string | null, passing: boolean, attempts: number) =>
+    new YomoraiError('provider_unavailable', 'Workers AI request failed: ' + kind + (code ? ' (code ' + code + ')' : '') + (passing ? '' : '; the request was refused'), {
+      retryable: passing,
+      details: { providerCode: code, attempts },
+    });
+
+  /**
+   * One binding call, waited for until the deadline or the caller's abort, whichever comes first. The binding takes
+   * no signal, so a call still running then is abandoned, not cancelled.
+   */
+  async function attemptOnce(start: () => Promise<unknown>, deadline: number, signal: AbortSignal | undefined): Promise<unknown> {
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort = () => {};
+    const stop = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error('deadline'), { name: 'TimeoutError' })), Math.max(1, deadline - now()));
+      onAbort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([start(), stop]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async function run(input: Record<string, unknown>, cache?: ModelRequest['cache'], limits: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<unknown> {
     // MODEL-013: through the AI Gateway when one is configured; retention `none` skips its cache.
     const gateway = opts.gateway && cache ? { gateway: { id: opts.gateway.id, ...('skip' in cache ? { skipCache: true } : { skipCache: false, cacheTtl: cache.ttlSeconds }) } } : undefined;
+    // MODEL-016: one deadline for the call, waits included: the request's timeout.
+    const deadline = now() + (limits.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS);
+    const signal = limits.signal;
     for (let attempt = 0; ; attempt++) {
       try {
-        return gateway ? await binding.run(model, input, gateway) : await binding.run(model, input);
+        return await attemptOnce(() => (gateway ? binding.run(model, input, gateway) : binding.run(model, input)), deadline, signal);
       } catch (error) {
+        // The deadline or the caller ended the call: reported as such, never tried again.
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError') && (now() >= deadline || signal?.aborted)) {
+          throw failed(error.name, null, true, attempt + 1);
+        }
         const message = error instanceof Error ? error.message : String(error);
         if (/no such model|model.{0,30}not found|unknown model|5007/i.test(message)) {
           throw new YomoraiError('model_unavailable', 'Model "' + model + '" is not available from Workers AI.');
         }
         const code = workersAiErrorCode(error);
         const passing = transient(error, code);
-        // MODEL-016: a transient refusal is tried again, a bounded number of times, before it is reported.
-        if (passing && attempt < WORKERS_AI_RETRY_DELAYS_MS.length) {
-          await sleep(WORKERS_AI_RETRY_DELAYS_MS[attempt]!);
-          continue;
-        }
         // The message may echo the request, so only its kind and code are kept.
         const kind = error instanceof Error ? error.name : 'error';
-        throw new YomoraiError('provider_unavailable', 'Workers AI request failed: ' + kind + (code ? ' (code ' + code + ')' : '') + (passing ? '' : '; the request was refused'), {
-          retryable: passing,
-          details: { providerCode: code, attempts: attempt + 1 },
-        });
+        // MODEL-016: a transient refusal is tried again, a bounded number of times and only while the wait fits the
+        // deadline, before it is reported.
+        if (passing && attempt < WORKERS_AI_RETRY_DELAYS_MS.length && !signal?.aborted) {
+          const wait = WORKERS_AI_RETRY_DELAYS_MS[attempt]!;
+          if (wait >= deadline - now()) {
+            throw new YomoraiError('provider_unavailable', 'Workers AI request failed: ' + kind + (code ? ' (code ' + code + ')' : '') + '; the next wait would pass the deadline of the call', {
+              retryable: true,
+              details: { providerCode: code, attempts: attempt + 1 },
+            });
+          }
+          await waitUnlessAborted(sleep, wait, signal, () => failed('AbortError', null, true, attempt + 1));
+          continue;
+        }
+        throw failed(kind, code, passing, attempt + 1);
       }
     }
   }
@@ -121,6 +169,7 @@ export function workersAiProvider(binding: WorkersAiBindingLike, model: string, 
         ...effortParameters(model, request.effort),
       },
       request.cache,
+      { ...(request.timeoutMs ? { timeoutMs: request.timeoutMs } : {}), ...(request.signal ? { signal: request.signal } : {}) },
     );
     const text = textOf(result);
     if (text === null) throw new YomoraiError('invalid_model_output', 'Workers AI returned an answer without text for model "' + model + '".');

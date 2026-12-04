@@ -100,6 +100,49 @@ describe('Workers AI errors', () => {
     expect([error.code, error.retryable, error.message]).toEqual(['provider_unavailable', true, 'Workers AI request failed: AiError (code 3021)']);
     expect(always.calls).toHaveLength(WORKERS_AI_RETRY_DELAYS_MS.length + 1);
   });
+
+  it('[MODEL-016] one deadline bounds a call: slow attempts and waits never pass the request timeout, and a wait that does not fit is not made', async () => {
+    let t = 0;
+    const waits: number[] = [];
+    let calls = 0;
+    // Each attempt takes 5 s and is refused for lack of capacity.
+    const binding = {
+      run: async () => {
+        calls++;
+        t += 5_000;
+        throw named('3040: Capacity temporarily exceeded');
+      },
+    };
+    const provider = workersAiProvider(binding, 'm', { now: () => t, sleep: async (ms) => void (waits.push(ms), (t += ms)) });
+    const error = (await provider.complete({ ...request, timeoutMs: 20_000 }).catch((e: unknown) => e)) as YomoraiError;
+    // 5 s, wait 1 s, 5 s, wait 4 s, 5 s: 0 s left, too little for the 15 s wait.
+    expect({ calls, waits, t }).toEqual({ calls: 3, waits: [1_000, 4_000], t: 20_000 });
+    expect([error.code, error.retryable, error.message]).toEqual(['provider_unavailable', true, 'Workers AI request failed: AiError (code 3040); the next wait would pass the deadline of the call']);
+  });
+
+  it('[MODEL-016] an attempt that outlasts the deadline is abandoned at the deadline', async () => {
+    const binding = { run: () => new Promise<never>(() => {}) };
+    const started = Date.now();
+    const error = (await workersAiProvider(binding, 'm')
+      .complete({ ...request, timeoutMs: 50 })
+      .catch((e: unknown) => e)) as YomoraiError;
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect([error.code, error.message]).toEqual(['provider_unavailable', 'Workers AI request failed: TimeoutError']);
+  });
+
+  it('[MODEL-016] an abort during a wait ends the call at once', async () => {
+    const { binding, calls } = failing([named('3040: Capacity temporarily exceeded'), named('3040: Capacity temporarily exceeded')]);
+    const controller = new AbortController();
+    const started = Date.now();
+    // The 1 s wait after the first refusal is a real timer; the abort comes 20 ms into it.
+    setTimeout(() => controller.abort(), 20);
+    const error = (await workersAiProvider(binding, 'm')
+      .complete({ ...request, signal: controller.signal })
+      .catch((e: unknown) => e)) as YomoraiError;
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(calls).toHaveLength(1);
+    expect([error.code, error.message]).toEqual(['provider_unavailable', 'Workers AI request failed: AbortError']);
+  });
 });
 
 describe('Workers AI sampling', () => {

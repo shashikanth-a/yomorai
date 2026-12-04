@@ -3098,10 +3098,13 @@ requirements:
     title: A provider that cannot answer never fails a review
     capability: model-adapters
     critical: false
-    statement: A model call refused for a documented transient reason (out of capacity, timeout, aborted) or without a code SHALL be tried again a bounded number of times with a wait; other refusals SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model, the differences decided by the rules and recorded as a gap with the adapter's short account of the error, never the provider's text.
+    statement: A model call refused for a documented transient reason, a rate limit or no code SHALL be tried again a bounded number of times with a wait, all within one deadline; other refusals SHALL not be. When the provider still cannot answer, intent, classification, visual description and intent link SHALL continue without the model, the differences decided by the rules and recorded as a gap with the adapter's short account of the error, never the provider's text.
     spec: openspec/changes/comment-polish/specs/model-adapters/spec.md
     acceptance:
       - Capacity exceeded once
+      - One deadline per call
+      - The caller aborts during a wait
+      - A structured call has a time budget
       - The provider stays unavailable during classification
       - A refused input
       - The linker unavailable for an informational difference
@@ -3118,6 +3121,8 @@ requirements:
     tasks:
       - "3.1"
       - "3.2"
+      - "3.3"
+      - "3.4"
       - "7.1"
       - "7.2"
       - "8.3"
@@ -3163,6 +3168,7 @@ requirements:
     spec: openspec/changes/compilable-reply-schema/specs/model-adapters/spec.md
     acceptance:
       - Combinations xgrammar refuses
+      - A node without a type
       - An id with a pattern and a length
       - Validation is unchanged
     methods:
@@ -3179,6 +3185,7 @@ requirements:
       - "1.1"
       - "1.2"
       - "1.3"
+      - "1.4"
       - "2.1"
       - "2.2"
       - "2.3"

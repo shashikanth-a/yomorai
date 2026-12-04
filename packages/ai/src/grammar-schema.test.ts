@@ -32,4 +32,32 @@ describe('reply schema projection', () => {
       expect(stringAccepts(after, id), id).toBe(stringAccepts(before, id));
     }
   });
+
+  it('[MODEL-018] an untyped node is projected like a typed one: string, number, array and object keywords xgrammar refuses are dropped or folded', () => {
+    // zod's `unrepresentable: 'any'` and hand-written schemas give nodes without `type` that still carry constraints.
+    const schema = {
+      type: 'object',
+      properties: {
+        id: { pattern: '^[a-z]+$', minLength: 1, maxLength: 8 },
+        free: { pattern: '^(a|b)+$', maxLength: 4 },
+        when: { format: 'starts_with' },
+        n: { multipleOf: 2 },
+        list: { uniqueItems: true, minContains: 1 },
+        map: { propertyNames: { pattern: '^x' }, properties: { x: { type: 'string' } } },
+      },
+    };
+    expect(grammarProblems(schema).map((p) => p.path)).toEqual(
+      expect.arrayContaining(['#/properties/id', '#/properties/free', '#/properties/when', '#/properties/n', '#/properties/list', '#/properties/map']),
+    );
+    const sent = compilableSchema(schema) as { properties: Record<string, Record<string, unknown>> };
+    expect(grammarProblems(sent)).toEqual([]);
+    expect(sent.properties.id).toEqual({ pattern: '^[a-z]{1,8}$' });
+    expect(sent.properties.free).toEqual({ pattern: '^(a|b)+$' });
+    expect(sent.properties.when).toEqual({});
+    expect(sent.properties.n).toEqual({});
+    expect(sent.properties.list).toEqual({});
+    expect(sent.properties.map).toEqual({ properties: { x: { type: 'string' } } });
+    // Only widened: every id the full node accepts is still accepted.
+    for (const id of ['', 'a', 'abcdefgh', 'abcdefghi', 'A']) if (stringAccepts(schema.properties.id, id)) expect(stringAccepts(sent.properties.id!, id), id).toBe(true);
+  });
 });

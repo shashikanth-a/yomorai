@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  callBudgetMs,
   compilableSchema,
   completeJson,
   foldLength,
@@ -29,7 +30,9 @@ import {
   RepoConfig,
   samplingParametersFor,
   VisualModelOutput,
+  YomoraiError,
 } from '@yomorai/schemas';
+import type { ModelResponse as ModelResponseLike } from '@yomorai/core';
 import { createRedactor } from '@yomorai/security';
 import { z } from 'zod';
 import { redPixels, reviewWithToken, TOKEN } from './image-redaction-harness.ts';
@@ -199,6 +202,87 @@ describe('OpenAI-compatible adapter', () => {
     expect(retryAfterMs('soon')).toBeNull();
   });
 
+  it('[MODEL-016] one deadline bounds a call: slow attempts and Retry-After waits together never pass the request timeout', async () => {
+    let t = 0;
+    const waits: number[] = [];
+    let calls = 0;
+    const p = openAiCompatibleProvider({
+      provider: 'workers-ai',
+      model: 'm',
+      baseUrl: 'https://api.example.com/ai/v1',
+      apiKey: 'k-0123456789',
+      now: () => t,
+      // Each attempt takes 20 s and is rate limited with a 10 s Retry-After.
+      fetch: (async () => {
+        calls++;
+        t += 20_000;
+        return new Response('', { status: 429, headers: { 'retry-after': '10' } });
+      }) as unknown as typeof fetch,
+      sleep: async (ms) => {
+        waits.push(ms);
+        t += ms;
+      },
+    });
+    const error = (await p.complete({ system: 's', messages: [], json: true, maxOutputTokens: 10, timeoutMs: 60_000 }).catch((e: unknown) => e)) as Error;
+    // 20 s, wait 10 s, 20 s: 10 s left, too little for the next 10 s wait, so no third attempt.
+    expect({ calls, waits, t }).toEqual({ calls: 2, waits: [10_000], t: 50_000 });
+    expect(error).toMatchObject({ code: 'provider_unavailable', retryable: true });
+    expect(error.message).toBe('workers-ai is rate limited (HTTP 429) after 2 attempts; the next wait would pass the deadline of the call.');
+  });
+
+  it('[MODEL-016] no retry is made when the wait is longer than what is left of the deadline', async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    const p = openAiCompatibleProvider({
+      provider: 'deepseek',
+      model: 'm',
+      baseUrl: 'https://api.example.com',
+      apiKey: 'k-0123456789',
+      fetch: (async () => {
+        calls++;
+        return new Response('', { status: 429, headers: { 'retry-after': '30' } });
+      }) as unknown as typeof fetch,
+      sleep: async (ms) => void waits.push(ms),
+    });
+    const error = await p.complete({ system: 's', messages: [], json: true, maxOutputTokens: 10, timeoutMs: 20_000 }).catch((e: unknown) => e);
+    expect({ calls, waits }).toEqual({ calls: 1, waits: [] });
+    expect(error).toMatchObject({ code: 'provider_unavailable', message: expect.stringContaining('deadline') });
+  });
+
+  it('[MODEL-016] an abort during a rate-limit wait ends the call at once', async () => {
+    let calls = 0;
+    const p = openAiCompatibleProvider({
+      provider: 'deepseek',
+      model: 'm',
+      baseUrl: 'https://api.example.com',
+      apiKey: 'k-0123456789',
+      fetch: (async () => {
+        calls++;
+        return new Response('', { status: 429, headers: { 'retry-after': '25' } });
+      }) as unknown as typeof fetch,
+      // The real timer wait.
+    });
+    const controller = new AbortController();
+    const started = Date.now();
+    setTimeout(() => controller.abort(), 20);
+    const error = await p.complete({ system: 's', messages: [], json: true, maxOutputTokens: 10, signal: controller.signal }).catch((e: unknown) => e);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(calls).toBe(1);
+    expect(error).toMatchObject({ code: 'provider_unavailable', message: 'deepseek request failed: AbortError' });
+    // A sleep that ignores the signal is cut short all the same.
+    const stubborn = openAiCompatibleProvider({
+      provider: 'deepseek',
+      model: 'm',
+      baseUrl: 'https://api.example.com',
+      apiKey: 'k-0123456789',
+      fetch: (async () => new Response('', { status: 429, headers: { 'retry-after': '25' } })) as unknown as typeof fetch,
+      sleep: () => new Promise<void>(() => {}),
+    });
+    const again = new AbortController();
+    setTimeout(() => again.abort(), 20);
+    await expect(stubborn.complete({ system: 's', messages: [], json: true, maxOutputTokens: 10, signal: again.signal })).rejects.toMatchObject({ code: 'provider_unavailable' });
+  });
+
   it('[MODEL-004] an error never echoes the request or the key', async () => {
     const api = fakeApi({ completion: (b) => ({ status: 400, text: JSON.stringify({ error: { message: 'bad request', echoed: b } }) }) });
     const err = await provider(api)
@@ -332,6 +416,92 @@ describe('model I/O hardening against the chat-completions protocol', () => {
     expect(r.io.model).toBe('m');
     // Without a fallback, the failure stands; nothing is substituted silently.
     await expect(call(provider(fakeApi({ completion: () => ({ status: 503 }) }), 'primary-m'))).rejects.toMatchObject({ code: 'provider_unavailable' });
+  });
+
+  it('[MODEL-016] a structured call is bounded by its time budget, timeout × (1 + retries) per model, whatever mix of retries and repairs it makes', async () => {
+    let t = 0;
+    const timeouts: number[] = [];
+    // A provider that honours the request timeout: each answer takes 6 s, or fails at the timeout when that is shorter.
+    const slow = (name: string, answers: (() => ModelResponseLike | Error)[]) => ({
+      provider: 'deepseek',
+      model: name,
+      probe: async () => ({ reachable: true, modelFound: true, imageInput: false, jsonOutput: true, detail: '' }),
+      complete: async (request: { timeoutMs?: number }) => {
+        timeouts.push(request.timeoutMs!);
+        if (request.timeoutMs! < 6_000) {
+          t += request.timeoutMs!;
+          throw new YomoraiError('provider_unavailable', 'deepseek request failed: TimeoutError', { retryable: true });
+        }
+        t += 6_000;
+        const a = (answers.shift() ?? answers.at(-1) ?? (() => new Error('none')))();
+        if (a instanceof Error) throw a;
+        return a;
+      },
+    });
+    const answer = (text: string, finishReason: 'stop' | 'length' = 'stop'): ModelResponseLike => ({
+      text,
+      model: 'm',
+      usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, reasoningTokens: 0 },
+      finishReason,
+      cached: false,
+    });
+    const unavailable = () => new YomoraiError('provider_unavailable', 'deepseek is unavailable (HTTP 503).', { retryable: true });
+    const p = profile({ timeoutMs: 10_000, retries: 1 });
+    const run = (fallback?: { provider: ReturnType<typeof slow>; profile: ReturnType<typeof profile> }) =>
+      completeJson({
+        task: 'classify findings',
+        promptVersion: 'classify-v1',
+        // Unavailable, then cut off, then invalid, then invalid: each allowed by the counts alone (five attempts, 30 s).
+        target: { provider: slow('primary-m', [unavailable, () => answer('{"answer"', 'length'), () => answer('nope'), () => answer('nope')]), profile: p },
+        ...(fallback ? { fallback } : {}),
+        request: { system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }], json: true, maxOutputTokens: 100 },
+        schema: Answer,
+        redactor: createRedactor([]),
+        retention: 'metadata_only',
+        now: () => t,
+      });
+    const error = await run().catch((e: unknown) => e);
+    // 6 + 6 + 6 s, each attempt given what is left (at most the 10 s timeout); then 2 s left: the last attempt gets
+    // those 2 s, fails at its timeout, and nothing follows.
+    expect(timeouts).toEqual([10_000, 10_000, 8_000, 2_000]);
+    expect(t).toBe(callBudgetMs(p));
+    expect(error).toMatchObject({ code: 'provider_unavailable' });
+    // The fallback starts a budget of its own, so the whole call is bounded by the two budgets together.
+    t = 0;
+    timeouts.length = 0;
+    const fp = profile({ callSite: 'fallback', timeoutMs: 8_000, retries: 0 });
+    const r = await run({ provider: slow('backup-m', [() => answer(okJson)]), profile: fp });
+    expect(r.value).toEqual({ answer: 'yes' });
+    expect(timeouts).toEqual([10_000, 10_000, 8_000, 2_000, 8_000]);
+    expect(t).toBeLessThanOrEqual(callBudgetMs(p) + callBudgetMs(fp));
+  });
+
+  it('[MODEL-016] a structured call the caller aborted is not tried again nor handed to the fallback', async () => {
+    const controller = new AbortController();
+    let primaryCalls = 0;
+    let backupCalls = 0;
+    const failing = (count: () => void) => ({
+      provider: 'deepseek',
+      model: 'm',
+      probe: async () => ({ reachable: true, modelFound: true, imageInput: false, jsonOutput: true, detail: '' }),
+      complete: async () => {
+        count();
+        controller.abort();
+        throw new YomoraiError('provider_unavailable', 'deepseek request failed: AbortError', { retryable: true });
+      },
+    });
+    const error = await completeJson({
+      task: 'classify findings',
+      promptVersion: 'classify-v1',
+      target: { provider: failing(() => primaryCalls++), profile: profile({ retries: 3 }) },
+      fallback: { provider: failing(() => backupCalls++), profile: profile({ callSite: 'fallback' }) },
+      request: { system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }], json: true, maxOutputTokens: 100, signal: controller.signal },
+      schema: Answer,
+      redactor: createRedactor([]),
+      retention: 'metadata_only',
+    }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'provider_unavailable' });
+    expect([primaryCalls, backupCalls]).toEqual([1, 0]);
   });
 
   it('[MODEL-013] through the gateway, requests opt into caching with the time to live, skip it under retention none, and a hit is recorded', async () => {
@@ -477,6 +647,8 @@ describe('reply schemas sent as json_schema', () => {
       '#/properties/tags uniqueItems',
       '#/properties/tags/items format "starts_with"',
       '#/properties/map propertyNames with a pattern and minLength/maxLength',
+      // The name schema has no type, and its string keywords are refused there too.
+      '#/properties/map/propertyNames pattern with minLength/maxLength',
     ]);
     const out = compilableSchema(schema);
     expect(grammarProblems(out)).toEqual([]);
