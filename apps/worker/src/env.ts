@@ -18,6 +18,8 @@ export interface Env {
   /** One object per scenario batch of a review, so each batch has an isolate of its own (LIFE-013). */
   BATCH_RUNNER?: DurableObjectNamespace<BatchRunner>;
   REVIEW_WORKFLOW: Workflow;
+  /** DEPLOYOPS-013: a one-step Workflow `/healthz/placement` starts to see where Workflow steps run. */
+  PLACEMENT_PROBE?: Workflow;
 
   /* variables */
   DASHBOARD_URL?: string;
@@ -35,6 +37,11 @@ export interface Env {
   /** LIFE-017, LIFE-018: `full` (default), `metadata` (no prompt, completion, page or pull-request text) or `none` (no export). */
   YOMORAI_TRACE_CONTENT?: string;
   YOMORAI_PROFILE_KEY_VERSION?: string;
+  /**
+   * DEPLOYOPS-014: location hint (`apac`, `weur`, `enam`, ...) for the Durable Objects and Workflow instances this
+   * deployment creates. Empty: the region D1 reports serving from.
+   */
+  YOMORAI_LOCATION_HINT?: string;
   /** MODEL-015: the account plan whose default models apply to repositories that configure none (free or paid). */
   YOMORAI_PLAN?: string;
   /** BROWSER-012, BROWSER-016: remote browsers one repository may hold at once (default 12, within BROWSER_ACCOUNT_LIMIT). */

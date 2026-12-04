@@ -58,6 +58,7 @@ export const BINDING_DESCRIPTIONS: Readonly<Record<string, string>> = {
   LEDGER: 'Durable Object, one per GitHub App installation: the spend ledger.',
   BATCH_RUNNER: 'Durable Object, one per scenario batch: runs browser work outside the review workflow.',
   REVIEW_WORKFLOW: 'Workflow, one instance per review.',
+  PLACEMENT_PROBE: 'Workflow, one step: the operator placement check (/healthz/placement) starts it to see where Workflow steps run.',
   BROWSER: 'Browser Run: the browsers that open production and the preview.',
   AI: 'Workers AI: the default models when a repository configures none.',
   ASSETS: 'The dashboard.',

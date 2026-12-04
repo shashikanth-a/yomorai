@@ -21,20 +21,23 @@ import { createSessions } from './session.ts';
 import { pruneNotReviewedRecords } from './checks.ts';
 import { pruneDeliveryRecords, type RepoAgentPort } from './webhook.ts';
 import { ReviewWorkflow } from './workflow.ts';
+import { locationHintOf, placedStub, placedWorkflow, placementCheck, probeHere, stubOptions, type AgentPlacement, type ProbeInstanceStatus, type ProbeReport } from './placement.ts';
+import { PlacementProbeWorkflow, probeDepsOf, probeInstanceOptions } from './placement-probe.ts';
 
 /**
  * The Worker: the HTTP API and webhook intake (`createApi` over a Cloudflare
  * `ApiHost`), the dashboard's static assets, and the nightly retention run.
  * The Durable Object and Workflow classes are exported for the runtime.
  */
-export { BatchRunner, LedgerObject, PerfRunner, RepoAgent, ReviewWorkflow };
+export { BatchRunner, LedgerObject, PerfRunner, PlacementProbeWorkflow, RepoAgent, ReviewWorkflow };
 
 type AgentStub = Awaited<ReturnType<typeof getAgentByName<Env, RepoAgent>>>;
 
 /** The repository's agent as a port. Each call resolves the stub, which is cheap and never stale. */
 function agentPort(env: Env, repository: string): RepoAgentPort {
   let stub: Promise<AgentStub> | null = null;
-  const agent = () => (stub ??= getAgentByName<Env, RepoAgent>(env.REPO_AGENT, agentName(repository)));
+  // DEPLOYOPS-014: a repository's agent is created near D1 (the hint is ignored for an agent that exists).
+  const agent = () => (stub ??= stubOptions(env).then((options) => getAgentByName<Env, RepoAgent>(env.REPO_AGENT, agentName(repository), options)));
   // RPC results arrive as plain data; the casts only undo the stub's wrapper types.
   const call = async <T>(fn: (a: AgentStub) => unknown): Promise<T> => (await fn(await agent())) as T;
   return {
@@ -57,7 +60,7 @@ function agentPort(env: Env, repository: string): RepoAgentPort {
 
 /** The repository agent as the operator self-test uses it (selftest-review.ts). */
 function selfTestAgent(env: Env, repository: string): SelfTestAgent {
-  const agent = () => getAgentByName<Env, RepoAgent>(env.REPO_AGENT, agentName(repository));
+  const agent = async () => getAgentByName<Env, RepoAgent>(env.REPO_AGENT, agentName(repository), await stubOptions(env));
   const call = async <T>(fn: (a: AgentStub) => unknown): Promise<T> => (await fn(await agent())) as T;
   return {
     configure: (setup) => call((a) => a.configure(setup)),
@@ -105,6 +108,44 @@ async function handleSelfTestRoutes(request: Request, env: Env, path: string): P
   return fail(404, 'Unknown self-test route.');
 }
 
+/**
+ * DEPLOYOPS-013: GET /healthz/placement[?repository=owner/name], behind SELFTEST_TOKEN like /healthz/deep. Where the
+ * Worker, a Workflow step and each Durable Object class run, and their round trips to D1 and R2 (placement.ts).
+ */
+async function handlePlacement(request: Request, env: Env): Promise<Response> {
+  const repository = new URL(request.url).searchParams.get('repository');
+  const probeWorkflow = env.PLACEMENT_PROBE ? placedWorkflow(env.PLACEMENT_PROBE, env) : null;
+  const r = await placementCheck(
+    {
+      hint: () => locationHintOf(env),
+      here: () => probeHere(probeDepsOf(env)),
+      // A new object each time, so it shows where the hint places new objects; it stores nothing.
+      batchRunner: async () => {
+        if (!env.BATCH_RUNNER) throw new Error('this deployment has no BATCH_RUNNER binding');
+        const runner = (await placedStub(env, env.BATCH_RUNNER, 'placement-probe:' + crypto.randomUUID())) as unknown as { placementProbe(): Promise<ProbeReport> };
+        return runner.placementProbe();
+      },
+      startWorkflow: async () => {
+        if (!probeWorkflow) throw new Error('this deployment has no PLACEMENT_PROBE Workflow binding');
+        return ((await probeWorkflow.create(probeInstanceOptions())) as { id: string }).id;
+      },
+      workflowStatus: async (id) => {
+        if (!env.PLACEMENT_PROBE) throw new Error('this deployment has no PLACEMENT_PROBE Workflow binding');
+        return (await (await env.PLACEMENT_PROBE.get(id)).status()) as ProbeInstanceStatus;
+      },
+      repositoryKnown: async (name) => (await storeOf(env).listReviews({ repository: name, limit: 1 })).items.length > 0,
+      agent: async (name) => {
+        const agent = (await getAgentByName<Env, RepoAgent>(env.REPO_AGENT, agentName(name), await stubOptions(env))) as unknown as { placementProbe(): Promise<AgentPlacement> };
+        return agent.placementProbe();
+      },
+      now: () => Date.now(),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    },
+    repository,
+  );
+  return Response.json(r.body, { status: r.status, headers: { 'cache-control': 'no-store' } });
+}
+
 function partsOf(env: Env): Omit<WorkerHostParts, 'dashboardUrl'> {
   const logger = loggerOf(env, { component: 'api' });
   const settings = settingsOf(env);
@@ -127,16 +168,17 @@ function partsOf(env: Env): Omit<WorkerHostParts, 'dashboardUrl'> {
       logger,
     }),
     agent: (repository) => agentPort(env, repository),
-    ledgerUsage: async (installationId, scopes) => env.LEDGER.get(env.LEDGER.idFromName(installationId)).usage(scopes) as Promise<Awaited<ReturnType<WorkerHostParts['ledgerUsage']>>>,
+    ledgerUsage: async (installationId, scopes) => (await placedStub(env, env.LEDGER, installationId)).usage(scopes) as Promise<Awaited<ReturnType<WorkerHostParts['ledgerUsage']>>>,
     githubFor: (installationId) => githubOf(env, installationId),
     has: { browser: Boolean(env.BROWSER), ai: Boolean(env.AI), performance: Boolean(env.PERF_RUNNER_TOKEN && (env.PERF_RUNNER_URL || env.PERF_RUNNER)) },
-    modelCalls: modelCallsOf(env, settings),
+    // The whole environment (model keys are read from it), with the options ledgers are first created with.
+    modelCalls: modelCallsOf({ ...env, ledgerOptions: () => stubOptions(env) }, settings),
     // The caller was authorized by the API; the socket then receives this repository's review and stage events.
     // https://developers.cloudflare.com/agents/api-reference/routing/
     upgradeEvents: async (request, review) => {
       const url = new URL(request.url);
       url.pathname = '/agents/repo-agent/' + encodeURIComponent(agentName(review.target.repository));
-      return (await routeAgentRequest(new Request(url, request), env)) ?? new Response(null, { status: 404 });
+      return (await routeAgentRequest(new Request(url, request), env, await stubOptions(env))) ?? new Response(null, { status: 404 });
     },
   };
 }
@@ -182,12 +224,19 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/healthz/page') return selfTestPage();
-    if (url.pathname === '/healthz/deep' || url.pathname === '/healthz/models' || url.pathname === '/healthz/review' || url.pathname.startsWith('/healthz/review/')) {
+    if (
+      url.pathname === '/healthz/deep' ||
+      url.pathname === '/healthz/placement' ||
+      url.pathname === '/healthz/models' ||
+      url.pathname === '/healthz/review' ||
+      url.pathname.startsWith('/healthz/review/')
+    ) {
       // The token first: an unauthenticated request reads nothing from the database.
       const refused = selfTestRefusal(request, env);
       if (refused) return refused;
       // DEPLOYOPS-010: then the stored App credentials, so the loggers and stores built below redact them.
       const derived = await appEnvOrBase(env);
+      if (url.pathname === '/healthz/placement') return request.method === 'GET' ? handlePlacement(request, derived) : new Response(null, { status: 405, headers: { allow: 'GET' } });
       return url.pathname === '/healthz/deep' ? handleSelfTest(request, derived) : handleSelfTestRoutes(request, derived, url.pathname);
     }
     if (isSetupPath(url.pathname)) return handleSetup(request, setupDepsOf(env));

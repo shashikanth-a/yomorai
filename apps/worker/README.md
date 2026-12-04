@@ -14,6 +14,7 @@ The Cloudflare deployment of Yomorai: one Worker that receives GitHub webhooks, 
 | `src/host.ts`, `src/session.ts` | The API's host on Cloudflare, and dashboard sign-in through GitHub. |
 | `src/perf-container.ts` | `PerfRunner`, the Durable Object that runs the Lighthouse container. |
 | `src/selftest.ts`, `src/selftest-review.ts`, `src/selftest-models.ts` | The operator self-test behind `SELFTEST_TOKEN`: `GET /healthz/deep`, `POST /healthz/review` and `GET /healthz/review/<id>` (a full review of two given origins without GitHub), and `POST /healthz/models` (live model parameter check). See [self-hosting](../../docs/self-hosting.md#operator-self-test). |
+| `src/placement.ts`, `src/placement-probe.ts` | Location hints for the Durable Objects and Workflow instances the deployment creates, and the operator placement check `GET /healthz/placement` with its one-step `PlacementProbeWorkflow`. See [self-hosting](../../docs/self-hosting.md#placement). |
 
 ## Bindings
 
@@ -30,6 +31,7 @@ Declared in `wrangler.jsonc`.
 | `PERF_RUNNER` | Durable Object with a container (`PerfRunner`) | The Lighthouse runner built from `apps/perf-runner/Dockerfile`. |
 | `BATCH_RUNNER` | Durable Object (`BatchRunner`, SQLite, stores nothing) | One per scenario batch of a review, so each batch's screenshots and DOM snapshots are not held in the review Workflow's isolate. An existing deployment adds it with a new migration tag. |
 | `REVIEW_WORKFLOW` | Workflow (`ReviewWorkflow`) | One instance per review. |
+| `PLACEMENT_PROBE` | Workflow (`PlacementProbeWorkflow`) | One step that reports where Workflow steps run; started only by `GET /healthz/placement`. |
 | `ASSETS` | Static assets | The built dashboard (`apps/web/dist`). Build it before deploying. |
 | cron `17 3 * * *` | Trigger | Daily retention run: evidence past its retention period is deleted and the deletion is audited. |
 
@@ -52,6 +54,7 @@ Set in `wrangler.jsonc` under `vars`. None of them is secret.
 | `LANGFUSE_SAMPLE_RATE` | Share of reviews whose trace and scores are exported, 0 to 1. Empty: 1. Decided per review, for Langfuse and OTLP alike ([observability](../../docs/observability.md#limits-sampling-and-content)). |
 | `YOMORAI_TRACE_CONTENT` | `full` (empty), `metadata` (no prompt, completion, page or pull-request text) or `none` (nothing is exported). |
 | `YOMORAI_PROFILE_KEY_VERSION` | Label stored with each encrypted authentication profile. Change it when you rotate the key. |
+| `YOMORAI_LOCATION_HINT` | Location hint (`wnam`, `enam`, `weur`, `eeur`, `apac`, `oc`, `apac-ne`, `apac-se`) for the Durable Objects and Workflow instances the deployment creates. Empty: the region D1 reports serving from. Existing objects never move ([placement](../../docs/self-hosting.md#placement)). |
 | `BROWSER_ACCOUNT_LIMIT` | The account's Browser Run concurrency (Workers Paid: 200, Free: 3). Default 3. |
 | `BROWSERS_PER_REPOSITORY` | Remote browsers one repository may hold at once, never above `BROWSER_ACCOUNT_LIMIT`. Default 12 (measured on Workers Paid; with the Free plan's limit of 3, 3). A review fans its scenario batches out up to this many at once, down to one scenario per browser (BROWSER-016); on Workers Paid 12 lets the second wave of a typical review (12 interaction scenarios) run all at once. Browser time is billed per browser-hour, and Browser Run bills concurrent browsers above 10 (monthly average) separately. |
 | `BROWSER_LAUNCH_INTERVAL_MS` | Least time between two new browser launches of one repository, so a wide fan-out stays under Browser Run's 3 new browsers per second. Default 400. Warm sessions are reconnected without a launch. |
@@ -78,7 +81,7 @@ Set each with `wrangler secret put <NAME>`. None belongs in `wrangler.jsonc` or 
 | `PERF_RUNNER_TOKEN` | For performance analysis | At least 16 characters. The bearer token the performance runner requires; the Worker passes it to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. |
 | `SETUP_TOKEN` | One-click deploy only | Exactly 64 lower-case hex characters (`openssl rand -hex 32`). Opens the setup page (`/setup`) that creates the GitHub App while none is configured. Remove it after the setup. |
 | `YOMORAI_CREDENTIALS_KEY` | One-click deploy only | 64 hex characters (32 bytes). Encrypts the GitHub App credentials the setup page stores in D1 (AES-256-GCM). Without the same key they cannot be read. |
-| `SELFTEST_TOKEN` | Optional | Enables the operator self-test routes (`/healthz/deep`, `/healthz/review`, `/healthz/models`). Unset: they answer 404. |
+| `SELFTEST_TOKEN` | Optional | Enables the operator self-test routes (`/healthz/deep`, `/healthz/placement`, `/healthz/review`, `/healthz/models`). Unset: they answer 404. |
 
 With no trace destination set, no trace data leaves the deployment.
 

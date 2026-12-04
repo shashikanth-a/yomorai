@@ -6,6 +6,13 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- On Cloudflare, a review's Workflow instance and batch runners, and any repository agent or installation ledger
+  created from now on, are created with a location hint: `YOMORAI_LOCATION_HINT`, or else the region D1 reports
+  serving from. A live review's steps took 230 to 270 ms per D1, R2 and Durable Object call against 0.1 ms of SQL,
+  because nothing placed them near the data; Smart Placement moves only the fetch handler. Existing agents and ledgers
+  keep their location and their state (DEPLOYOPS-014). `GET /healthz/placement`, behind `SELFTEST_TOKEN`, reports where
+  the Worker, a Workflow step and each Durable Object class run and their round trips to D1 and R2 (DEPLOYOPS-013).
+  The deployment gains a one-step Workflow, `yomorai-placement-probe`.
 - Free plan intent no longer fails on about half of its calls. Its reasoning model, `@cf/qwen/qwen3.8-27b`, writes
   longer replies than the paid plan's `glm-5.3`, on which the intent limit (1,216 tokens) was measured: measured live,
   16 of its 32 intent replies were longer, so they were cut off, and those whose reasoning alone used the limit came

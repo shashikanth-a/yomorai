@@ -9,6 +9,8 @@ import type { Env } from './env.ts';
 import { sqlKv } from './kv.ts';
 import { clock, loggerOf, storeOf } from './platform.ts';
 import { RepoCore, type RepoSetup, type StartOptions } from './repo-core.ts';
+import { placedStub, placedWorkflow, probeHere, type AgentPlacement, type ProbeReport } from './placement.ts';
+import { probeDepsOf, probeInstanceOptions } from './placement-probe.ts';
 
 export { BROWSER_KEEP_ALIVE_MS } from './browser-sessions.ts';
 
@@ -45,6 +47,18 @@ type Core = InstanceType<typeof RepoCore>;
  */
 export class RepoAgent extends Agent<Env> {
   private built: Core | null = null;
+
+  /**
+   * DEPLOYOPS-014: the Workflow instances this agent starts (reviews, and the placement probe) are created with the
+   * deployment's location hint, near D1, wherever this object itself runs.
+   */
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, {
+      ...env,
+      REVIEW_WORKFLOW: placedWorkflow(env.REVIEW_WORKFLOW, env),
+      ...(env.PLACEMENT_PROBE ? { PLACEMENT_PROBE: placedWorkflow(env.PLACEMENT_PROBE, env) } : {}),
+    });
+  }
 
   private slotsBuilt: BrowserSlots | null = null;
 
@@ -119,7 +133,7 @@ export class RepoAgent extends Agent<Env> {
       close: (sessionId) => closeBrowserRunSession(env.BROWSER, connect as never, sessionId),
       store: storeOf(env),
       settle: async (installationId, opId, usd) => {
-        const ledger = env.LEDGER.get(env.LEDGER.idFromName(installationId)) as unknown as { settle(opId: string, usd: number): Promise<void> };
+        const ledger = (await placedStub(env, env.LEDGER, installationId)) as unknown as { settle(opId: string, usd: number): Promise<void> };
         await ledger.settle(opId, usd);
       },
       now: () => clock.now(),
@@ -162,6 +176,36 @@ export class RepoAgent extends Agent<Env> {
     if (swept.sessions.length === 0 && swept.tickets.length === 0) return;
     const deps = this.closeDeps();
     this.ctx.waitUntil(Promise.all([closeSessions(deps, swept.sessions), settleUnusedTickets(deps, swept.tickets)]).catch((e: unknown) => this.browsersNotClosed(null, e)));
+  }
+
+  /**
+   * DEPLOYOPS-013: where this object runs, where its installation's ledger runs, and a probe Workflow started the way
+   * review Workflows are. Reads no review data; the answer carries no ids.
+   */
+  async placementProbe(): Promise<AgentPlacement> {
+    const env = this.env;
+    const agent = await probeHere(probeDepsOf(env));
+    const installationId = this.core.configured()?.installationId ?? null;
+    let ledger: ProbeReport | null = null;
+    let ledgerError: string | null = null;
+    if (installationId) {
+      try {
+        ledger = await ((await placedStub(env, env.LEDGER, installationId)) as unknown as { placementProbe(): Promise<ProbeReport> }).placementProbe();
+      } catch (e) {
+        ledgerError = e instanceof Error ? e.message.slice(0, 200) : 'failed';
+      }
+    } else ledgerError = 'the repository has no installation recorded';
+    let workflow: string | null = null;
+    let workflowError: string | null = null;
+    if (!env.PLACEMENT_PROBE) workflowError = 'this deployment has no PLACEMENT_PROBE Workflow binding';
+    else {
+      try {
+        workflow = ((await env.PLACEMENT_PROBE.create(probeInstanceOptions())) as { id: string }).id;
+      } catch (e) {
+        workflowError = e instanceof Error ? e.message.slice(0, 200) : 'failed';
+      }
+    }
+    return { agent, ledger, ledgerError, workflow, workflowError };
   }
 
   /* RPC: configuration and reads */

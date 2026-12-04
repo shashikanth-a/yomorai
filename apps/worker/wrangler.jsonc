@@ -15,7 +15,8 @@
   // Image comparison is CPU work; the default of 30 s per invocation is too little for long pages (DEPLOYOPS-006).
   "limits": { "cpu_ms": 300000 },
   // The control-plane Worker calls GitHub, D1, R2 and model providers; smart placement runs it near them.
-  // https://developers.cloudflare.com/workers/configuration/placement/
+  // It moves only the fetch handler, never Durable Objects or Workflows: those are placed by YOMORAI_LOCATION_HINT
+  // (DEPLOYOPS-014). https://developers.cloudflare.com/workers/configuration/placement/
   "placement": { "mode": "smart" },
 
   // axe-core's browser bundle is evaluated inside reviewed pages, so it is bundled as text, not as code.
@@ -60,8 +61,12 @@
     { "tag": "v2", "new_sqlite_classes": ["BatchRunner"] }
   ],
 
-  // One instance per review.
-  "workflows": [{ "name": "yomorai-review", "binding": "REVIEW_WORKFLOW", "class_name": "ReviewWorkflow" }],
+  "workflows": [
+    // One instance per review.
+    { "name": "yomorai-review", "binding": "REVIEW_WORKFLOW", "class_name": "ReviewWorkflow" },
+    // One step that reports where Workflow steps run, started by GET /healthz/placement (DEPLOYOPS-013).
+    { "name": "yomorai-placement-probe", "binding": "PLACEMENT_PROBE", "class_name": "PlacementProbeWorkflow" }
+  ],
 
   // Lighthouse cannot run in a Worker; it runs in this container (PERF-005).
   // standard-3 is the smallest instance type that meets Lighthouse's guidance of two dedicated cores.
@@ -94,6 +99,10 @@
     // full | metadata | none (LIFE-017, LIFE-018). Empty: full. metadata sends no prompt, completion, page or PR text.
     "YOMORAI_TRACE_CONTENT": "",
     // Label stored with each encrypted authentication profile; change it when you rotate YOMORAI_PROFILE_KEY.
-    "YOMORAI_PROFILE_KEY_VERSION": "v1"
+    "YOMORAI_PROFILE_KEY_VERSION": "v1",
+    // DEPLOYOPS-014: where new Durable Objects and Workflow instances are created: wnam, enam, weur, eeur, apac, oc
+    // (or apac-ne, apac-se). Use the region of the D1 database (`wrangler d1 info <name>`, running_in_region).
+    // Empty: the region D1 reports serving from, read once per isolate. Existing objects never move.
+    "YOMORAI_LOCATION_HINT": ""
   }
 }

@@ -29,6 +29,7 @@ import {
 } from './review-run.ts';
 import { finishReview, runReviewSteps, stageModelSignal, type StepRuntime } from './review-steps.ts';
 import { browserLimitOf } from './browser-slots.ts';
+import { placedStub } from './placement.ts';
 import { closeReviewBrowsers, preparedConfig, withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } from './engine-ports.ts';
 
 /**
@@ -71,7 +72,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
     const { reviewId, repository, installationId } = event.payload;
     const env = this.env;
     const agent = this.agent as unknown as AgentRpc;
-    const ledger = env.LEDGER.get(env.LEDGER.idFromName(installationId)) as unknown as LedgerRpc;
+    const ledger = (await placedStub(env, env.LEDGER, installationId)) as unknown as LedgerRpc;
     const logger = loggerOf(env, { component: 'review-workflow', reviewId, repository });
     // An operator self-test review (selftest-review.ts) never reads from or publishes to GitHub.
     const selftest = event.payload.selftest ?? null;
@@ -91,7 +92,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
      * connection use that object's isolate and memory, not this instance's, whose steps share one isolate.
      */
     const runBatchIsolated = async (runners: NonNullable<Env['BATCH_RUNNER']>, name: string, scenarios: Scenario[]) => {
-      const runner = runners.get(runners.idFromName(reviewId + ':' + name));
+      const runner = await placedStub(env, runners, reviewId + ':' + name);
       const r = await runner.runBatch({ reviewId, repository, installationId, selftest: Boolean(selftest), inputKey: prepared.ok ? prepared.inputKey : '', name, scenarios });
       if (!r.ok) throw new NonRetryableError(r.message, r.code);
       return { derived: r.derived, ranDerived: r.ranDerived };
