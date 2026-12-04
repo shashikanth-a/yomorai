@@ -176,6 +176,14 @@ export async function sendJson<T>(method: 'POST' | 'PUT' | 'DELETE', path: strin
   return (await (await request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).json()) as T;
 }
 
+/** Typed boundary for a write: its response read through its schema, as `getParsed` reads one. */
+export async function sendParsed<T>(schema: ResponseSchema<T>, method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  const parsed = schema.safeParse(await sendJson<unknown>(method, path, body));
+  if (!parsed.success)
+    throw new ApiFailure(0, { code: 'internal', retryable: false, message: 'The server sent a response for ' + path + ' that the dashboard cannot read.', details: { reason: UNREADABLE } });
+  return parsed.data;
+}
+
 export async function getBlob(path: string, signal?: AbortSignal): Promise<Blob> {
   return (await request(path, { headers: { accept: '*/*' }, ...(signal ? { signal } : {}) })).blob();
 }

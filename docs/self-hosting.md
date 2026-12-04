@@ -222,13 +222,22 @@ the higher Browser Run limits need it).
 | cron `17 3 * * *` | Trigger | Daily retention run |
 
 Variables (`vars`, not secret): `DASHBOARD_URL`, `CORS_ORIGINS`,
-`CLOUDFLARE_ACCOUNT_ID`, `PERF_RUNNER_URL`, `LANGFUSE_BASE_URL`,
+`CLOUDFLARE_ACCOUNT_ID`, `MODEL_ENDPOINTS`, `MODEL_KEY_NAMES`, `PERF_RUNNER_URL`, `LANGFUSE_BASE_URL`,
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `LANGFUSE_SAMPLE_RATE`,
 `YOMORAI_TRACE_CONTENT`, `YOMORAI_PROFILE_KEY_VERSION`. Each is
 explained in [`apps/worker/README.md`](../apps/worker/README.md).
 `LANGFUSE_SAMPLE_RATE` (0 to 1, default 1) sets the share of reviews whose
 trace is exported, and `YOMORAI_TRACE_CONTENT` (`full`, `metadata` or `none`)
 what a trace carries; see [Observability](observability.md#limits-sampling-and-content).
+
+Model keys serve every repository the deployment reviews, so where they may
+go is the operator's decision, not a repository's (MODEL-019,
+[models](models.md#where-keys-go)):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MODEL_ENDPOINTS` | empty | Endpoints (URL prefixes, comma-separated) a model key may be sent to besides its provider's default (`https://api.deepseek.com`, Workers AI for `CLOUDFLARE_ACCOUNT_ID`). Empty: an `openai-compatible` model is refused, naming the endpoint to add. Never extends `CLOUDFLARE_API_TOKEN` (own account and `models.gateway.id` only) or `DEEPSEEK_API_KEY` (DeepSeek only). |
+| `MODEL_KEY_NAMES` | empty | Secret names beyond `DEEPSEEK_API_KEY`, `MODEL_API_KEY` and `CLOUDFLARE_API_TOKEN` that hold model keys, for `apiKeySecret`. No other name resolves as a model key. |
 
 ## 3. Secrets
 
@@ -243,8 +252,8 @@ file. The Worker reads them only from its environment.
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | always | Dashboard sign-in |
 | `SESSION_SECRET` | always | At least 32 random characters; encrypts the dashboard session cookie and signs the [comment's image URLs](#screenshots-in-the-comment). The Worker refuses API requests until it is set. Rotating it ends existing sessions and image URLs. |
 | `YOMORAI_PROFILE_KEY` | for authentication profiles | 64 hex characters (32 bytes); AES-256-GCM key for stored credentials |
-| `DEEPSEEK_API_KEY` | for a `deepseek` model | |
-| `MODEL_API_KEY` (or the name in `apiKeySecret`) | for an `openai-compatible` model | |
+| `DEEPSEEK_API_KEY` | for a `deepseek` model | Sent only to `https://api.deepseek.com` |
+| `MODEL_API_KEY` (or the name in `apiKeySecret`, listed in `MODEL_KEY_NAMES`) | for an `openai-compatible` model | Sent only to an endpoint listed in `MODEL_ENDPOINTS` |
 | `CLOUDFLARE_API_TOKEN` | optional | Workers AI over REST, and required for `cloudflare-pages` / `cloudflare-workers` discovery |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `OTEL_EXPORTER_OTLP_HEADERS` | optional | [Trace export](observability.md) |
 | `PERF_RUNNER_TOKEN` | for performance analysis | At least 16 characters; passed to the container as `RUNNER_TOKEN`. Without it performance is reported as not measured. |

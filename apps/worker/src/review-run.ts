@@ -16,7 +16,18 @@ import {
 } from '@yomorai/core';
 import { runReview, type EngineCoordinator, type EngineDeps, type LedgerPort, type ReviewInput, type ReviewOutcome } from '@yomorai/engine';
 import { publisher } from '@yomorai/reporting';
-import { RepoConfig, YomoraiError, type CommentImageRef, type ErrorCode, type ModelRole, type PullRequestInfo, type Review, type Scenario, type StageName } from '@yomorai/schemas';
+import {
+  deploymentKeyPolicy,
+  RepoConfig,
+  YomoraiError,
+  type CommentImageRef,
+  type ErrorCode,
+  type ModelRole,
+  type PullRequestInfo,
+  type Review,
+  type Scenario,
+  type StageName,
+} from '@yomorai/schemas';
 import { discoverDeployment } from '@yomorai/deployments';
 import { createRedactor } from '@yomorai/security';
 import { putVerified, readVerified } from '@yomorai/storage';
@@ -342,7 +353,11 @@ async function modelFor(
   if (!role) return null;
   try {
     // DASH-014: the same resolution the dashboard's model test uses.
-    return await deploymentModelProvider(role, { secrets: p.secrets, fetch: p.fetch, cloudflareAccountId: p.settings.CLOUDFLARE_ACCOUNT_ID, ai: p.ai }, gateway);
+    return await deploymentModelProvider(
+      role,
+      { secrets: p.secrets, fetch: p.fetch, cloudflareAccountId: p.settings.CLOUDFLARE_ACCOUNT_ID, ai: p.ai, policy: deploymentKeyPolicy(p.settings) },
+      gateway,
+    );
   } catch (error) {
     // The review still runs on deterministic analysis alone; the report says no model took part.
     p.logger.error('model_not_available', {

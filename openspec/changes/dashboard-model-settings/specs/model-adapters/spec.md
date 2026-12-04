@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Model keys go only to model providers
-ID MODEL-019. A model reference (each role, each fallback, the judge) SHALL NOT name a deployment secret that is not a model key as its `apiKeySecret`; SHALL NOT send `CLOUDFLARE_API_TOKEN` to any host but Cloudflare's API; and SHALL NOT use a plain-HTTP endpoint other than localhost or 127.0.0.1, or one carrying credentials. One rule SHALL be applied by configuration validation, where a provider reads its key, and by the model test, with a message naming the field to correct.
+ID MODEL-019. No model reference SHALL name a deployment secret as `apiKeySecret`, send a key over plain HTTP except to loopback, or put credentials in its endpoint. On a deployment it SHALL be an allowlist: only default key names and `MODEL_KEY_NAMES` resolve; the Cloudflare token goes only to its own account's Workers AI API and configured gateway, `DEEPSEEK_API_KEY` only to DeepSeek, other keys only to defaults or `MODEL_ENDPOINTS`. Validation, provider build and model test apply it.
 
 #### Scenario: A deployment secret as a model key
 - **WHEN** a configuration names `GITHUB_APP_PRIVATE_KEY` (or any other deployment secret) as a model's `apiKeySecret`

@@ -78,6 +78,12 @@
     "CORS_ORIGINS": "",
     // Needed only for a `workers-ai` model reached over REST with CLOUDFLARE_API_TOKEN.
     "CLOUDFLARE_ACCOUNT_ID": "",
+    // MODEL-019: endpoints (URL prefixes, comma-separated) model keys may be sent to besides their provider's default,
+    // e.g. "https://openrouter.ai/api/v1". Empty: none, so an openai-compatible model is refused until it is listed.
+    "MODEL_ENDPOINTS": "",
+    // MODEL-019: secret names beyond DEEPSEEK_API_KEY, MODEL_API_KEY and CLOUDFLARE_API_TOKEN that hold model keys,
+    // comma-separated, e.g. "OPENROUTER_API_KEY". Empty: only those three resolve.
+    "MODEL_KEY_NAMES": "",
     // A performance runner hosted elsewhere, instead of the container. Empty: use the container.
     "PERF_RUNNER_URL": "",
     // Trace destinations (LIFE-012). Empty: nothing is exported.

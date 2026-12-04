@@ -57,7 +57,7 @@ import { encryptBlob, profileAad, sha256Hex, toHex } from '@yomorai/security';
 import { blobStatus, evidenceExpiredAt, exportReview, readVerified, reusableEvidence, reviewEvidence, type ReviewDocumentReader } from '@yomorai/storage';
 import { decide } from '@yomorai/testgen';
 import type { ApiHost, Identity, StoredConfig } from './host.ts';
-import { modelSettings, modelTestRefusal, runModelTest } from './models.ts';
+import { endpointAddressRefusal, modelSettings, modelTestRefusal, runModelTest } from './models.ts';
 import { measuredIo, ServerTiming } from './timing.ts';
 
 /**
@@ -158,8 +158,10 @@ const AUDIT_VERIFY_KEY = 'audit:verify';
 const AUDIT_VERIFY_TTL_MS = 10 * 60_000;
 /** AUDIT-005: the most repositories one verification request checks the caller's permission on. */
 const AUDIT_VERIFY_REPOSITORIES = 50;
-/** DASH-014: model tests per repository per minute, across every instance of the API. */
+/** DASH-014: model tests a minute, across every instance of the API: per repository, per actor and per installation. */
 const MODEL_TESTS_PER_MINUTE = 6;
+const MODEL_TESTS_PER_ACTOR_MINUTE = 10;
+const MODEL_TESTS_PER_INSTALLATION_MINUTE = 20;
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
@@ -1207,28 +1209,38 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     const request = await body(c, ModelTestRequest);
     const calls = baseHost.modelCalls;
     if (!calls) throw new HttpError(503, 'provider_unavailable', 'This deployment does not call models from the dashboard; use yomorai doctor.');
-    const refusal = modelTestRefusal(request.model);
+    const stored = await host.loadConfig(a.repository);
+    const gateway = stored?.config.models.gateway;
+    // MODEL-019: the rule every configuration meets, then this deployment's own policy on where its keys go.
+    const refusal = modelTestRefusal(request.model) ?? calls.refusal?.(request.model, gateway) ?? null;
     if (refusal) throw invalid('The model cannot be tested: ' + refusal.message + '.', { issues: [{ path: 'model.' + refusal.field, message: refusal.message }] });
+    const installationId = await host.installationId(a.repository);
+    // Limits per actor, per installation and per repository; a slot is a row in the store, shared by every instance.
     const minute = Math.floor(clock.now() / 60_000);
-    const prefix = 'modeltest:' + a.repository + ':';
-    let slot = false;
-    for (let i = 0; i < MODEL_TESTS_PER_MINUTE && !slot; i++) slot = await store.claimState(prefix + minute + ':' + i, now());
-    if (!slot) {
-      throw new HttpError(429, 'rate_limited', 'At most ' + MODEL_TESTS_PER_MINUTE + ' model tests a minute per repository; try again shortly.', {
-        retryAfterSeconds: 60 - Math.floor((clock.now() / 1000) % 60),
-      });
+    const limits = [
+      { prefix: 'modeltest:actor:' + a.identity.login + ':', limit: MODEL_TESTS_PER_ACTOR_MINUTE, per: 'per person' },
+      { prefix: 'modeltest:installation:' + installationId + ':', limit: MODEL_TESTS_PER_INSTALLATION_MINUTE, per: 'per installation' },
+      { prefix: 'modeltest:' + a.repository + ':', limit: MODEL_TESTS_PER_MINUTE, per: 'per repository' },
+    ];
+    for (const l of limits) {
+      let slot = false;
+      for (let i = 0; i < l.limit && !slot; i++) slot = await store.claimState(l.prefix + minute + ':' + i, now());
+      if (!slot) {
+        throw new HttpError(429, 'rate_limited', 'At most ' + l.limit + ' model tests a minute ' + l.per + '; try again shortly.', {
+          retryAfterSeconds: 60 - Math.floor((clock.now() / 1000) % 60),
+        });
+      }
     }
     // Slots of earlier minutes are not needed again.
-    await background(
-      c,
-      store.pruneState(prefix, iso(clock.now() - 120_000), 50).catch(() => 0),
-    );
-    const stored = await host.loadConfig(a.repository);
+    await background(c, Promise.all(limits.map((l) => store.pruneState(l.prefix, iso(clock.now() - 120_000), 50).catch(() => 0))));
+    // DASH-014: no request to an address inside the host's network (SSRF), unless the host is a local run that allows it.
+    const unreachable = await endpointAddressRefusal(request.model, calls);
+    if (unreachable) throw invalid('The model cannot be tested: ' + unreachable + '.', { issues: [{ path: 'model.endpoint', message: unreachable }] });
     const result = await runModelTest(
       {
         calls,
         repository: a.repository,
-        installationId: await host.installationId(a.repository),
+        installationId,
         config: stored?.config ?? null,
         defaultBudgets: BudgetConfig.parse({}),
         testId: host.ids.next('mt'),

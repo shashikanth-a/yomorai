@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import type { AuditVerifyResponse, ModelSettingsResponse, SpendView } from '@yomorai/schemas/light';
+import type { AuditVerifyResponse, ModelSettingsResponse, ModelTestRequest, ModelTestResponse, SpendView } from '@yomorai/schemas/light';
 import type {
   ApiTokenView,
   AuditRecord,
@@ -20,7 +20,7 @@ import type {
   TestCandidate,
   UsageResponse,
 } from '@yomorai/schemas';
-import { getBlob, getJson, getParsed, isApiFailure, onDemand, repoPath } from './client.ts';
+import { getBlob, getJson, getParsed, isApiFailure, onDemand, repoPath, sendParsed } from './client.ts';
 
 const enc = encodeURIComponent;
 
@@ -102,6 +102,8 @@ export const useRepoSettings = (r: string): UseQueryResult<RepoSettings> =>
   useQuery({ queryKey: keys.repoSettings(r), queryFn: ({ signal }) => getJson<RepoSettings>(repoPath(r) + '/settings', signal) });
 /** DASH-013: the models in effect and the catalogue, read through their schema. */
 export const fetchModelSettings = async (r: string, signal?: AbortSignal): Promise<ModelSettingsResponse> => getParsed((await schemas()).ModelSettingsResponse, repoPath(r) + '/models', signal);
+/** DASH-014: a model test, its answer read through its schema (typed boundary). */
+export const testModel = async (r: string, body: ModelTestRequest): Promise<ModelTestResponse> => sendParsed((await schemas()).ModelTestResponse, 'POST', repoPath(r) + '/models/test', body);
 export const useModelSettings = (r: string): UseQueryResult<ModelSettingsResponse> => useQuery({ queryKey: keys.models(r), queryFn: ({ signal }) => fetchModelSettings(r, signal) });
 export const useMemory = (r: string): UseQueryResult<MemoryResponse> => useQuery({ queryKey: keys.memory(r), queryFn: ({ signal }) => getJson<MemoryResponse>(repoPath(r) + '/memory', signal) });
 

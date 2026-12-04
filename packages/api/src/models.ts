@@ -175,6 +175,18 @@ export function modelSettings(config: RepoConfig | null, plan: AccountPlan | nul
 export interface ModelCalls {
   /** A provider for the reference with this deployment's own keys. Throws `invalid_config` when the key is not set. */
   provider(ref: ModelRefView, gateway: RepoConfig['models']['gateway'] | undefined): Promise<ModelProvider>;
+  /**
+   * MODEL-019: what this deployment's own key policy refuses about the reference (`modelKeyIssue` with its
+   * `DeploymentKeyPolicy`), or null. Absent on a local run, whose keys are the user's own.
+   */
+  refusal?(ref: ModelRefView, gateway: RepoConfig['models']['gateway'] | undefined): { field: 'apiKeySecret' | 'endpoint'; message: string } | null;
+  /**
+   * DASH-014: a test may call an endpoint on a private, loopback, link-local or unique-local address. Only a local
+   * run listening on this machine alone sets it (a model served on localhost); default false.
+   */
+  privateEndpoints?: boolean;
+  /** DASH-014: the addresses a host name resolves to, where the host can resolve names (Node); absent on Workers. */
+  resolveHost?(hostname: string): Promise<string[]>;
   /** BUDGET-002: the installation's ledger. */
   reserve(
     installationId: string,
@@ -190,6 +202,95 @@ export interface ModelCalls {
 export function modelTestRefusal(ref: ModelRefView): { field: 'apiKeySecret' | 'endpoint'; message: string } | null {
   if (ref.provider === 'openai-compatible' && !ref.endpoint) return { field: 'endpoint', message: 'an openai-compatible model needs an endpoint' };
   return modelKeyIssue(ref);
+}
+
+/* ------------------------------------------------------- endpoint addresses */
+
+const v4 = (ip: string): number[] | null => {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m) return null;
+  const parts = m.slice(1).map(Number);
+  return parts.every((n) => n <= 255) ? parts : null;
+};
+
+/** The eight groups of an IPv6 address (an IPv4 tail allowed), or null. */
+const v6 = (ip: string): number[] | null => {
+  let text = ip;
+  const tail = /(\d{1,3}(?:\.\d{1,3}){3})$/.exec(text);
+  if (tail) {
+    const f = v4(tail[1]!);
+    if (!f) return null;
+    text = text.slice(0, -tail[1]!.length) + ((f[0]! << 8) | f[1]!).toString(16) + ':' + ((f[2]! << 8) | f[3]!).toString(16);
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const rest = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const groups = halves.length === 2 ? [...head, ...Array<string>(Math.max(0, 8 - head.length - rest.length)).fill('0'), ...rest] : head;
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.map((g) => parseInt(g, 16));
+};
+
+const v4NonPublic = ([a, b]: number[]): boolean =>
+  a === 0 ||
+  a === 10 ||
+  a === 127 ||
+  (a === 100 && b! >= 64 && b! <= 127) ||
+  (a === 169 && b === 254) ||
+  (a === 172 && b! >= 16 && b! <= 31) ||
+  (a === 192 && b === 168) ||
+  (a === 198 && (b === 18 || b === 19)) ||
+  a! >= 224;
+
+/**
+ * DASH-014: whether an address (IPv4 or IPv6 text, brackets allowed) is not a public one: unspecified, loopback,
+ * private (RFC 1918), shared (100.64/10), link-local, unique-local, site-local, multicast or reserved, or an IPv4
+ * address of these inside an IPv6 one (mapped, compatible, NAT64). Text that is not an address answers false.
+ */
+export function nonPublicAddress(address: string): boolean {
+  const ip = address
+    .replace(/^\[|\]$/g, '')
+    .replace(/%.*$/, '')
+    .toLowerCase();
+  const four = v4(ip);
+  if (four) return v4NonPublic(four);
+  const g = ip.includes(':') ? v6(ip) : null;
+  if (!g) return false;
+  const embedded = [g[6]! >> 8, g[6]! & 255, g[7]! >> 8, g[7]! & 255];
+  if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0 || g[5] === 0xffff)) {
+    // ::, ::1, and IPv4-compatible or IPv4-mapped addresses.
+    return (g[5] === 0 && g[6] === 0 && g[7]! <= 1) || v4NonPublic(embedded);
+  }
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return v4NonPublic(embedded);
+  // fc00::/7 unique-local, fe80::/10 link-local, fec0::/10 site-local, ff00::/8 multicast.
+  return (g[0]! & 0xfe00) === 0xfc00 || (g[0]! & 0xffc0) === 0xfe80 || (g[0]! & 0xffc0) === 0xfec0 || (g[0]! & 0xff00) === 0xff00;
+}
+
+const LOCAL_NAMES = /(^|\.)(localhost|local|internal|localdomain|home\.arpa)\.?$/i;
+
+/**
+ * DASH-014: refuse a test whose endpoint is, or resolves to, an address that is not public, unless the host
+ * allows private endpoints. The literal check runs on every host; names are resolved where the host can. A name
+ * that does not resolve is left to the call, which then fails as unreachable.
+ */
+export async function endpointAddressRefusal(ref: ModelRefView, calls: Pick<ModelCalls, 'privateEndpoints' | 'resolveHost'>): Promise<string | null> {
+  if (!ref.endpoint || calls.privateEndpoints) return null;
+  let host: string;
+  try {
+    host = new URL(ref.endpoint).hostname;
+  } catch {
+    return null;
+  }
+  const refusal = 'the endpoint is on a private, loopback or link-local address, which this deployment does not call';
+  if (LOCAL_NAMES.test(host) || nonPublicAddress(host)) return refusal;
+  if (!calls.resolveHost || v4(host) || host.startsWith('[')) return null;
+  let addresses: string[];
+  try {
+    addresses = await calls.resolveHost(host);
+  } catch {
+    return null;
+  }
+  return addresses.some(nonPublicAddress) ? refusal : null;
 }
 
 /** A 1 × 1 red PNG. */
@@ -234,15 +335,18 @@ export async function runModelTest(d: ModelTestDeps, request: ModelTestRequest):
   const ref = request.model;
   const budgets = d.config?.budgets ?? d.defaultBudgets;
   const base = budgets.prices;
-  const override: PriceTable | null = request.price
-    ? {
-        date: base?.date ?? PRICE_TABLE.date,
-        browserHourUsd: base?.browserHourUsd ?? usd(PRICE_TABLE.browserHourMicros),
-        perfRunnerHourUsd: base?.perfRunnerHourUsd ?? usd(PRICE_TABLE.perfRunnerHourMicros),
-        storageGbMonthUsd: base?.storageGbMonthUsd ?? usd(PRICE_TABLE.storageGbMonthMicros),
-        models: { ...(base?.models ?? {}), [ref.model]: request.price },
-      }
-    : (base ?? null);
+  // A price given with the request only fills in a model the table does not price; it never replaces a price.
+  const priceFromRequest = request.price !== undefined && modelPrice(priceBook(base ?? null), ref.provider, ref.model) === null;
+  const override: PriceTable | null =
+    priceFromRequest && request.price
+      ? {
+          date: base?.date ?? PRICE_TABLE.date,
+          browserHourUsd: base?.browserHourUsd ?? usd(PRICE_TABLE.browserHourMicros),
+          perfRunnerHourUsd: base?.perfRunnerHourUsd ?? usd(PRICE_TABLE.perfRunnerHourMicros),
+          storageGbMonthUsd: base?.storageGbMonthUsd ?? usd(PRICE_TABLE.storageGbMonthMicros),
+          models: { ...(base?.models ?? {}), [ref.model]: request.price },
+        }
+      : (base ?? null);
   const book = priceBook(override);
   const imageSent = request.role === 'visual';
   const result = (errorCode: string | null, extra: Partial<ModelTestResponse> = {}): ModelTestResponse => ({
@@ -345,7 +449,8 @@ export async function runModelTest(d: ModelTestDeps, request: ModelTestRequest):
     status,
     cached: false,
     costMicros,
-    priceTableVersion: book.version,
+    // The ledger says when the price came from the test request rather than from the price table.
+    priceTableVersion: priceFromRequest ? book.version + '+test-request-price' : book.version,
     profile: {
       callSite: 'model_test',
       effort: ask.effort ?? 'none',
@@ -356,7 +461,22 @@ export async function runModelTest(d: ModelTestDeps, request: ModelTestRequest):
       retries: 0,
     },
   };
-  // BUDGET-006: the entry first, then the settlement with exactly its cost.
-  await settleOperation({ store: { appendSpend: d.appendSpend }, ledger: { settle: (op, amount) => d.calls.settle(d.installationId, op, amount) } }, opId, [entry]);
+  // BUDGET-006: the entry first, then the settlement with exactly its cost. If either fails, the reservation is
+  // released rather than held until the month ends.
+  let recorded = false;
+  try {
+    const store: Pick<MetadataStore, 'appendSpend'> = {
+      appendSpend: async (entries) => {
+        const written = await d.appendSpend(entries);
+        recorded = true;
+        return written;
+      },
+    };
+    await settleOperation({ store, ledger: { settle: (op, amount) => d.calls.settle(d.installationId, op, amount) } }, opId, [entry]);
+  } catch {
+    // Settled once more: at the entry's cost when the entry was written (so the ledger matches it), else at 0.
+    await d.calls.settle(d.installationId, opId, recorded ? costMicros / 1_000_000 : 0).catch(() => undefined);
+    return result('internal', { latencyMs });
+  }
   return result(errorCode, { latencyMs, validJson, tokens: { input: tokens.input, output: tokens.output }, costMicros });
 }

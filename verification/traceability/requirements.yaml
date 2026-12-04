@@ -3186,7 +3186,7 @@ requirements:
     title: Model keys go only to model providers
     capability: model-adapters
     critical: false
-    statement: A model reference (each role, each fallback, the judge) SHALL NOT name a deployment secret that is not a model key as its `apiKeySecret`; SHALL NOT send `CLOUDFLARE_API_TOKEN` to any host but Cloudflare's API; and SHALL NOT use a plain-HTTP endpoint other than localhost or 127.0.0.1, or one carrying credentials. One rule SHALL be applied by configuration validation, where a provider reads its key, and by the model test, with a message naming the field to correct.
+    statement: "No model reference SHALL name a deployment secret as `apiKeySecret`, send a key over plain HTTP except to loopback, or put credentials in its endpoint. On a deployment it SHALL be an allowlist: only default key names and `MODEL_KEY_NAMES` resolve; the Cloudflare token goes only to its own account's Workers AI API and configured gateway, `DEEPSEEK_API_KEY` only to DeepSeek, other keys only to defaults or `MODEL_ENDPOINTS`. Validation, provider build and model test apply it."
     spec: openspec/changes/dashboard-model-settings/specs/model-adapters/spec.md
     acceptance:
       - A deployment secret as a model key
@@ -3207,6 +3207,8 @@ requirements:
       - "1.6"
       - "3.3"
       - "4.2"
+      - "5.1"
+      - "5.4"
   - id: PERF-001
     title: Lighthouse measurement
     capability: performance-analysis
@@ -3897,13 +3899,18 @@ requirements:
     title: Test a model from the dashboard
     capability: review-dashboard
     critical: false
-    statement: A maintainer SHALL be able to send one tiny request to a chosen model with the deployment's own keys and see whether it answered, its latency and a stable error code. It SHALL be closed to API tokens, limited to 6 a minute per repository, priced, reserved against the repository and installation budgets before the call and recorded in the spend ledger. The answer SHALL carry no key, secret or provider error text. Its provider SHALL be built as a review builds it.
+    statement: A maintainer SHALL be able to send one tiny request to a model with the deployment's keys and see if it answered, its latency and a stable error code. Closed to API tokens; limited a minute to 6 per repository, 10 per person, 20 per installation; reserved, priced and recorded; a reservation SHALL be released if settling fails. A sent price only fills an unpriced model. No call to a non-public address unless a loopback-bound local run. No key or provider text in the answer.
     spec: openspec/changes/dashboard-model-settings/specs/review-dashboard/spec.md
     acceptance:
       - A model answers
       - A model fails
       - The test takes the review's route
       - Too many tests
+      - Limits per person and installation
+      - A private endpoint
+      - A price sent with the test
+      - Settlement fails
+      - The dashboard reads the answer through its schema
     methods:
       - acceptance
       - e2e
@@ -3922,6 +3929,9 @@ requirements:
       - "3.2"
       - "4.2"
       - "4.4"
+      - "5.2"
+      - "5.3"
+      - "5.4"
   - id: LIFE-001
     title: Review is bound to an immutable target
     capability: review-lifecycle

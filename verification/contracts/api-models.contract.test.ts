@@ -15,6 +15,7 @@ import { nodeSqliteDriver } from '../../packages/adapters-node/src/storage/sqlit
 import { sampleConfig } from '../../packages/schemas/src/testing.ts';
 
 const REPO = 'acme/shop';
+const OTHER_REPOS = ['acme/web', 'acme/api', 'acme/docs', 'acme/blog'];
 const KEY_VALUE = 'sk-live-THIS-MUST-NEVER-APPEAR-0123456789';
 const USERS: Record<string, Permission> = { 'maint-mia': 'maintain', 'writer-wes': 'write', 'reader-rae': 'read' };
 
@@ -43,7 +44,15 @@ function scripted(calls: Call[], behaviour: (model: string) => 'ok' | 'unavailab
   };
 }
 
-async function world(opts: { plan?: 'free' | 'paid' | null; config?: Partial<RepoConfigInput>; behaviour?: (model: string) => 'ok' | 'unavailable' | 'no_key' | 'refused'; tests?: boolean } = {}) {
+async function world(
+  opts: {
+    plan?: 'free' | 'paid' | null;
+    config?: Partial<RepoConfigInput>;
+    behaviour?: (model: string) => 'ok' | 'unavailable' | 'no_key' | 'refused';
+    tests?: boolean;
+    calls?: Partial<ModelCalls>;
+  } = {},
+) {
   const clock = new ManualClock();
   const driver = nodeSqliteDriver(':memory:');
   const store = new SqlMetadataStore(driver, { clock });
@@ -65,8 +74,9 @@ async function world(opts: { plan?: 'free' | 'paid' | null; config?: Partial<Rep
       const login = request.headers.get('x-test-user');
       return login ? { login, avatarUrl: null, via: 'session' as const } : null;
     },
-    permissionFor: async (identity: { login: string }) => USERS[identity.login] ?? 'none',
-    repositories: async () => [REPO],
+    // Any `maint-*` login maintains every repository, so limits across people and repositories can be tried.
+    permissionFor: async (identity: { login: string }) => USERS[identity.login] ?? (identity.login.startsWith('maint-') ? 'maintain' : 'none'),
+    repositories: async () => [REPO, ...OTHER_REPOS],
     coordinator: () => ({ minApproverPermission: async () => 'maintain' as Permission }) as never,
     installationId: async () => '42',
     loadConfig: (repository: string) => store.getConfig(repository),
@@ -78,6 +88,7 @@ async function world(opts: { plan?: 'free' | 'paid' | null; config?: Partial<Rep
             provider: scripted(calls, opts.behaviour ?? (() => 'ok')),
             reserve: async (_installation, input) => ledger.reserve(input),
             settle: async (_installation, opId, usd) => void ledger.settle(opId, usd),
+            ...opts.calls,
           } satisfies ModelCalls,
         }),
   } as unknown as ApiHost;
@@ -291,5 +302,127 @@ describe('API contract: model test (DASH-014)', () => {
     const w = await world({ tests: false });
     expect((await settings(await w.call('maint-mia', 'GET', MODELS))).testAvailable).toBe(false);
     expect((await w.call('maint-mia', 'POST', TEST, testOf(GEMMA))).status).toBe(503);
+  });
+  /* ------------------------------------------- critique fixes: SSRF, price, limits, settlement */
+
+  const custom = (endpoint: string) => ({
+    role: 'reasoning',
+    model: { provider: 'openai-compatible', model: 'acme/custom-1', endpoint, apiKeySecret: 'ACME_API_KEY' },
+    price: { inputPerMTok: 1, outputPerMTok: 2 },
+  });
+
+  it('[DASH-014] a test never calls an endpoint on a private, loopback, link-local or unique-local address', async () => {
+    const w = await world({ calls: { resolveHost: async (name) => (name === 'models.corp.example' ? ['10.1.2.3'] : name === 'v6.corp.example' ? ['2001:db8::1', 'fd12::7'] : ['93.184.215.14']) } });
+    for (const endpoint of [
+      'https://127.0.0.1/v1',
+      'https://10.0.0.5/v1',
+      'https://172.20.1.1/v1',
+      'https://192.168.1.10/v1',
+      'https://169.254.169.254/latest/meta-data',
+      'https://100.64.0.1/v1',
+      'https://0.0.0.0/v1',
+      'https://[::1]/v1',
+      'https://[fd00::1]/v1',
+      'https://[fe80::1]/v1',
+      'https://[::ffff:10.0.0.1]/v1',
+      'https://[::ffff:169.254.169.254]/v1',
+      'https://localhost/v1',
+      'https://metadata.internal/v1',
+      'https://models.corp.example/v1',
+      'https://v6.corp.example/v1',
+      'https://2130706433/v1',
+      'https://0x7f.1/v1',
+    ]) {
+      const res = await w.call('maint-mia', 'POST', TEST, custom(endpoint));
+      expect(res.status, endpoint).toBe(422);
+      const body = (await res.json()) as { details: { issues: { path: string; message: string }[] } };
+      expect(body.details.issues[0], endpoint).toMatchObject({ path: 'model.endpoint', message: expect.stringMatching(/private, loopback or link-local/) });
+      w.clock.advance(10_000);
+    }
+    expect(w.calls).toHaveLength(0);
+    // A public address is called.
+    expect((await tested(await w.call('maint-mia', 'POST', TEST, custom('https://models.example.com/v1')))).ok).toBe(true);
+    expect(w.calls).toHaveLength(1);
+  });
+
+  it('[DASH-014] a local run that allows private endpoints may test a model served on this machine', async () => {
+    const w = await world({ calls: { privateEndpoints: true } });
+    expect((await tested(await w.call('maint-mia', 'POST', TEST, custom('http://127.0.0.1:11434/v1')))).ok).toBe(true);
+  });
+
+  it('[DASH-014] a price sent with the test never lowers the price of a model the table prices', async () => {
+    const w = await world();
+    const listed = await tested(await w.call('maint-mia', 'POST', TEST, testOf(GEMMA)));
+    const cheaper = await tested(await w.call('maint-mia', 'POST', TEST, testOf(GEMMA, 'reasoning', { price: { inputPerMTok: 0, outputPerMTok: 0 } })));
+    expect(listed.costMicros).toBeGreaterThan(0);
+    expect(cheaper.costMicros).toBe(listed.costMicros);
+    const entries = await w.store.listSpend({ repository: REPO });
+    expect(entries.map((e) => e.costMicros)).toEqual([listed.costMicros, listed.costMicros]);
+    for (const e of entries) expect(e.priceTableVersion).not.toContain('test-request');
+    // An unpriced model takes the price of the request, and its ledger entry says so.
+    const filled = await tested(await w.call('maint-mia', 'POST', TEST, custom('https://models.example.com/v1')));
+    expect(filled.ok).toBe(true);
+    const last = (await w.store.listSpend({ repository: REPO })).find((e) => e.model === 'acme/custom-1')!;
+    expect(last.priceTableVersion).toMatch(/\+test-request-price$/);
+  });
+
+  it('[DASH-014] tests are limited per person and per installation, across repositories', async () => {
+    const w = await world();
+    const ok = async (user: string, repo: string) => expect((await w.call(user, 'POST', '/api/repos/' + repo + '/models/test', testOf(GEMMA))).status, user + ' ' + repo).toBe(200);
+    // One person: 6 in one repository and 4 in another reach the limit of 10 a minute.
+    for (let i = 0; i < 6; i++) await ok('maint-mia', REPO);
+    for (let i = 0; i < 4; i++) await ok('maint-mia', OTHER_REPOS[0]!);
+    const person = await w.call('maint-mia', 'POST', '/api/repos/' + OTHER_REPOS[1] + '/models/test', testOf(GEMMA));
+    expect(person.status).toBe(429);
+    expect(await ApiError.parseAsync(await person.json())).toMatchObject({ code: 'rate_limited', message: expect.stringMatching(/per person/) });
+    // The installation: 20 a minute, whoever asks and in whichever repository.
+    for (const [user, repo] of [
+      ['maint-ana', OTHER_REPOS[1]!],
+      ['maint-ben', OTHER_REPOS[2]!],
+    ] as const)
+      for (let i = 0; i < 5; i++) await ok(user, repo);
+    const installation = await w.call('maint-cy', 'POST', '/api/repos/' + OTHER_REPOS[3] + '/models/test', testOf(GEMMA));
+    expect(installation.status).toBe(429);
+    expect(await ApiError.parseAsync(await installation.json())).toMatchObject({ code: 'rate_limited', message: expect.stringMatching(/per installation/) });
+    expect(w.calls).toHaveLength(20);
+    w.clock.advance(60_000);
+    await ok('maint-cy', OTHER_REPOS[3]!);
+  });
+
+  it('[DASH-014] a settlement that fails releases the reservation', async () => {
+    // The ledger refuses the first settlement; the test settles again at the cost of the entry it wrote.
+    let failures = 1;
+    const ledgerOf = { ledger: null as unknown as { settle(op: string, usd: number): unknown } };
+    const w = await world({
+      calls: {
+        settle: async (_installation, opId, usd) => {
+          if (failures-- > 0) throw new Error('ledger unavailable');
+          ledgerOf.ledger.settle(opId, usd);
+        },
+      },
+    });
+    ledgerOf.ledger = w.ledger;
+    const r = await tested(await w.call('maint-mia', 'POST', TEST, testOf(GEMMA)));
+    expect(r).toMatchObject({ ok: false, errorCode: 'internal' });
+    expect(w.ledger.openReservations()).toEqual([]);
+    const [entry] = await w.store.listSpend({ repository: REPO });
+    const month = new Date(w.clock.now()).toISOString().slice(0, 7);
+    expect(w.ledger.usage('repo:' + REPO + ':' + month)).toMatchObject({ committedUsd: entry!.costMicros / 1_000_000, reservedUsd: 0 });
+
+    // The entry cannot be written: the reservation is released at 0.
+    const v = await world();
+    v.store.appendSpend = async () => Promise.reject(new Error('disk full'));
+    const failed = await tested(await v.call('maint-mia', 'POST', TEST, testOf(GEMMA)));
+    expect(failed).toMatchObject({ ok: false, errorCode: 'internal' });
+    expect(v.ledger.openReservations()).toEqual([]);
+    expect(v.ledger.usage('repo:' + REPO + ':' + month)).toMatchObject({ committedUsd: 0, reservedUsd: 0 });
+  });
+
+  it('[MODEL-019] the test applies the deployment’s own key policy and says how to allow an endpoint', async () => {
+    const w = await world({ calls: { refusal: (ref) => (ref.endpoint?.includes('unlisted') ? { field: 'endpoint', message: 'add it to the deployment variable MODEL_ENDPOINTS' } : null) } });
+    const res = await w.call('maint-mia', 'POST', TEST, custom('https://unlisted.example.com/v1'));
+    expect(res.status).toBe(422);
+    expect(JSON.stringify(await res.json())).toContain('MODEL_ENDPOINTS');
+    expect(w.calls).toHaveLength(0);
   });
 });

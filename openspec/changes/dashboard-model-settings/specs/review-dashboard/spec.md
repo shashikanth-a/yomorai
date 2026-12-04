@@ -18,7 +18,7 @@ ID DASH-013. The dashboard SHALL show, per role (reasoning, visual, linker, judg
 - **THEN** the form warns that it would be refused until a price is given, and prices entered are saved under `budgets.prices`
 
 ### Requirement: Test a model from the dashboard
-ID DASH-014. A maintainer SHALL be able to send one tiny request to a chosen model with the deployment's own keys and see whether it answered, its latency and a stable error code. It SHALL be closed to API tokens, limited to 6 a minute per repository, priced, reserved against the repository and installation budgets before the call and recorded in the spend ledger. The answer SHALL carry no key, secret or provider error text. Its provider SHALL be built as a review builds it.
+ID DASH-014. A maintainer SHALL be able to send one tiny request to a model with the deployment's keys and see if it answered, its latency and a stable error code. Closed to API tokens; limited a minute to 6 per repository, 10 per person, 20 per installation; reserved, priced and recorded; a reservation SHALL be released if settling fails. A sent price only fills an unpriced model. No call to a non-public address unless a loopback-bound local run. No key or provider text in the answer.
 
 #### Scenario: A model answers
 - **WHEN** a maintainer tests a priced model whose provider answers
@@ -35,3 +35,23 @@ ID DASH-014. A maintainer SHALL be able to send one tiny request to a chosen mod
 #### Scenario: Too many tests
 - **WHEN** a seventh test of the repository is asked for within a minute
 - **THEN** the API answers 429 `rate_limited` and no call is made
+
+#### Scenario: Limits per person and installation
+- **WHEN** one person asks for an eleventh test within a minute across repositories, or an installation for a twenty-first
+- **THEN** the API answers 429 `rate_limited` naming the limit, and no call is made
+
+#### Scenario: A private endpoint
+- **WHEN** a test's endpoint is, or resolves to, a loopback, private, shared, link-local or unique-local address
+- **THEN** it is refused at `model.endpoint` with no call, unless the host is a local run listening only on loopback (or told to allow it)
+
+#### Scenario: A price sent with the test
+- **WHEN** the request carries a price for a model the price table prices
+- **THEN** the table's price is charged; for an unpriced model the request's price is used and its ledger entry's price table version ends in `+test-request-price`
+
+#### Scenario: Settlement fails
+- **WHEN** writing the ledger entry or settling the reservation fails after the call
+- **THEN** the reservation is released (at the entry's cost if it was written, else at 0) and the answer is `internal`
+
+#### Scenario: The dashboard reads the answer through its schema
+- **WHEN** the test's response is not a `ModelTestResponse`
+- **THEN** the dashboard shows that it cannot read the answer, never a result

@@ -27,3 +27,10 @@
 - [x] 4.2 One provider resolution for a review and the model test (`deploymentModelProvider`): REST with the role's key, the Workers AI binding only when that cannot be built, never past a MODEL-019 refusal (DASH-014, MODEL-019).
 - [x] 4.3 Call profiles checked against the plan's default models on a deployment with a plan: API validate and save, the webhook's configuration check and review preparation (MODEL-014, MODEL-015).
 - [x] 4.4 Tests for 4.1 to 4.3 (MODEL-004, DASH-014, MODEL-015); docs/models.md (MODEL-015).
+
+## 5. Allowlist on the deployment, and the test endpoint hardened
+
+- [x] 5.1 On a deployment, MODEL-019 is an allowlist: `DeploymentKeyPolicy` from `CLOUDFLARE_ACCOUNT_ID`, `MODEL_ENDPOINTS` and `MODEL_KEY_NAMES`; the Cloudflare token only to the own account's Workers AI API and configured gateway, `DEEPSEEK_API_KEY` only to DeepSeek, other keys only to defaults or listed endpoints; the provider's secret store resolves only model key names (MODEL-019).
+- [x] 5.2 The model test: the deployment's policy refusal at the field, no call to a non-public address (literal everywhere, resolved on Node) unless a loopback-bound local run, a sent price only fills an unpriced model and is marked on the ledger entry, limits per person and installation, the reservation released when settling fails (DASH-014).
+- [x] 5.3 The dashboard reads the test's answer through `ModelTestResponse` (DASH-014).
+- [x] 5.4 Tests for 5.1 to 5.3; docs/models.md, docs/configuration.md, docs/self-hosting.md, docs/security/threat-model.md (MODEL-019, DASH-014).
