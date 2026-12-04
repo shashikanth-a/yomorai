@@ -570,21 +570,32 @@ requirements:
     title: Browser sessions end with the review's browser work
     capability: browser-execution
     critical: false
-    statement: On Cloudflare, a remote browser session SHALL belong to the review that acquired it and SHALL be reused only by that review's later batches and waves. When the review's browser work ends, and again when the review finishes (succeeded, failed, cancelled or stopped by a budget), every session it acquired SHALL be closed, not only disconnected. The browser limit (BROWSER-012), launch staggering (BROWSER-016) and per-execution contexts (BROWSER-006) SHALL be unchanged.
+    statement: On Cloudflare, a remote browser session SHALL belong to the review that acquired it and SHALL be reused only by that review's later batches. When the review's browser work ends, and whenever the review ends (finished, failed, cancelled, superseded, or its Workflow terminated), every session it acquired, a dropped one included, SHALL be closed, not only disconnected, and SHALL NOT be offered again. A session's record SHALL NOT be deleted before the session is closed and metered.
     spec: openspec/changes/browser-session-cost/specs/browser-execution/spec.md
     acceptance:
       - Reuse between waves of one review
       - Another review of the repository
       - Review finishes
+      - Cancelled mid-wave
+      - Dropped session
+      - No closer comes back
     methods:
       - acceptance
       - e2e
+      - model
+      - property
     artifacts:
       - kind: acceptance
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[BROWSER-018]"
       - kind: e2e
         where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-018]"
+      - kind: model
+        where: formal/budget/Sessions.tla
+        ref: NoOfferAfterDrain, NoReuseAcrossReviews, ForgottenNotOpen, EveryAcquiredClosedAndMetered
+      - kind: property
+        where: verification/model-based/
         ref: "[BROWSER-018]"
     tasks:
       - "1.1"
@@ -5568,15 +5579,24 @@ requirements:
     title: Browser time metered as billed
     capability: usage-budget
     critical: false
-    statement: "Remote browser time SHALL be metered as the browser service bills it: per session, wall time from acquisition to close, idle included. Each closed session SHALL produce one browser-category ledger entry for its wall time not metered by its executions (BUDGET-006), priced from the review's price table (BUDGET-007), so a review's browser entries add up to its sessions' wall time. A session found already closed SHALL be metered until its keep-alive after its last use."
+    statement: "Remote browser time SHALL be metered as the browser service bills it: per session, wall time from acquisition to close, idle included. Each closed session SHALL produce one browser-category ledger entry for its wall time not metered by its executions (BUDGET-006), priced from the review's price table (BUDGET-007). A session found already closed SHALL be metered until its keep-alive after its last use; a dropped session was last used when it was dropped."
     spec: openspec/changes/browser-session-cost/specs/usage-budget/spec.md
     acceptance:
       - Idle session
+      - Dropped session
     methods:
       - acceptance
+      - model
+      - property
     artifacts:
       - kind: acceptance
         where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-011]"
+      - kind: model
+        where: formal/budget/Sessions.tla
+        ref: NoDoubleMetering, SettledWithEntry, EveryAcquiredClosedAndMetered
+      - kind: property
+        where: verification/model-based/
         ref: "[BUDGET-011]"
     tasks:
       - "3.1"
@@ -5586,16 +5606,26 @@ requirements:
     title: Session time reserved before acquisition
     capability: usage-budget
     critical: false
-    statement: The session time beyond its executions SHALL be reserved under the review's budgets before a session is acquired and settled with the session's entry when it closes; a session the budget cannot cover SHALL NOT be acquired, and metering a session again SHALL NOT add a second entry.
+    statement: The session time beyond its executions SHALL be reserved under the review's budgets before a session is acquired, kept by the repository's coordinator (not a step's memory) until the session registers under it, and settled with the session's entry when it closes; a session the budget cannot cover SHALL NOT be acquired. Concurrent or repeated metering of a session SHALL add one entry, in one transaction, and a reservation no session used SHALL be settled at nothing.
     spec: openspec/changes/browser-session-cost/specs/usage-budget/spec.md
     acceptance:
       - Budget cannot cover a session
       - Closed twice
+      - Two closers at once
+      - Isolate evicted before the session registers
     methods:
       - acceptance
+      - model
+      - property
     artifacts:
       - kind: acceptance
         where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-012]"
+      - kind: model
+        where: formal/budget/Sessions.tla
+        ref: NoDoubleMetering, NoUnsettledAfterClose, MeteredUnderReservation
+      - kind: property
+        where: verification/model-based/
         ref: "[BUDGET-012]"
     tasks:
       - "1.2"

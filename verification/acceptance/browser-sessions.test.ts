@@ -3,7 +3,7 @@ import { browserRunProvider } from '@yomorai/adapters-cloudflare';
 import { meterMicros, PRICE_TABLE } from '@yomorai/core';
 import type { Scenario, SpendEntry, SpendEntryInput } from '@yomorai/schemas';
 import { BrowserSlots, browserLimitOf, launchIntervalOf, type SessionMeter } from '../../apps/worker/src/browser-slots.ts';
-import { BROWSER_KEEP_ALIVE_MS, closeReviewSessions, SESSION_RESERVE_MS, type SessionCloseDeps } from '../../apps/worker/src/browser-sessions.ts';
+import { BROWSER_KEEP_ALIVE_MS, closeReviewSessions, closeSessions, SESSION_RESERVE_MS, settleUnusedTickets, type SessionCloseDeps } from '../../apps/worker/src/browser-sessions.ts';
 import { memoryKv } from '../../apps/worker/src/kv.ts';
 import { finishReview, runReviewSteps, type ReviewSteps, type StageRun, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 
@@ -18,7 +18,8 @@ const meter = (opId: string): SessionMeter => ({ opId, repository: 'acme/shop', 
 /** A clock the test moves, the repository's slots, and closing and ledger ports that record what they were asked. */
 function world() {
   let now = 1_000_000;
-  const slots = new BrowserSlots(memoryKv(new Map()), { limit: 12, leaseMs: 35 * 60_000, keepAliveMs: BROWSER_KEEP_ALIVE_MS, launchIntervalMs: 400 });
+  const kv = memoryKv(new Map());
+  const slots = new BrowserSlots(kv, { limit: 12, leaseMs: 35 * 60_000, keepAliveMs: BROWSER_KEEP_ALIVE_MS, launchIntervalMs: 400 });
   const open = new Set<string>();
   const closed: string[] = [];
   const entries: SpendEntry[] = [];
@@ -33,12 +34,14 @@ function world() {
       return true;
     },
     store: {
-      appendSpend: async (input: SpendEntryInput[]) => {
+      // As the ledger does it: with `oncePerOp`, the check and the append are one step (one transaction).
+      appendSpend: async (input: SpendEntryInput[], opts?: { oncePerOp?: boolean }) => {
+        const recorded = entries.filter((e) => e.opId === input[0]!.opId);
+        if (opts?.oncePerOp && recorded.length > 0) return recorded;
         const added = input.map((e, i) => ({ ...e, seq: entries.length + i + 1, id: 'sp' + (entries.length + i), at: new Date(now).toISOString(), prevHash: '', hash: '' }) as SpendEntry);
         entries.push(...added);
         return added;
       },
-      listSpend: async (f) => entries.filter((e) => (f.opId === undefined || e.opId === f.opId) && (f.reviewId === undefined || e.reviewId === f.reviewId)).slice(0, f.limit ?? 1000),
     },
     settle: async (_installation, opId, usd) => void settled.set(opId, [...(settled.get(opId) ?? []), usd]),
     now: () => now,
@@ -60,7 +63,14 @@ function world() {
     slots.giveSession(id, busyMs, now);
     return id;
   };
-  return { slots, deps, open, closed, entries, settled, batch, acquired: () => acquired, tick: (ms: number) => void (now += ms), now: () => now };
+  /** A new session acquired for the review, as the provider does it: reserved (ticket kept by the agent), then registered. */
+  const acquire = (reviewId: string, on: BrowserSlots = slots) => {
+    const id = 's' + ++acquired;
+    open.add(id);
+    on.holdTicket(reviewId, meter(reviewId + ':browser-session:' + id), now);
+    return { id, ended: on.registerSession(id, reviewId, reviewId + ':browser-session:' + id, now) };
+  };
+  return { kv, slots, deps, open, closed, entries, settled, batch, acquire, acquired: () => acquired, tick: (ms: number) => void (now += ms), now: () => now };
 }
 
 /** A Workflow runtime that runs steps in order and records their names. */
@@ -274,5 +284,110 @@ describe('browser time in the ledger', () => {
     expect(SESSION_RESERVE_MS).toBeGreaterThanOrEqual(BROWSER_KEEP_ALIVE_MS + 143_000);
     expect(browserLimitOf({ BROWSER_ACCOUNT_LIMIT: '200' })).toBe(12);
     expect(launchIntervalOf({})).toBe(400);
+  });
+});
+
+describe('sessions no closer forgets', () => {
+  it('[BROWSER-018, BUDGET-011] a session dropped after a disconnect is still closed, and metered to its close', async () => {
+    const w = world();
+    const { id } = w.acquire('rev-a');
+    w.tick(10_000);
+    // The connection dropped; Browser Run may keep the session itself open, idling to its keep-alive.
+    w.slots.dropSession(id, 10_000, w.now());
+    expect(w.slots.takeSession('rev-a', w.now())).toBeNull();
+    w.tick(20_000);
+    const closed = await closeReviewSessions(w.deps, 'rev-a');
+    expect(w.closed).toEqual([id]);
+    expect(closed).toEqual({ closed: 1, wallMs: 30_000, idleMs: 20_000 });
+    expect(w.entries).toHaveLength(1);
+  });
+
+  it('[BUDGET-011] a dropped session already gone when closed is metered until its keep-alive after the drop', async () => {
+    const w = world();
+    const { id } = w.acquire('rev-a');
+    w.tick(10_000);
+    w.slots.dropSession(id, 10_000, w.now());
+    w.open.delete(id);
+    w.tick(10 * 60_000);
+    const closed = await closeReviewSessions(w.deps, 'rev-a');
+    expect(closed).toEqual({ closed: 0, wallMs: 10_000 + BROWSER_KEEP_ALIVE_MS, idleMs: BROWSER_KEEP_ALIVE_MS });
+  });
+
+  it('[BROWSER-018, BUDGET-012] a review cancelled mid-wave, whose Workflow never reaches its closing steps, has its sessions closed, metered and settled', async () => {
+    const w = world();
+    // Two batches of the first wave hold a session each; a third session was given back.
+    const held = [w.acquire('rev-a').id, w.acquire('rev-a').id];
+    const free = w.acquire('rev-a').id;
+    w.tick(15_000);
+    w.slots.giveSession(free, 15_000, w.now());
+    // The review is cancelled (RepoAgent.cancelReview): the agent ends it and closes what it acquired.
+    const result = await closeSessions(w.deps, w.slots.endReview('rev-a', w.now()));
+    expect(result.closed).toBe(3);
+    expect(w.open.size).toBe(0);
+    expect(new Set(w.entries.map((e) => e.opId))).toEqual(new Set([...held, free].map((id) => 'rev-a:browser-session:' + id)));
+    for (const e of w.entries) expect(w.settled.get(e.opId)).toEqual([e.costMicros / 1_000_000]);
+    // A batch of the cancelled review that acquires a session afterwards has it drained as it registers.
+    const late = w.acquire('rev-a');
+    expect(late.ended).toBe(true);
+    expect(w.slots.takeSession('rev-a', w.now())).toBeNull();
+    await closeReviewSessions(w.deps, 'rev-a');
+    expect(w.open.size).toBe(0);
+    expect(w.entries).toHaveLength(4);
+    // A holder that gives its session back after it was closed changes nothing; another review is unaffected.
+    w.slots.giveSession(held[0]!, 1000, w.now());
+    expect(w.slots.drainSessions('rev-a')).toEqual([]);
+    expect(w.acquire('rev-b').ended).toBe(false);
+  });
+
+  it('[BROWSER-018, BUDGET-012] a record no closer came back for is drained and metered, never deleted unmetered; an unused reservation is settled at nothing', async () => {
+    const w = world();
+    const { id } = w.acquire('rev-gone');
+    w.tick(5000);
+    w.slots.giveSession(id, 5000, w.now());
+    // Its Workflow was terminated: no release, no finish, no error callback. A ticket was also taken for a launch that never happened.
+    w.slots.holdTicket('rev-gone', meter('rev-gone:browser-session:unused'), w.now());
+    w.open.delete(id);
+    w.tick(24 * 60 * 60_000 + 1);
+    // Another registration of the repository runs the sweep: the record is handed out, not deleted.
+    const swept = w.slots.sweep(w.now());
+    expect(swept.sessions.map((s) => s.sessionId)).toEqual([id]);
+    expect(swept.tickets.map((t) => t.meter.opId)).toEqual(['rev-gone:browser-session:unused']);
+    expect(w.slots.takeSession('rev-gone', w.now())).toBeNull();
+    const closed = await closeSessions(w.deps, swept.sessions);
+    await settleUnusedTickets(w.deps, swept.tickets);
+    expect(closed).toEqual({ closed: 0, wallMs: 5000 + BROWSER_KEEP_ALIVE_MS, idleMs: BROWSER_KEEP_ALIVE_MS });
+    expect(w.entries.map((e) => e.opId)).toEqual(['rev-gone:browser-session:' + id]);
+    expect(w.settled.get('rev-gone:browser-session:' + id)).toEqual([w.entries[0]!.costMicros / 1_000_000]);
+    expect(w.settled.get('rev-gone:browser-session:unused')).toEqual([0]);
+    expect(w.slots.sweep(w.now())).toEqual({ sessions: [], tickets: [] });
+    // A closer that drained and died is swept again once its records are stale.
+    const again = w.acquire('rev-x').id;
+    w.slots.drainSessions('rev-x', w.now());
+    expect(w.slots.sweep(w.now() + 60_000).sessions).toEqual([]);
+    expect(w.slots.sweep(w.now() + 36 * 60_000).sessions.map((s) => s.sessionId)).toEqual([again]);
+  });
+
+  it("[BUDGET-012] two closers of one review at once (finish and the error path) append each session's entry once and settle it with that entry", async () => {
+    const w = world();
+    await w.batch('rev-a', 5000);
+    await w.batch('rev-a', 5000);
+    w.tick(5000);
+    await Promise.all([closeReviewSessions(w.deps, 'rev-a'), closeReviewSessions(w.deps, 'rev-a'), closeSessions(w.deps, w.slots.endReview('rev-a', w.now()))]);
+    expect(w.entries).toHaveLength(1);
+    expect(new Set(w.settled.get(w.entries[0]!.opId))).toEqual(new Set([w.entries[0]!.costMicros / 1_000_000]));
+  });
+
+  it("[BUDGET-012] the reservation ticket is kept by the agent, so a session registered after the step's isolate was evicted is still metered", async () => {
+    const w = world();
+    w.slots.holdTicket('rev-a', meter('rev-a:browser-session:exec:w1:0:1'), w.now());
+    // The isolate that reserved is gone; the session registers through a fresh view of the agent's storage.
+    const fresh = new BrowserSlots(w.kv, { limit: 12, leaseMs: 35 * 60_000, keepAliveMs: BROWSER_KEEP_ALIVE_MS });
+    w.open.add('s9');
+    fresh.registerSession('s9', 'rev-a', 'rev-a:browser-session:exec:w1:0:1', w.now());
+    w.tick(30_000);
+    await closeReviewSessions(w.deps, 'rev-a');
+    expect(w.entries.map((e) => e.opId)).toEqual(['rev-a:browser-session:exec:w1:0:1']);
+    // The ticket was used: the sweep settles nothing more for it.
+    expect(fresh.sweep(w.now() + 24 * 60 * 60_000).tickets).toEqual([]);
   });
 });

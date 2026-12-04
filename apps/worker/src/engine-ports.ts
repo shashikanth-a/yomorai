@@ -44,7 +44,10 @@ export interface AgentRpc {
   acquireBrowser(holder: string): Promise<SlotAnswer>;
   releaseBrowser(holder: string): Promise<void>;
   takeSession(reviewId: string): Promise<string | null>;
-  registerSession(sessionId: string, reviewId: string, meter: SessionMeter | null): Promise<void>;
+  /** BUDGET-012: the reservation of a session about to be acquired, kept by the agent (not this isolate) until it registers. */
+  holdTicket(reviewId: string, meter: SessionMeter): Promise<void>;
+  /** `ticket`: the operation id given to `holdTicket`, or null when nothing was reserved. */
+  registerSession(sessionId: string, reviewId: string, ticket: string | null): Promise<boolean | void>;
   giveSession(sessionId: string, busyMs: number): Promise<void>;
   dropSession(sessionId: string, busyMs: number): Promise<void>;
   reserveLaunch(): Promise<number>;
@@ -117,8 +120,6 @@ export function closeReviewBrowsers(c: Pick<PortsContext, 'env' | 'agent' | 'rev
 export function enginePorts(c: PortsContext, holder: string, github: GitHubPort | null): { ports: EnginePorts; done: () => Promise<void> } {
   const { env, agent, ledger } = c;
   let slot = false;
-  // BUDGET-012: tickets of reservations made for new sessions, until each session is registered with its meter.
-  const tickets = new Map<string, SessionMeter>();
   let sequence = 0;
   const remote = browserRunProvider(env.BROWSER, {
     launch: launch as never,
@@ -141,14 +142,11 @@ export function enginePorts(c: PortsContext, holder: string, github: GitHubPort 
             'budget_exhausted',
             'The ' + r.scope.split(':')[0] + ' budget cannot cover a new browser (needs up to $' + r.requestedUsd.toFixed(4) + ', $' + r.remainingUsd.toFixed(4) + ' left).',
           );
-        tickets.set(opId, { opId, repository: c.repository, installationId: c.installationId, priceTableVersion: book.version, browserHourMicros: book.browserHourMicros });
+        // Kept by the repository's agent, so the session is metered under it even if this isolate is evicted before it registers.
+        await agent.holdTicket(c.reviewId, { opId, repository: c.repository, installationId: c.installationId, priceTableVersion: book.version, browserHourMicros: book.browserHourMicros });
         return opId;
       },
-      opened: async (sessionId, ticket) => {
-        const meter = ticket ? (tickets.get(ticket) ?? null) : null;
-        if (ticket) tickets.delete(ticket);
-        await agent.registerSession(sessionId, c.reviewId, meter);
-      },
+      opened: async (sessionId, ticket) => void (await agent.registerSession(sessionId, c.reviewId, ticket)),
     },
     axeSource,
     pixelmatchSource,

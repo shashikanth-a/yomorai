@@ -901,6 +901,24 @@ describe.each(metadataBackends)('metadata store contract: %s', (_name, create) =
     expect((await again.listSpend({ repository: 'acme/shop', period: T0.slice(0, 7) })).length).toBe(4);
   });
 
+  it('[BUDGET-012] an operation appended once per operation is recorded once by concurrent writers, and each gets the recorded entry', async () => {
+    const store = await migrated();
+    const two = new SqlMetadataStore(raw, { clock });
+    const op = 'rev-1:browser-session:exec:w1:0:1';
+    const entry = (costMicros: number) => spendInput({ opId: op, category: 'browser', stage: null, model: null, effort: null, tokens: null, quantity: { unit: 'ms', amount: costMicros }, costMicros });
+    // Two closers of one session, through separate store instances, each with the end time it saw.
+    const [a, b] = await Promise.all([store.appendSpend([entry(5)], { oncePerOp: true }), two.appendSpend([entry(7)], { oncePerOp: true })]);
+    const recorded = await store.listSpend({ opId: op });
+    expect(recorded).toHaveLength(1);
+    expect(a).toEqual(recorded);
+    expect(b).toEqual(recorded);
+    // A retry long after records nothing more; an ordinary append of another operation is unaffected.
+    expect(await store.appendSpend([entry(9)], { oncePerOp: true })).toEqual(recorded);
+    await store.appendSpend([spendInput(), spendInput()]);
+    expect(await reopen().verifySpend()).toEqual({ ok: true, entries: 3 });
+    await expect(store.appendSpend([entry(1), spendInput()], { oncePerOp: true })).rejects.toThrow(/one operation id/);
+  });
+
   it('[BUDGET-006] the spend ledger is append-only: the database refuses updates and deletes, and a changed copy is detected', async () => {
     const store = await migrated();
     await store.appendSpend([spendInput(), spendInput()]);

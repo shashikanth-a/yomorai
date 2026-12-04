@@ -16,6 +16,15 @@
 
 - [x] 3.1 A reservation per new session under the review's budgets and price table; at close, one `browser_session_idle` entry for wall time minus busy time, then settlement; no second entry when closed again (BUDGET-011, BUDGET-012).
 
+## 3a. Every ending, once (critique)
+
+- [x] 3a.1 Dropped sessions are closed and metered to their close, or to the keep-alive after the drop (BROWSER-018, BUDGET-011).
+- [x] 3a.2 The agent closes and meters the sessions of a review cancelled, superseded or revoked; a session registered after its review ended is drained at once (BROWSER-018).
+- [x] 3a.3 `sweep` drains stale records and settles unused tickets instead of deleting records (BROWSER-018, BUDGET-012).
+- [x] 3a.4 `appendSpend(..., { oncePerOp })`: one entry per session operation, in one transaction (BUDGET-012).
+- [x] 3a.5 The reservation ticket is kept in the agent's storage until the session registers (BUDGET-012).
+- [x] 3a.6 `formal/budget/Sessions.tla` with its bug variants; `pnpm tlc` (BROWSER-018, BUDGET-011, BUDGET-012).
+
 ## 4. Tests and docs
 
 - [x] 4.1 Tests: sessions closed on success, failure and cancellation; reuse between waves of one review, never across reviews; no session open past the keep-alive; ledger entries equal session wall time; launch staggering and the browser limit unchanged (BROWSER-018, BROWSER-019, BUDGET-011, BUDGET-012).

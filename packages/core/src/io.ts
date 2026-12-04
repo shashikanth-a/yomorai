@@ -207,8 +207,13 @@ export interface MetadataStore extends StageResultStore {
   revokeApiToken(id: string, atIso: string, audit?: AuditInput): Promise<void>;
   touchApiToken(id: string, atIso: string): Promise<void>;
 
-  /** BUDGET-006: append priced entries to the hash-chained spend ledger, in order, atomically. */
-  appendSpend(entries: SpendEntryInput[]): Promise<SpendEntry[]>;
+  /**
+   * BUDGET-006: append priced entries to the hash-chained spend ledger, in order, atomically. With `oncePerOp`
+   * (BUDGET-012) the entries, all of one operation, are appended only if the ledger holds no entry of that
+   * operation yet, in the same transaction; otherwise nothing is appended and the entries already recorded for it
+   * are returned, so concurrent or retried writers of one operation record it once.
+   */
+  appendSpend(entries: SpendEntryInput[], opts?: { oncePerOp?: boolean }): Promise<SpendEntry[]>;
   listSpend(filter: SpendFilter): Promise<SpendEntry[]>;
   /** BUDGET-010: totals over every entry the filter matches (`limit` and `afterSeq` do not apply). */
   spendSummary(filter: Omit<SpendFilter, 'limit' | 'afterSeq'>): Promise<SpendSummary>;

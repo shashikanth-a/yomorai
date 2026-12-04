@@ -1,6 +1,6 @@
 import { meterMicros, PRICE_TABLE, type MetadataStore } from '@yomorai/core';
 import type { SpendEntryInput } from '@yomorai/schemas';
-import type { DrainedSession } from './browser-slots.ts';
+import type { DrainedSession, SessionTicket } from './browser-slots.ts';
 
 /**
  * BROWSER-018, BUDGET-011: the end of a review's browser work. Every Browser Run session the review acquired
@@ -35,7 +35,7 @@ export interface SessionCloseDeps {
   forget(sessionIds: string[]): Promise<void>;
   /** End the session; false when it could not be reached (it had already ended). */
   close(sessionId: string): Promise<boolean>;
-  store: Pick<MetadataStore, 'appendSpend' | 'listSpend'>;
+  store: Pick<MetadataStore, 'appendSpend'>;
   /** The ledger of the session's installation. */
   settle(installationId: string, opId: string, usd: number): Promise<unknown>;
   now(): number;
@@ -50,17 +50,30 @@ export interface ClosedSessions {
   idleMs: number;
 }
 
-/** When a session ended, given whether closing it reached it. */
+/**
+ * When a session ended, given whether closing it reached it. A session not known to have ended is closed first;
+ * closed then, it ended now. Already gone, it was closed by the service once idle for its keep-alive after its
+ * last use: when it was dropped (failed or disconnected) or given back. A session last marked as held belongs to a
+ * holder that died; it was last used no later than now.
+ */
 export function sessionEnd(s: DrainedSession, reached: boolean, now: number, keepAliveMs: number): number {
   if (s.endedAt !== null) return s.endedAt;
   if (reached) return now;
-  // Already gone: closed by the service once idle for its keep-alive. A session last marked as held belongs to a
-  // holder that died; it was last used no later than now.
-  return s.freeAt === null ? now : Math.min(now, s.freeAt + keepAliveMs);
+  const lastUse = s.droppedAt ?? s.freeAt;
+  return lastUse === null || lastUse === undefined ? now : Math.min(now, lastUse + keepAliveMs);
 }
 
 export async function closeReviewSessions(deps: SessionCloseDeps, reviewId: string): Promise<ClosedSessions> {
-  const sessions = await deps.drain(reviewId);
+  return closeSessions(deps, await deps.drain(reviewId));
+}
+
+/**
+ * Close drained sessions (of one review, or what `BrowserSlots.sweep` found), meter each as billed and settle its
+ * reservation, then forget them. Every session not known to have ended is closed, a dropped one included: closing a
+ * session that is gone is a no-op. Safe to run again, and beside another closer of the same sessions: each
+ * session's entry is appended once (`oncePerOp`) and its reservation settled with that entry.
+ */
+export async function closeSessions(deps: SessionCloseDeps, sessions: DrainedSession[]): Promise<ClosedSessions> {
   const out: ClosedSessions = { closed: 0, wallMs: 0, idleMs: 0 };
   // Closed together: each close is one connection, and the sessions are independent.
   const ended = await Promise.all(
@@ -75,22 +88,28 @@ export async function closeReviewSessions(deps: SessionCloseDeps, reviewId: stri
     const idleMs = Math.max(0, wallMs - Math.round(s.busyMs));
     out.wallMs += wallMs;
     out.idleMs += idleMs;
-    if (s.meter) await meterSession(deps, reviewId, s, wallMs, idleMs);
+    if (s.meter) await meterSession(deps, s, wallMs, idleMs);
   }
   await deps.forget(sessions.map((s) => s.sessionId));
   return out;
 }
 
+/** BUDGET-012: reservations whose session was never acquired (`BrowserSlots.sweep`) are settled at nothing. */
+export async function settleUnusedTickets(deps: Pick<SessionCloseDeps, 'settle'>, tickets: SessionTicket[]): Promise<void> {
+  for (const t of tickets) await deps.settle(t.meter.installationId, t.meter.opId, 0);
+}
+
 /**
- * The session's entry, once, then the settlement of its reservation with exactly that entry (BUDGET-006): a
- * retried close finds the entry in the ledger and only settles again, which is idempotent.
+ * The session's entry, once, then the settlement of its reservation with exactly the entry recorded (BUDGET-006):
+ * a retried or concurrent close finds the entry in the ledger (appended once per operation, in one transaction)
+ * and settles with it, which is idempotent.
  */
-async function meterSession(deps: SessionCloseDeps, reviewId: string, s: DrainedSession, wallMs: number, idleMs: number): Promise<void> {
+async function meterSession(deps: SessionCloseDeps, s: DrainedSession, wallMs: number, idleMs: number): Promise<void> {
   const meter = s.meter!;
   const opId = meter.opId;
   const costMicros = meterMicros({ ...PRICE_TABLE, browserHourMicros: meter.browserHourMicros }, 'browser', idleMs);
   const entry: SpendEntryInput = {
-    reviewId,
+    reviewId: s.reviewId,
     repository: meter.repository,
     installationId: meter.installationId,
     opId,
@@ -110,8 +129,7 @@ async function meterSession(deps: SessionCloseDeps, reviewId: string, s: Drained
     priceTableVersion: meter.priceTableVersion,
     profile: null,
   };
-  const recorded = await deps.store.listSpend({ opId, limit: 1 });
-  if (recorded.length === 0) await deps.store.appendSpend([entry]);
-  const micros = recorded.length ? recorded[0]!.costMicros : costMicros;
+  const recorded = await deps.store.appendSpend([entry], { oncePerOp: true });
+  const micros = recorded.reduce((n, e) => n + e.costMicros, 0);
   await deps.settle(meter.installationId, opId, micros / 1_000_000);
 }

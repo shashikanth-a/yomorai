@@ -35,11 +35,16 @@ All notable changes to this project. The format follows
   self-checks), on success, failure, cancellation or a budget stop. The keep-alive drops from 10 minutes to 60 s, a
   safety net for a crashed step. Before, sessions idled for their 10-minute keep-alive: on the measured deployment
   about 80 to 85% of the billed browser time. Each review now starts its browsers cold, about 1.3 s later than one
-  that reused a previous review's session.
+  that reused a previous review's session. A review cancelled, superseded or revoked has its sessions closed by the
+  repository's agent at once, even when its Workflow never reaches its own closing steps; a dropped session (lost
+  connection) is closed too, since Browser Run may keep it open; and session records of a terminated Workflow are
+  closed and metered by a sweep instead of being deleted after a day.
 - Browser time in the spend ledger matches what Browser Run bills: session wall time from acquisition to close, idle
   included. Each closed session adds a `browser_session_idle` entry beside its executions' `browser_seconds`; a new
   session reserves 4 minutes of browser time before it is acquired, and a budget that cannot cover it stops the
-  review (`budget_exhausted`). Costs per review shown before this change left out the idle time.
+  review (`budget_exhausted`). The reservation is kept by the repository's agent until the session registers, and a
+  session's entry is appended once in one ledger transaction, however many closers run at once. Costs per review shown
+  before this change left out the idle time.
 - **Faster visual descriptions: new default describer on both plans.** Visual differences are now described by
   `@cf/mistralai/mistral-small-3.1-24b-instruct` (Workers AI, free tier) instead of `@cf/qwen/qwen3.8-27b` (paid) and
   `@cf/google/gemma-4-26b-a4b-it` (free). On 10 real visual differences it answered in 3.5 s at the median and 4.9 s at

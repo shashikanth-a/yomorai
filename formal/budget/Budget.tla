@@ -5,6 +5,8 @@
 (* Requirements: BUDGET-002, BUDGET-003, BUDGET-005.                       *)
 (* Assumption: actual cost never exceeds the reserved estimated maximum.   *)
 (* Bug = TRUE skips the reservation check.                                 *)
+(* A browser session's reservation (BUDGET-012) is one such operation;     *)
+(* its life from reservation to metering is modelled in Sessions.tla.      *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 

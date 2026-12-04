@@ -33,6 +33,11 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 | execution (`MC_bug_tests_first.cfg`) | — | — | `TestsAfterVerdict` violated |
 | execution (`MC_bug_tests_fail.cfg`) | — | — | `VerdictStands` violated |
 | budget | pass | 23,900 | `WithinBudget` violated |
+| budget, `Sessions` (`Sessions_MC.cfg`) | pass | 23,266 | `NoDoubleMetering` violated (`Sessions_MC_bug.cfg`) |
+| budget, `Sessions` (`Sessions_MC_bug_offer.cfg`) | — | — | `NoOfferAfterDrain` violated |
+| budget, `Sessions` (`Sessions_MC_bug_prune.cfg`) | — | — | `NoUnsettledAfterClose` violated |
+| budget, `Sessions` (`Sessions_MC_bug_ticket.cfg`) | — | — | `MeteredUnderReservation` violated |
+| budget, `Sessions` (`Sessions_MC_bug_drop.cfg`) | — | — | `ForgottenNotOpen` violated |
 | isolation | pass | 868,608 | `ContextDestroyedOnEnd` violated |
 | classification | pass | 944,640 | `IncomparableNoPerfVerdict` violated |
 | classification (`MC_bug_confidence.cfg`) | — | — | `DeterministicSeverityKept` violated |
@@ -88,6 +93,20 @@ Requirements: BUDGET-002, BUDGET-003, BUDGET-005.
 - **Assumptions:** actual cost never exceeds the reserved estimated maximum; reservation is atomic per budget scope.
 - **Abstraction limits:** one budget scope (the real system checks per-review, per-repository and per-installation scopes together); integer costs; no calendar-month rollover.
 - **Bug variant:** reservation succeeds without checking the limit.
+
+## budget/Sessions.tla
+
+Requirements: BROWSER-018, BROWSER-019, BUDGET-011, BUDGET-012. A Browser Run session from the reservation made before it is acquired to its metering when it is closed; the reservation itself is one more operation of `Budget.tla`.
+
+- **State:** per session `owner`, `st` (unused, reserved, held, free, dropped, forgotten), `alive` (open at Browser Run, billed), `draining`, `closed`, `ticket` (none, kept in the agent, in an isolate's memory, lost), `metered`, `res` (the reservation: none, open, settled), `entries` (ledger entries of its operation); per closer `saw` (only for the check-then-append defect); per review `review` (running, ended, terminated); histories `acq`, `takenDrained`, `crossTaken`; `crashes`.
+- **Actions:** `Reserve(r, s)`, `Acquire(s)` (registered under its ticket; drained at once if its review has ended), `Give`, `Take(r, s)`, `Drop` (never offered again, possibly still open), `Expire` (the keep-alive closes a session nobody holds), `End(r)` (ended through a closing step or the agent, or terminated with none), `Drain(r)`, `Sweep(s)` (a record of an ended review no closer came back for), `SweepTicket(s)` (a reservation no session took, settled at nothing), `Close`, `Check`/`Append(c, s)` (the entry, once per operation in one transaction), `Settle`, `Forget`, `Crash` (an isolate evicted or a closer crashed; each closing step is separate, so every point of a closer can be interrupted and retried, and two closers interleave).
+- **Invariants:** `NoDoubleMetering`, `SettledWithEntry`, `NoUnsettledAfterClose` (a forgotten record's reservation is settled with its one entry), `MeteredUnderReservation`, `NoOfferAfterDrain`, `NoReuseAcrossReviews`, `ForgottenNotOpen`.
+- **Liveness:** `EveryAcquiredClosedAndMetered` — every session of a review that ended is eventually closed or expired, and its reservation settled (weak fairness on the closing actions, the sweep and expiry).
+- **Bounds:** 2 reviews, 2 sessions, 2 concurrent closers, 1 crash.
+- **Assumptions:** acquisition and registration are one step (a session acquired by an isolate evicted before it registers is not known to the agent, and is bounded by its keep-alive, BROWSER-019); a session idle past its keep-alive has been closed by the service.
+- **Abstraction limits:** time and amounts are not modelled (`sessionEnd` and the price are in the conformance test); one ledger scope.
+- **Bug variants:** `Sessions_MC_bug.cfg`: the entry is appended after a separate check (violates `NoDoubleMetering`). `Sessions_MC_bug_offer.cfg`: a drained session is offered again (`NoOfferAfterDrain`). `Sessions_MC_bug_prune.cfg`: the sweep deletes stale records unmetered (`NoUnsettledAfterClose`). `Sessions_MC_bug_ticket.cfg`: the ticket lives in the reserving isolate's memory (`MeteredUnderReservation`). `Sessions_MC_bug_drop.cfg`: a dropped session is taken as ended and not closed (`ForgottenNotOpen`).
+- **Conformance:** `verification/model-based/sessions.conformance.test.ts` drives `BrowserSlots` and `closeSessions` with generated sequences of these actions and checks the invariants and the liveness property on them; it also detects the check-then-append and dropped-as-ended defects.
 
 ## isolation/Isolation.tla
 

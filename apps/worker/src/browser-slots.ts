@@ -12,11 +12,20 @@ import type { SyncKv } from './kv.ts';
  *   sessions  the Browser Run sessions each review acquired (BROWSER-018). A session belongs to the review
  *             that acquired it and is reused only by that review: taken for exclusive use, given back when
  *             its holder is done, the most recently freed first. One that failed is dropped and never
- *             offered again; one idle for longer than its keep-alive has been closed by the service. When
- *             the review's browser work ends its sessions are drained: handed out once, to be closed and
- *             metered as billed (BUDGET-011), then forgotten.
+ *             offered again, but may still be open (idling to its keep-alive), so it is still closed; one
+ *             idle for longer than its keep-alive has been closed by the service. When the review's browser
+ *             work ends, or the review ends any other way, its sessions are drained: handed out to be
+ *             closed and metered as billed (BUDGET-011), never offered again, then forgotten. Records no
+ *             closer came back for (a Workflow that was terminated) are drained by `sweep`, never deleted
+ *             unmetered.
+ *   tickets   the reservation made for a session before it is acquired (BUDGET-012), kept here, not in the
+ *             memory of the step that made it, so the session is metered under it whatever happens to that
+ *             isolate. A ticket no session took is settled at nothing by `sweep`.
  *
- * Storage layout (JSON): `slot:<holder>` lease, `wait:<seq>` place in line, `sess:<id>` session record.
+ * Storage layout (JSON): `slot:<holder>` lease, `wait:<seq>` place in line, `sess:<id>` session record,
+ * `tick:<opId>` reservation ticket, `ended:<reviewId>` a review that ended (its new sessions are drained at once).
+ *
+ * formal/budget/Sessions.tla models the sessions, tickets and their metering.
  */
 
 export interface SlotOptions {
@@ -26,6 +35,11 @@ export interface SlotOptions {
   leaseMs: number;
   /** Keep-alive of a session: idle longer than this, the service has closed it (BROWSER-019). */
   keepAliveMs: number;
+  /**
+   * BROWSER-018: a session record, ticket or ended review with no activity for this long is drained by `sweep`
+   * (its closer is gone). Default `leaseMs`: no step holds a session that long.
+   */
+  staleMs?: number;
   /**
    * BROWSER-012: least time between two new browser launches of the repository, so that a wide fan-out
    * starts its browsers staggered, under the account's launch rate (3 new browsers per second on Workers
@@ -54,15 +68,37 @@ export interface SessionRecord {
   freeAt: number | null;
   /** Time the session had at least one execution running, as its executions reported it. */
   busyMs: number;
-  /** When it is known to have ended (failed, disconnected, or idle past its keep-alive); null while it may be open. */
+  /** When it is known to have ended (idle past its keep-alive); null while it may be open. */
   endedAt: number | null;
+  /**
+   * When its holder dropped it (it failed to connect, or disconnected): never offered again, but the session itself
+   * may still be open, idling to its keep-alive, so it is still closed and metered. Absent in older records.
+   */
+  droppedAt?: number | null;
+  /** When it was last taken by a holder. Absent in older records. */
+  takenAt?: number | null;
   /** Handed out to be closed; never offered again. */
   draining: boolean;
+  /** When it was last handed out to be closed. Absent in older records. */
+  drainedAt?: number | null;
   /** Null when no reservation was made for it (a host without a budget): it is closed but not metered. */
   meter: SessionMeter | null;
 }
 
 export type DrainedSession = SessionRecord & { sessionId: string };
+
+/** BUDGET-012: a reservation made for a session not acquired yet. */
+export interface SessionTicket {
+  reviewId: string;
+  meter: SessionMeter;
+  at: number;
+}
+
+/** What `sweep` hands out: sessions to close and meter, tickets to settle at nothing. */
+export interface Swept {
+  sessions: DrainedSession[];
+  tickets: SessionTicket[];
+}
 
 interface Lease {
   holder: string;
@@ -77,10 +113,10 @@ interface Place {
 const SLOT = 'slot:';
 const WAIT = 'wait:';
 const SESSION = 'sess:';
+const TICKET = 'tick:';
+const ENDED = 'ended:';
 /** Free sessions as releases before BROWSER-018 kept them, owned by no review: forgotten (their keep-alive closes them). */
 const LEGACY_SESSION = 'session:';
-/** Records of sessions whose review never drained them (a Workflow that vanished) are forgotten after this long. */
-const RECORD_HORIZON_MS = 24 * 60 * 60_000;
 const SEQ = 'wait-seq';
 const NEXT_LAUNCH = 'launch-next';
 
@@ -168,27 +204,51 @@ export class BrowserSlots {
     this.kv.put(SESSION + sessionId, JSON.stringify(record));
   }
 
-  /** BROWSER-018: a session a review has just acquired; its holder has it. */
-  registerSession(sessionId: string, reviewId: string, meter: SessionMeter | null, now: number): void {
+  /** BUDGET-012: a reservation made for a session about to be acquired, kept until the session is registered under it. */
+  holdTicket(reviewId: string, meter: SessionMeter, now: number): void {
+    this.kv.put(TICKET + meter.opId, JSON.stringify({ reviewId, meter, at: now } satisfies SessionTicket));
+  }
+
+  /**
+   * BROWSER-018: a session a review has just acquired; its holder has it. `ticket` is the reservation's operation id
+   * (`holdTicket`), or the meter itself; the session is metered under it. Returns true when the review has ended
+   * (`endReview`): the session is drained at once, to be closed and metered now.
+   */
+  registerSession(sessionId: string, reviewId: string, ticket: string | SessionMeter | null, now: number): boolean {
     for (const [key] of this.kv.list(LEGACY_SESSION)) this.kv.delete(key);
-    for (const [key, value] of this.kv.list(SESSION)) {
-      const r = JSON.parse(value) as SessionRecord;
-      if (now - Math.max(r.acquiredAt, r.freeAt ?? 0, r.endedAt ?? 0) > RECORD_HORIZON_MS) this.kv.delete(key);
-    }
-    this.write(sessionId, { reviewId, acquiredAt: now, freeAt: null, busyMs: 0, endedAt: null, draining: false, meter });
+    let meter: SessionMeter | null = null;
+    if (typeof ticket === 'string') {
+      const raw = this.kv.get(TICKET + ticket);
+      meter = raw ? (JSON.parse(raw) as SessionTicket).meter : null;
+      this.kv.delete(TICKET + ticket);
+    } else meter = ticket;
+    const ended = this.kv.get(ENDED + reviewId) !== null;
+    this.write(sessionId, {
+      reviewId,
+      acquiredAt: now,
+      freeAt: null,
+      busyMs: 0,
+      endedAt: null,
+      droppedAt: null,
+      takenAt: now,
+      draining: ended,
+      drainedAt: ended ? now : null,
+      meter,
+    });
+    return ended;
   }
 
   /**
    * A free session of this review, taken for exclusive use; null when there is none (BROWSER-018). The most
    * recently freed is taken first, so the fewest sessions stay warm. A session idle for longer than 80% of its
    * keep-alive is not offered (it may close while being connected); one idle past its keep-alive is recorded as
-   * ended then, when the service closed it.
+   * ended then, when the service closed it. A dropped or draining session is never offered.
    */
   takeSession(reviewId: string, now: number): string | null {
     let best: { id: string; record: SessionRecord } | null = null;
     for (const [key, value] of this.kv.list(SESSION)) {
       const record = JSON.parse(value) as SessionRecord;
-      if (record.reviewId !== reviewId || record.draining || record.endedAt !== null || record.freeAt === null) continue;
+      if (record.reviewId !== reviewId || record.draining || record.endedAt !== null || (record.droppedAt ?? null) !== null || record.freeAt === null) continue;
       const id = key.slice(SESSION.length);
       if (now - record.freeAt >= this.opts.keepAliveMs) {
         this.write(id, { ...record, endedAt: record.freeAt + this.opts.keepAliveMs });
@@ -198,7 +258,7 @@ export class BrowserSlots {
       if (!best || record.freeAt > best.record.freeAt!) best = { id, record };
     }
     if (!best) return null;
-    this.write(best.id, { ...best.record, freeAt: null });
+    this.write(best.id, { ...best.record, freeAt: null, takenAt: now });
     return best.id;
   }
 
@@ -210,11 +270,14 @@ export class BrowserSlots {
     this.write(sessionId, { ...record, busyMs: record.busyMs + Math.max(0, busyMs), freeAt: now });
   }
 
-  /** The session failed or disconnected: it ended now and is never offered again. */
+  /**
+   * The session failed or disconnected: it is never offered again. It is not known to have ended (Browser Run may
+   * keep it open, idle, until its keep-alive), so the review still closes it and meters it to its close.
+   */
   dropSession(sessionId: string, busyMs: number, now: number): void {
     const record = this.record(sessionId);
     if (!record) return;
-    this.write(sessionId, { ...record, busyMs: record.busyMs + Math.max(0, busyMs), endedAt: record.endedAt ?? now });
+    this.write(sessionId, { ...record, busyMs: record.busyMs + Math.max(0, busyMs), droppedAt: record.droppedAt ?? now });
   }
 
   /**
@@ -223,15 +286,52 @@ export class BrowserSlots {
    * gone (the review's steps are done) and is closed as well. Asking again returns the same sessions until
    * they are forgotten, so a retried step closes and meters what an interrupted one did not.
    */
-  drainSessions(reviewId: string): DrainedSession[] {
+  drainSessions(reviewId: string, now?: number): DrainedSession[] {
     const drained: DrainedSession[] = [];
     for (const [key, value] of this.kv.list(SESSION)) {
       const record = JSON.parse(value) as SessionRecord;
       if (record.reviewId !== reviewId) continue;
-      if (!record.draining) this.kv.put(key, JSON.stringify({ ...record, draining: true }));
-      drained.push({ ...record, draining: true, sessionId: key.slice(SESSION.length) });
+      const next = record.draining ? record : { ...record, draining: true, drainedAt: now ?? record.drainedAt ?? null };
+      if (next !== record) this.kv.put(key, JSON.stringify(next));
+      drained.push({ ...next, sessionId: key.slice(SESSION.length) });
     }
     return drained;
+  }
+
+  /**
+   * BROWSER-018: the review ended (cancelled, superseded, or its Workflow stopped): its sessions are drained, and a
+   * session a step of it still registers later is drained as it registers.
+   */
+  endReview(reviewId: string, now: number): DrainedSession[] {
+    this.kv.put(ENDED + reviewId, String(now));
+    return this.drainSessions(reviewId, now);
+  }
+
+  /**
+   * BROWSER-018, BUDGET-012: what no closer came back for. A session record with no activity for `staleMs` (a
+   * Workflow that was terminated, or a closer that died after draining) is drained, again if need be, to be closed,
+   * metered and settled, never deleted unmetered; a ticket no session took in that time is handed out to be
+   * settled at nothing, and deleted. Old markers of ended reviews are deleted.
+   */
+  sweep(now: number): Swept {
+    const horizon = this.opts.staleMs ?? this.opts.leaseMs;
+    const out: Swept = { sessions: [], tickets: [] };
+    for (const [key, value] of this.kv.list(SESSION)) {
+      const r = JSON.parse(value) as SessionRecord;
+      const last = Math.max(r.acquiredAt, r.freeAt ?? 0, r.endedAt ?? 0, r.droppedAt ?? 0, r.takenAt ?? 0, r.drainedAt ?? 0);
+      if (now - last <= horizon) continue;
+      const next: SessionRecord = { ...r, draining: true, drainedAt: now };
+      this.kv.put(key, JSON.stringify(next));
+      out.sessions.push({ ...next, sessionId: key.slice(SESSION.length) });
+    }
+    for (const [key, value] of this.kv.list(TICKET)) {
+      const t = JSON.parse(value) as SessionTicket;
+      if (now - t.at <= horizon) continue;
+      this.kv.delete(key);
+      out.tickets.push(t);
+    }
+    for (const [key, value] of this.kv.list(ENDED)) if (now - Number(value) > horizon * 48) this.kv.delete(key);
+    return out;
   }
 
   /** Closed and metered: the records are no longer needed. */
@@ -243,7 +343,7 @@ export class BrowserSlots {
   freeSessions(): number {
     return this.kv.list(SESSION).filter(([, value]) => {
       const r = JSON.parse(value) as SessionRecord;
-      return r.freeAt !== null && r.endedAt === null && !r.draining;
+      return r.freeAt !== null && r.endedAt === null && (r.droppedAt ?? null) === null && !r.draining;
     }).length;
   }
 }

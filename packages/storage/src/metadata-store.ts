@@ -1017,17 +1017,24 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
    * BUDGET-006: append priced entries, in order, to the hash-chained ledger in one transaction. Like the
    * audit log, a writer that lost a race for the head retries; the chain never forks.
    */
-  appendSpend(entries: SpendEntryInput[]): Promise<SpendEntry[]> {
+  appendSpend(entries: SpendEntryInput[], opts: { oncePerOp?: boolean } = {}): Promise<SpendEntry[]> {
     if (entries.length === 0) return Promise.resolve([]);
-    const result = this.spendQueue.then(() => this.appendSpendNow(entries));
+    const once = opts.oncePerOp ? entries[0]!.opId : null;
+    if (once !== null && entries.some((e) => e.opId !== once)) return Promise.reject(new YomoraiError('invalid_input', 'entries appended once per operation carry one operation id'));
+    const result = this.spendQueue.then(() => this.appendSpendNow(entries, once));
     this.spendQueue = result.catch(() => undefined);
     return result;
   }
 
-  private async appendSpendNow(inputs: SpendEntryInput[]): Promise<SpendEntry[]> {
+  private async appendSpendNow(inputs: SpendEntryInput[], once: string | null): Promise<SpendEntry[]> {
     let lastError: unknown;
+    // BUDGET-012: the head moves only while the operation has no entry; checked in the same transaction as the insert.
+    const absent = once === null ? '' : ' AND NOT EXISTS (SELECT 1 FROM spend_entries WHERE op_id = ?)';
+    const recorded = async () => (once === null ? [] : this.listSpend({ opId: once, limit: 100_000 }));
     for (let attempt = 0; attempt < AUDIT_APPEND_ATTEMPTS; attempt++) {
       if (attempt > 0) await this.sleep(Math.min(AUDIT_BACKOFF_CAP_MS, 2 ** (attempt - 1)) * (0.5 + Math.random()));
+      const already = await recorded();
+      if (already.length > 0) return already;
       const head = (await this.db.all<{ seq: number; hash: string }>('SELECT seq, hash FROM spend_head WHERE id = 1'))[0];
       if (!head) throw new YomoraiError('internal', 'spend ledger is not initialised; apply migrations first');
       let seq = Number(head.seq);
@@ -1045,7 +1052,7 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
       const last = entries.at(-1)!;
       try {
         const results = await this.db.batch([
-          { sql: 'UPDATE spend_head SET seq = ?, hash = ? WHERE id = 1 AND seq = ? AND hash = ?', params: [last.seq, last.hash, head.seq, head.hash] },
+          { sql: 'UPDATE spend_head SET seq = ?, hash = ? WHERE id = 1 AND seq = ? AND hash = ?' + absent, params: [last.seq, last.hash, head.seq, head.hash, ...(once === null ? [] : [once])] },
           ...entries.map((e) => ({
             sql: `INSERT INTO spend_entries (seq, id, review_id, repository, installation_id, op_id, category, stage, model, cost_micros, at, day, month, doc, prev_hash, hash)
                   SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM spend_head WHERE id = 1 AND seq = ? AND hash = ?)`,
@@ -1073,6 +1080,7 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
         ]);
         if (results[0]?.changes === 1 && results.slice(1).every((r) => r.changes === 1)) return entries;
         if (results.some((r) => r.changes === 1)) throw new YomoraiError('internal', 'spend ledger head and entries disagree');
+        // Nothing was written: another writer moved the head, or recorded this operation first (seen on the next attempt).
       } catch (error) {
         if (error instanceof YomoraiError) throw error;
         lastError = error;

@@ -56,7 +56,7 @@ describe('wide fan-out on Browser Run', () => {
           give: async (id, usage) => slots.giveSession(id, usage.busyMs, Date.now()),
           drop: async (id, usage) => slots.dropSession(id, usage.busyMs, Date.now()),
           launchTurn: async () => slots.reserveLaunch(Date.now()),
-          opened: async (id) => slots.registerSession(id, 'rev-1', null, Date.now()),
+          opened: async (id) => void slots.registerSession(id, 'rev-1', null, Date.now()),
         },
         keepAliveMs: BROWSER_KEEP_ALIVE_MS,
       });
@@ -86,7 +86,7 @@ describe('wide fan-out on Browser Run', () => {
           drain: async (id) => slots.drainSessions(id),
           forget: async (ids) => slots.forgetSessions(ids),
           close: (id) => closeBrowserRunSession({ fetch: async () => undefined } as never, connect as never, id),
-          store: { appendSpend: async () => [], listSpend: async () => [] },
+          store: { appendSpend: async () => [] },
           settle: async () => {},
           now: () => Date.now(),
           keepAliveMs: BROWSER_KEEP_ALIVE_MS,
