@@ -549,6 +549,23 @@ judging, repair and fallback calls 120 s; the linker 60 s. A call that hangs
 is cut off; a slow one is not. Change one with
 `models.profiles.<site>.timeoutMs`.
 
+A timeout is a deadline for the whole call to the provider, rate-limit waits
+included: each attempt gets what is left of it, and a wait that does not fit
+is not made (MODEL-016). A structured call (one reply, with its retries and
+repairs) gets `timeoutMs` × (1 + retries) for its model, and as much again
+for the fallback if it gets there. With the defaults a classification call
+takes at most 4 + 4 minutes.
+
+These bounds have to fit the review's Workflow steps, which run for at most
+25 minutes. A step's model calls are stopped 20 minutes in, leaving 5 minutes
+for the report and its publication; a call still running then is decided by
+the rules and recorded as an evidence gap, so the step finishes. So that one
+slow call cannot take a whole stage, a configuration is refused when any call
+site's `timeoutMs` × (1 + retries), plus the fallback's, exceeds 10 minutes;
+the error names the profile (or `models.maxRetries`) to lower. The example
+above, 180 s with one retry, is 6 + 4 = 10 minutes and is accepted;
+`maxRetries: 3` with the default timeouts (8 + 8 minutes) is not.
+
 `models.maxRetries` (default 1, at most 3) is how often a call is repeated
 after invalid output or an unavailable provider; `profiles.<site>.retries`
 overrides it per call site. Invalid output still invalid after the last

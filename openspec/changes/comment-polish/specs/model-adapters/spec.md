@@ -21,6 +21,14 @@ ID MODEL-016. A model call refused for a documented transient reason, a rate lim
 - **WHEN** a structured call retries an unavailable model, repairs a cut-off reply or retries invalid output
 - **THEN** its attempts with one model take at most the profile's `timeoutMs` × (1 + `retries`), each attempt's timeout capped by what is left, and none starts once it is spent; the fallback model gets a budget of its own
 
+#### Scenario: A profile whose worst case cannot fit a step
+- **WHEN** a configuration gives a call site `timeoutMs` × (1 + retries) that, with the fallback's, exceeds 10 minutes
+- **THEN** it is refused at validation with a message at `models.profiles.<site>` (or `models.profiles.fallback`, or `models.maxRetries` when that is the cause) naming the worst case and the 10-minute bound
+
+#### Scenario: The stage deadline
+- **WHEN** a review step's model calls are still running 20 minutes into the step (5 minutes before its 25-minute timeout)
+- **THEN** they stop as `provider_unavailable`, the differences they concern are decided by the rules with an evidence gap, and the step finishes; two worst-case calls in a row always fit before the deadline
+
 #### Scenario: The provider stays unavailable during classification
 - **WHEN** every classification call fails with `provider_unavailable` after its retries
 - **THEN** the review finishes, the differences are decided without an assessment with rule `provider_unavailable`, the review is partial, and an evidence gap names the error code

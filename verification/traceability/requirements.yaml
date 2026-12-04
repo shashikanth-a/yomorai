@@ -3105,6 +3105,8 @@ requirements:
       - One deadline per call
       - The caller aborts during a wait
       - A structured call has a time budget
+      - A profile whose worst case cannot fit a step
+      - The stage deadline
       - The provider stays unavailable during classification
       - A refused input
       - The linker unavailable for an informational difference
@@ -3123,6 +3125,8 @@ requirements:
       - "3.2"
       - "3.3"
       - "3.4"
+      - "3.5"
+      - "3.6"
       - "7.1"
       - "7.2"
       - "8.3"

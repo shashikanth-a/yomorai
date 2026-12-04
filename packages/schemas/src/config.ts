@@ -264,6 +264,29 @@ export const CallProfileConfig = z.strictObject({
 });
 export type CallProfileConfig = z.infer<typeof CallProfileConfig>;
 
+/** MODEL-014: each call site's timeout when its profile sets none. Generous: a call that hangs is cut off, a slow one is not. */
+export const CALL_SITE_TIMEOUT_MS: Readonly<Record<CallSite, number>> = {
+  intent: 90_000,
+  visual: 120_000,
+  classify: 120_000,
+  draft: 90_000,
+  judge: 120_000,
+  repair: 120_000,
+  fallback: 120_000,
+  intent_link: 60_000,
+};
+
+/**
+ * MODEL-016: the longest one model call may take, its own attempts and its fallback's together. A Workflow step runs
+ * for at most 25 minutes, and its model calls are cut off 20 minutes in (the stage deadline) to leave room for the
+ * report and the publication; 10 minutes lets a full call, fallback included, fit that deadline twice over, so one
+ * slow call never takes a whole stage.
+ */
+export const MAX_CALL_MS = 10 * 60_000;
+
+/** MODEL-016: the call sites that start a call; `repair` attempts share the budget of the call they repair, and `fallback` is part of every call. */
+const STARTING_SITES = ['intent', 'visual', 'classify', 'draft', 'judge', 'intent_link'] as const;
+
 export const ModelsConfig = z.object({
   visual: ModelRole.optional(),
   reasoning: ModelRole.optional(),
@@ -497,6 +520,25 @@ export function modelProfileIssues(models: ModelsInput): { path: (string | numbe
       out.push({ path: ['models', ...name.split('.'), 'model'], message: `model "${role.model}" has not been verified against its documentation and may not be configured yet` });
     if (name.startsWith('visual') && documented && documented.imageInput !== true)
       out.push({ path: ['models', ...name.split('.'), 'model'], message: `model "${role.model}" is not documented to accept images` });
+  }
+  // MODEL-016: a call's worst case, timeoutMs × (1 + retries) for its model and again for the fallback, must fit.
+  const budget = (site: CallSite) => (models.profiles[site]?.timeoutMs ?? CALL_SITE_TIMEOUT_MS[site]) * (1 + (models.profiles[site]?.retries ?? models.maxRetries));
+  const blamed = new Set<string>();
+  for (const site of STARTING_SITES) {
+    const own = budget(site);
+    const fallback = budget('fallback');
+    if (own + fallback <= MAX_CALL_MS) continue;
+    const at = (s: CallSite) => models.profiles[s]?.timeoutMs !== undefined || models.profiles[s]?.retries !== undefined;
+    const path = at(site) ? ['models', 'profiles', site] : at('fallback') ? ['models', 'profiles', 'fallback'] : ['models', 'maxRetries'];
+    if (blamed.has(path.join('.'))) continue;
+    blamed.add(path.join('.'));
+    const min = (ms: number) => Math.round(ms / 6_000) / 10 + ' min';
+    out.push({
+      path,
+      message:
+        `${/^[aeiou]/.test(site) ? 'an' : 'a'} ${site} call could take ${min(own + fallback)} (timeoutMs × (1 + retries): ${min(own)}, plus ${min(fallback)} for the fallback), more than the ${min(MAX_CALL_MS)} a call may take within a review step; ` +
+        'lower timeoutMs or retries',
+    });
   }
   for (const site of CallSite.options) {
     const profile = models.profiles[site];

@@ -48,7 +48,9 @@ combinations (#958 to #961, #964, #965) and allOf with more than one branch (#93
    step timeouts. Each adapter call now has one deadline, the request's timeout: attempts get what is left, a
    wait that does not fit is not made, and the caller's signal ends a wait at once. `completeJson` gives the
    attempts with one model a budget of `timeoutMs` × (1 + `retries`) (the fallback has its own), so a default
-   classification call takes at most 8 min, inside the 25 min step.
+   classification call takes at most 8 min. Configuration refuses a call site whose worst case, with the
+   fallback's, exceeds 10 min, and a stage step's model calls stop 20 min into its 25 min timeout, so the
+   waves of classification batches in one step end in evidence gaps rather than a failed step.
 6. **Untyped nodes (MODEL-018).** A node without `type` that carries string, number, array or object keywords
    (zod's `unrepresentable: 'any'`) is projected and checked like a typed one.
 

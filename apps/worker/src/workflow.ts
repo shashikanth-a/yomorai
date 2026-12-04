@@ -27,7 +27,7 @@ import {
   type EnginePorts,
   type Prepared,
 } from './review-run.ts';
-import { finishReview, runReviewSteps, type StepRuntime } from './review-steps.ts';
+import { finishReview, runReviewSteps, stageModelSignal, type StepRuntime } from './review-steps.ts';
 import { browserLimitOf } from './browser-slots.ts';
 import { closeReviewBrowsers, preparedConfig, withEnginePorts, type AgentRpc, type LedgerRpc, type PortsContext } from './engine-ports.ts';
 
@@ -160,9 +160,9 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
             deadline,
           );
         },
-        runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage)),
+        runUntil: (stage) => withPorts('stage:' + stage, (ports) => runPreparedUntil(ports, inputs, inputKey, stage, stageModelSignal())),
         runPerformance: () => withPorts('stage:measure_performance', (ports) => runPreparedPerformance(ports, inputs, inputKey)),
-        runVision: () => withPorts('stage:describe_visual', (ports) => runPreparedVision(ports, inputs, inputKey)),
+        runVision: () => withPorts('stage:describe_visual', (ports) => runPreparedVision(ports, inputs, inputKey, stageModelSignal())),
         planned: () =>
           withPorts('plan', async (ports) => {
             const { scenarios, config } = await plannedScenarios(ports, inputs, inputKey);

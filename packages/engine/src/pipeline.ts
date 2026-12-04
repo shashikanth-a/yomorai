@@ -133,6 +133,12 @@ export interface RunOptions {
    * classification. Without this, a whole-review run starts it in the background.
    */
   vision?: true;
+  /**
+   * MODEL-016: the stage's deadline for model calls. When it aborts, calls still running stop and fail as
+   * `provider_unavailable`, so what they were deciding is decided by the rules and recorded as an evidence gap, and
+   * the stage finishes inside its step instead of failing it.
+   */
+  modelSignal?: AbortSignal;
 }
 
 interface DeploymentsResult {
@@ -368,6 +374,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       ...(config.models.gateway ? { cacheTtlSeconds: config.models.gateway.cacheTtlSeconds } : {}),
       hooks: modelHooks(name, stage),
       span,
+      ...(opts.modelSignal ? { signal: opts.modelSignal } : {}),
     };
   };
 

@@ -218,8 +218,9 @@ export const DESCRIPTIONS: Record<string, string> = {
   'models.profiles.<name>.topP': "Nucleus sampling, sent as `top_p`. Default: the model's recommendation where the catalogue records one, else not sent.",
   'models.profiles.<name>.topK':
     "Sent as `top_k`. Accepted only for a model the catalogue records as accepting it (the Workers AI defaults; Mistral Small 3.1 takes 1 to 50); for any other model it is a configuration error. Default: the model's recommendation where the catalogue records one, else not sent.",
-  'models.profiles.<name>.timeoutMs': 'Per-call timeout in milliseconds.',
-  'models.profiles.<name>.retries': 'Attempts after the first for invalid output or an unavailable provider. Default: `models.maxRetries`.',
+  'models.profiles.<name>.timeoutMs':
+    'Timeout of one call in milliseconds, retries and rate-limit waits included; default 90 s for intent and drafting, 60 s for the linker, 120 s otherwise. A call site whose `timeoutMs` × (1 + retries), plus the same for `fallback`, exceeds 10 minutes is refused.',
+  'models.profiles.<name>.retries': 'Attempts after the first for invalid output or an unavailable provider, all within `timeoutMs` × (1 + retries). Default: `models.maxRetries`.',
   'models.profiles.<name>.structuredOutput':
     '`json_schema` sends the reply schema, `json_object` asks for JSON, `none` for neither. Default: `json_schema` where the model documents it. Replies are always validated.',
   'models.redaction': 'What is filled in an image before any vision call, besides `analysis.visual.masks`: an image whose sensitive regions cannot be determined is not sent (`image_not_redactable`).',
@@ -229,7 +230,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'models.gateway.id': "The gateway's id.",
   'models.gateway.cacheTtlSeconds': "How long an identical request is answered from the cache, in seconds (the gateway's minimum is 60).",
   'models.retention': 'What is kept of each model call: prompts and responses (`full`), only model, token counts and outcome (`metadata_only`), or nothing (`none`).',
-  'models.maxRetries': 'How often a model call is repeated after output that fails validation. After that the output is discarded and the review continues without it.',
+  'models.maxRetries':
+    'How often a model call is repeated after output that fails validation or an unavailable provider. After that the output is discarded and the review continues without it. Counts toward the 10-minute bound on a call (`models.profiles.<name>.timeoutMs`).',
   'models.maxConcurrentCalls':
     'Independent model calls of one role (classification batches) in flight at once. Results are the same as one after another; each call is reserved and recorded on its own.',
 

@@ -118,6 +118,8 @@ export interface CompleteJsonOptions<T> {
   span?: Span;
   /** MODEL-016: the clock of the call's time budget (tests pass a fake one). */
   now?: () => number;
+  /** MODEL-016: ends the call's attempts and waits when it aborts (a stage's deadline); else the request's own signal. */
+  signal?: AbortSignal;
 }
 
 /** MODEL-016: the time the attempts with one model may take together. */
@@ -185,7 +187,8 @@ function shaped(request: ModelRequest, profile: CallProfileRecord, maxOutputToke
 }
 
 export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<CompleteJsonResult<T>> {
-  const guarded = guardRequest(o.request, o.redactor);
+  const signal = o.signal ?? o.request.signal;
+  const guarded = guardRequest(signal ? { ...o.request, signal } : o.request, o.redactor);
   const jsonSchema = o.request.json ? responseSchema(o.task, o.schema) : undefined;
   const cache: ModelRequest['cache'] = o.retention === 'none' ? { skip: true } : o.cacheTtlSeconds ? { ttlSeconds: o.cacheTtlSeconds } : undefined;
   const calls: ModelAttempt[] = [];
@@ -349,7 +352,7 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
         const code = (error as { code?: string }).code;
         if (!(error instanceof YomoraiError) || !UNAVAILABLE.has(code ?? '')) throw error;
         // A call the caller gave up on is not tried again, nor handed to the fallback.
-        if (o.request.signal?.aborted) throw error;
+        if (signal?.aborted) throw error;
         // Unavailable: try again within the profile's bound and time budget, then the fallback, if any (MODEL-011).
         if (unavailableRetries < target.profile.retries && code === 'provider_unavailable' && timeLeft()) {
           unavailableRetries++;

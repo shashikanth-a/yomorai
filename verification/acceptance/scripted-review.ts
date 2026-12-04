@@ -109,6 +109,8 @@ export async function scriptedReview(opts: {
   categories?: ('dom' | 'runtime' | 'functional' | 'visual' | 'accessibility')[];
   /** Give the page an "Open menu" button, from which an interaction scenario is derived. */
   menu?: boolean;
+  /** MODEL-016: the stage deadline for model calls. */
+  modelSignal?: AbortSignal;
 }) {
   const browser = scriptedBrowser({ pageError: opts.pageError ?? false, menu: opts.menu ?? false });
   const engine = await createLocalEngine({
@@ -145,6 +147,7 @@ export async function scriptedReview(opts: {
       preview: { environment: 'preview', url: 'https://preview.example.com', provider: 'static', deploymentId: 'v', sha: 'b'.repeat(40), source: 'test', readyAt: null },
     },
     only: { categories: opts.categories ?? ['dom', 'runtime'] },
+    ...(opts.modelSignal ? { modelSignal: opts.modelSignal } : {}),
   });
   return { engine, outcome, browser };
 }
