@@ -26,14 +26,24 @@ export interface CompareVisualInput {
   productionSecondPass?: VisualCapture | null;
   preview: VisualCapture | null;
   /**
-   * CLASS-009: third-party style sheets and fonts both captures loaded from the same URL with different content
-   * (`host/path`, no query). Pixels no structural difference accounts for are then put down to them.
+   * CLASS-009: third-party style sheets and fonts both captures loaded from the same URL with different content.
+   * Pixels no structural difference accounts for are put down to one only where they are text set in a font family
+   * it serves; a file that serves no font family accounts for nothing.
    */
-  thirdPartyDiffers?: string[];
+  thirdPartyDiffers?: ThirdPartyDifference[];
   config: VisualConfig;
   context: AnalysisContext;
   evidence: EvidenceRefs;
   idPrefix: string;
+}
+
+/** CLASS-009: a third-party file the two environments were served in different versions. */
+export interface ThirdPartyDifference {
+  /** `host/path`: the query is left out, as it can carry a key. */
+  resource: string;
+  kind: ThirdPartyResource['kind'];
+  /** The font families it serves (lower case); empty for a file that is not a font or a font style sheet. */
+  families: string[];
 }
 
 export interface CompareVisualResult {
@@ -318,38 +328,41 @@ function interpret(input: CompareVisualInput, p: Prepared, main: DiffOutcome | n
     });
   }
 
-  // CLASS-009: the environments were served different versions of a third-party style sheet or font. Only pixels no
-  // structural difference accounts for are put down to it; a changed element is still reported as such.
-  const vendor = (input.thirdPartyDiffers ?? []).slice(0, 5);
-  const vendorNote = vendor.length ? `; the two environments were served different versions of ${vendor.join(', ')}` : '';
-  const pixelDraft = (box: Box, facts: Record<string, unknown>, noise: boolean): ObservationDraft => ({
+  // CLASS-009: the environments were served different versions of a third-party font or font style sheet. Only pixels
+  // no structural difference accounts for, lying on text set in a family it serves, are put down to it; a changed
+  // element, an image or anything else on the page is still reported.
+  const glyphCause = fontCause(input.thirdPartyDiffers ?? [], prodDom, prevDom);
+  const pixelDraft = (box: Box, facts: Record<string, unknown>, noise: boolean, vendor: VendorCause | null): ObservationDraft => ({
     category: 'visual',
     kind: 'pixel_change',
     region: box,
-    severityHint: noise || vendor.length ? 'info' : diff && area(box) * prevScale * prevScale >= 0.02 * diff.width * diff.height ? 'medium' : 'low',
-    environmentalCause: noise ? 'self_variance' : vendor.length ? 'third_party_resource' : null,
+    severityHint: noise || vendor ? 'info' : diff && area(box) * prevScale * prevScale >= 0.02 * diff.width * diff.height ? 'medium' : 'low',
+    environmentalCause: noise ? 'self_variance' : vendor ? 'third_party_resource' : null,
     summary: noise
       ? `Pixels differ at ${Math.round(box.x)},${Math.round(box.y)} (${Math.round(box.width)}×${Math.round(box.height)}); the same area also differs between two production captures`
-      : `Pixels differ at ${Math.round(box.x)},${Math.round(box.y)} (${Math.round(box.width)}×${Math.round(box.height)}) with no structural difference accounting for it` + vendorNote,
-    facts: { ...facts, diffRatio: diff?.diffRatio ?? null, selfVariance: noise, ...(vendor.length && !noise ? { thirdPartyDiffers: vendor } : {}) },
+      : `Pixels differ at ${Math.round(box.x)},${Math.round(box.y)} (${Math.round(box.width)}×${Math.round(box.height)}) with no structural difference accounting for it` + vendorNote(vendor),
+    facts: { ...facts, diffRatio: diff?.diffRatio ?? null, selfVariance: noise, ...(vendor && !noise ? { thirdPartyDiffers: vendor.resources, fontFamilies: vendor.families } : {}) },
     completeness: prodDom && prevDom ? 1 : 0.5,
   });
   const unexplained: { box: Box; diffPixels: number }[] = [];
   regions.forEach((region, i) => {
-    if (selfVariant(region.box)) drafts.push(pixelDraft(region.box, { diffPixels: region.diffPixels }, true));
+    if (selfVariant(region.box)) drafts.push(pixelDraft(region.box, { diffPixels: region.diffPixels }, true, null));
     else if (!explained.has(i)) unexplained.push(region);
   });
   const largest = [...unexplained].sort((a, b) => b.diffPixels - a.diffPixels).slice(0, MAX_PIXEL_OBSERVATIONS);
   for (const region of unexplained) {
-    if (largest.includes(region)) drafts.push(pixelDraft(region.box, { diffPixels: region.diffPixels }, false));
+    if (largest.includes(region)) drafts.push(pixelDraft(region.box, { diffPixels: region.diffPixels }, false, glyphCause(region.box)));
   }
-  const rest = unexplained.filter((r) => !largest.includes(r));
-  if (rest.length > 0) {
-    const x = Math.min(...rest.map((r) => r.box.x));
-    const y = Math.min(...rest.map((r) => r.box.y));
-    const bounds = { x, y, width: Math.max(...rest.map((r) => r.box.x + r.box.width)) - x, height: Math.max(...rest.map((r) => r.box.y + r.box.height)) - y };
-    const draft = pixelDraft(bounds, { aggregated: true, regionCount: rest.length, diffPixels: rest.reduce((n, r) => n + r.diffPixels, 0) }, false);
-    drafts.push({ ...draft, summary: `${rest.length} further small areas differ with no structural difference accounting for them` + vendorNote });
+  // The rest is summarised in one observation per cause: what a font accounts for, and what nothing does.
+  const rest = unexplained.filter((r) => !largest.includes(r)).map((r) => ({ ...r, vendor: glyphCause(r.box) }));
+  for (const group of [rest.filter((r) => r.vendor), rest.filter((r) => !r.vendor)]) {
+    if (group.length === 0) continue;
+    const x = Math.min(...group.map((r) => r.box.x));
+    const y = Math.min(...group.map((r) => r.box.y));
+    const bounds = { x, y, width: Math.max(...group.map((r) => r.box.x + r.box.width)) - x, height: Math.max(...group.map((r) => r.box.y + r.box.height)) - y };
+    const vendor = mergeCauses(group.map((r) => r.vendor));
+    const draft = pixelDraft(bounds, { aggregated: true, regionCount: group.length, diffPixels: group.reduce((n, r) => n + r.diffPixels, 0) }, false, vendor);
+    drafts.push({ ...draft, summary: `${group.length} further small areas differ with no structural difference accounting for them` + vendorNote(vendor) });
   }
 
   return {
@@ -366,29 +379,100 @@ function interpret(input: CompareVisualInput, p: Prepared, main: DiffOutcome | n
 
 /**
  * CLASS-009: the third-party style sheets and fonts the two captures loaded from the same URL with different content,
- * as `host/path` (the query is left out: it can carry a key). A URL only one capture loaded is a change of the page,
- * not of what the provider served, and is not listed.
+ * by `host/path` (the query is left out: it can carry a key), with the font families they serve. A URL only one
+ * capture loaded is a change of the page, not of what the provider served, and is not listed.
  */
-export function thirdPartyDiffers(production: readonly ThirdPartyResource[], preview: readonly ThirdPartyResource[]): string[] {
+export function thirdPartyDiffers(production: readonly ThirdPartyResource[], preview: readonly ThirdPartyResource[]): ThirdPartyDifference[] {
   const byUrl = (list: readonly ThirdPartyResource[]) => {
-    const m = new Map<string, Set<string>>();
-    for (const r of list) m.set(r.url, (m.get(r.url) ?? new Set()).add(r.sha256));
+    const m = new Map<string, ThirdPartyResource[]>();
+    for (const r of list) m.set(r.url, [...(m.get(r.url) ?? []), r]);
     return m;
   };
   const a = byUrl(production);
   const b = byUrl(preview);
-  const out = new Set<string>();
-  for (const [url, hashes] of a) {
-    const other = b.get(url);
-    if (!other || (hashes.size === other.size && [...hashes].every((h) => other.has(h)))) continue;
+  const out = new Map<string, ThirdPartyDifference>();
+  for (const [url, mine] of a) {
+    const theirs = b.get(url);
+    if (!theirs) continue;
+    const hashes = new Set(mine.map((r) => r.sha256));
+    const other = new Set(theirs.map((r) => r.sha256));
+    if (hashes.size === other.size && [...hashes].every((h) => other.has(h))) continue;
+    let resource: string;
     try {
       const u = new URL(url);
-      out.add(u.host + u.pathname);
+      resource = u.host + u.pathname;
     } catch {
-      // Not a URL the browser could have loaded.
+      continue; // Not a URL the browser could have loaded.
     }
+    const known = out.get(resource);
+    const families = new Set([...(known?.families ?? []), ...[...mine, ...theirs].flatMap((r) => r.families ?? []).map(familyKey)]);
+    out.set(resource, { resource, kind: known?.kind === 'stylesheet' ? 'stylesheet' : mine[0]!.kind, families: [...families].filter(Boolean).sort() });
   }
-  return [...out].sort();
+  return [...out.values()].sort((x, y) => (x.resource < y.resource ? -1 : x.resource > y.resource ? 1 : 0));
+}
+
+/** A font family name as compared: unquoted, lower case, single-spaced. */
+const familyKey = (name: string): string =>
+  name
+    .trim()
+    .replace(/^(['"])(.*)\1$/, '$2')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+
+/** CLASS-009: the third-party files a pixel region is put down to, and the font families of its text they serve. */
+interface VendorCause {
+  resources: string[];
+  families: string[];
+}
+
+/** Elements whose pixels are not glyphs: a region touching one is never put down to a font. */
+const NOT_TEXT = new Set(['img', 'svg', 'canvas', 'video', 'picture', 'iframe', 'object', 'embed']);
+/** Share of a region that must lie on text set in a served family. */
+const GLYPH_COVERAGE = 0.75;
+
+/**
+ * CLASS-009: decides, for a pixel region, whether a font served in two versions accounts for it. It does when both
+ * DOM snapshots are there, no image, canvas, SVG, video or frame touches the region, and at least three quarters of
+ * it lies on elements with their own text whose font (the first family of `font-family`) a differing file serves.
+ */
+function fontCause(differs: readonly ThirdPartyDifference[], prodDom: DomSnapshot | null, prevDom: DomSnapshot | null): (box: Box) => VendorCause | null {
+  const fonts = differs.filter((d) => d.families.length > 0);
+  if (!fonts.length || !prodDom || !prevDom) return () => null;
+  const served = new Set(fonts.flatMap((d) => d.families));
+  const nodes = [...prodDom.nodes, ...prevDom.nodes].filter((n) => n.visible && n.box && area(n.box) > 0);
+  const media = nodes.filter((n) => NOT_TEXT.has(n.tag.toLowerCase())).map((n) => n.box!);
+  const text = nodes
+    .filter((n) => n.text.trim() !== '')
+    .map((n) => ({ box: n.box!, family: familyKey((n.styles['font-family'] ?? '').split(',')[0] ?? '') }))
+    .filter((t) => served.has(t.family));
+  return (box) => {
+    if (area(box) === 0 || media.some((m) => overlapArea(box, m) > 0)) return null;
+    const near = text.filter((t) => overlapArea(box, t.box) > 0);
+    if (!near.length) return null;
+    // The share of the region on that text, by sampling a grid (the elements' boxes can overlap one another).
+    const steps = 16;
+    let on = 0;
+    for (let i = 0; i < steps; i++)
+      for (let j = 0; j < steps; j++) {
+        const px = box.x + ((i + 0.5) * box.width) / steps;
+        const py = box.y + ((j + 0.5) * box.height) / steps;
+        if (near.some((t) => px >= t.box.x && px < t.box.x + t.box.width && py >= t.box.y && py < t.box.y + t.box.height)) on++;
+      }
+    if (on / (steps * steps) < GLYPH_COVERAGE) return null;
+    const families = [...new Set(near.map((t) => t.family))].sort();
+    return { resources: fonts.filter((d) => d.families.some((f) => families.includes(f))).map((d) => d.resource), families };
+  };
+}
+
+function mergeCauses(causes: readonly (VendorCause | null)[]): VendorCause | null {
+  if (causes.some((c) => !c)) return null;
+  const all = causes as VendorCause[];
+  return { resources: [...new Set(all.flatMap((c) => c.resources))].sort(), families: [...new Set(all.flatMap((c) => c.families))].sort() };
+}
+
+function vendorNote(vendor: VendorCause | null): string {
+  if (!vendor) return '';
+  return `; it lies on text set in ${vendor.families.join(', ')}, and the two environments were served different versions of ${vendor.resources.slice(0, 5).join(', ')}, which ${vendor.resources.length === 1 ? 'serves' : 'serve'} that font`;
 }
 
 function maskEncoder(diff: PixelDiff): () => Uint8Array {

@@ -16,6 +16,7 @@ import {
   type Target,
 } from '@yomorai/schemas';
 import { decideRequest, isMutating, originOf, requestLabel, restrictStorageState, wouldBeGuardedInProduction } from './guard.ts';
+import { fontFaces, siteOf, type FontFaces } from './third-party.ts';
 import { collectDom, collectResources, describeFocus, detectChallenge, dialogOpen, NO_MOTION_CSS, settleRender } from './page-scripts.ts';
 
 /**
@@ -53,8 +54,44 @@ export interface PlaywrightProviderOptions {
 const GUARD_PROBE_PATH = '/__yomorai_guard_probe__';
 /** BROWSER-010: the longest wait for web fonts and a layout that holds across frames, after a page is otherwise ready. */
 const RENDER_SETTLE_MS = 1000;
-/** CLASS-009: third-party style sheets and fonts recorded per execution. */
+/** CLASS-009: third-party style sheets and fonts recorded per execution (the first by URL), and hashed at most. */
 const MAX_THIRD_PARTY = 50;
+const MAX_THIRD_PARTY_HASHED = 400;
+
+interface ThirdPartyFile {
+  url: string;
+  kind: 'stylesheet' | 'font';
+  sha256: string;
+  faces?: FontFaces;
+}
+
+/**
+ * CLASS-009: the record of an execution's third-party files: one entry per URL and content, the first
+ * `MAX_THIRD_PARTY` by URL (so the limit does not depend on the order responses completed in), with the font
+ * families each serves. A style sheet serves the families of its `@font-face` rules when it holds nothing else; a
+ * font serves the families a recorded font style sheet names it for.
+ */
+export function thirdPartyRecord(files: readonly (ThirdPartyFile | null)[]): { thirdParty: NonNullable<ResourceTiming['thirdParty']>; overLimit: number } {
+  const unique = new Map<string, ThirdPartyFile>();
+  for (const f of files) if (f) unique.set(f.url + '\u0000' + f.sha256, f);
+  const sorted = [...unique.values()].sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0));
+  const fontFamilies = new Map<string, Set<string>>();
+  for (const f of sorted) if (f.faces?.fontOnly) for (const face of f.faces.faces) for (const u of face.urls) fontFamilies.set(u, (fontFamilies.get(u) ?? new Set()).add(face.family));
+  const familiesOf = (f: ThirdPartyFile): string[] => {
+    const set = f.kind === 'font' ? fontFamilies.get(f.url) : f.faces?.fontOnly ? new Set(f.faces.faces.map((x) => x.family)) : undefined;
+    return set
+      ? [...set]
+          .filter((x) => x.length <= 200)
+          .sort()
+          .slice(0, 20)
+      : [];
+  };
+  const thirdParty = sorted.slice(0, MAX_THIRD_PARTY).map((f) => {
+    const families = familiesOf(f);
+    return { url: f.url, kind: f.kind, sha256: f.sha256, ...(families.length ? { families } : {}) };
+  });
+  return { thirdParty, overLimit: sorted.length - thirdParty.length };
+}
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>);
@@ -295,30 +332,46 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       /**
        * BROWSER-010: navigations of the main frame, counted as they commit: a link, a form, a script or the history
        * API can lead to another page after a step, not only a navigate step. `settledAt` is the count the last
-       * readiness wait covered; a page shown since then has not been awaited yet.
+       * readiness wait covered; a page shown since then has not been awaited yet. A same-document change that keeps
+       * the path and query (a hash, or `history.replaceState` of state only) shows the same page and is not counted;
+       * a new document (a reload, a form posted to its own URL) is, whatever its URL.
        */
       let navigations = 0;
       let settledAt = 0;
+      let shownUrl = '';
+      let newDocument = false;
+      const withoutHash = (u: string) => u.replace(/#.*$/, '');
+      page.on('request', (r) => {
+        if (r.isNavigationRequest() && r.frame() === page.mainFrame()) newDocument = true;
+      });
       page.on('framenavigated', (f) => {
-        if (f === page.mainFrame()) navigations++;
+        if (f !== page.mainFrame()) return;
+        const url = withoutHash(f.url());
+        if (newDocument || url !== shownUrl) navigations++;
+        newDocument = false;
+        shownUrl = url;
       });
       const unsettled = () => navigations !== settledAt;
       // CLASS-009: third-party style sheets and fonts are recorded by content, so a capture can tell when the two
-      // environments were served different versions of the same file (a font CDN that varies by region, say).
-      const thirdParty: NonNullable<ResourceTiming['thirdParty']> = [];
-      const hashing: Promise<void>[] = [];
-      const own = new Set([...req.allowedOrigins, originOf(req.baseUrl)].filter((x): x is string => Boolean(x)));
+      // environments were served different versions of the same file (a font CDN that varies by region, say). Third
+      // party is another site (registrable domain) than the environment's own: a first-party CDN never is.
+      const ownSites = new Set([...req.allowedOrigins, req.baseUrl].map(siteOf).filter((x): x is string => Boolean(x)));
+      const hashing: Promise<ThirdPartyFile | null>[] = [];
+      let unreadable = 0;
+      let unhashed = 0;
       page.on('response', (r) => {
         const type = r.request().resourceType();
         if (type !== 'stylesheet' && type !== 'font') return;
-        const origin = originOf(r.url());
-        if (!origin || own.has(origin) || r.status() !== 200 || hashing.length >= MAX_THIRD_PARTY) return;
+        const site = siteOf(r.url());
+        if (!site || ownSites.has(site) || r.status() !== 200) return;
+        // Hashing is bounded; what is past the bound is counted, as what is past the record's limit is.
+        if (hashing.length >= MAX_THIRD_PARTY_HASHED) return void unhashed++;
+        const url = r.url();
         hashing.push(
-          r
-            .body()
-            .then(sha256Hex)
-            .then((sha256) => void thirdParty.push({ url: r.url(), kind: type, sha256 }))
-            .catch(() => {}),
+          r.body().then(
+            async (body) => ({ url, kind: type, sha256: await sha256Hex(body), ...(type === 'stylesheet' ? { faces: fontFaces(new TextDecoder().decode(body), url) } : {}) }),
+            () => (unreadable++, null),
+          ),
         );
       });
       page.on('console', (m) => {
@@ -582,8 +635,9 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       currentStep = null;
       if (stoppedBefore === null) await capture('final', steps.length - 1, true);
       if (!variance) {
-        await Promise.all(hashing);
-        resources = { entries: await inPage(page, collectResources).catch(() => []), ...(thirdParty.length ? { thirdParty } : {}) };
+        const { thirdParty, overLimit } = thirdPartyRecord(await Promise.all(hashing));
+        const dropped = unreadable + unhashed + overLimit ? { thirdPartyDropped: { unreadable, overLimit: overLimit + unhashed } } : {};
+        resources = { entries: await inPage(page, collectResources).catch(() => []), ...(thirdParty.length ? { thirdParty } : {}), ...dropped };
       }
       const storageState = req.captureStorageState ? await context.storageState() : undefined;
 

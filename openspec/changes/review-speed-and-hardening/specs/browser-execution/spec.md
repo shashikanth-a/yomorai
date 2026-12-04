@@ -18,7 +18,7 @@ ID BROWSER-009. Browser executions of one review SHALL run in a bounded pool (co
 - **THEN** those executions are stopped, their contexts destroyed, and the review is reported as partial
 
 ### Requirement: Event-driven readiness
-ID BROWSER-010. Readiness after navigation and after each step SHALL be detected from observable signals (an application signal or selector, else network idle from request events, then loaded web fonts and a layout that holds across frames, bounded) rather than fixed polling, awaited once per page, with a bounded quiet window (default 150 ms) only when no signal is observable. A page a step led to (a link, a form, a script) SHALL be awaited like a navigation. The signal used SHALL be recorded.
+ID BROWSER-010. Readiness after navigation and each step SHALL come from observable signals (an application signal or selector, else network idle, then loaded web fonts and a layout holding across frames, bounded; endless or cycling motion ends that wait), not fixed polling, once per page, with a quiet window (default 150 ms) only when no signal is observable. A page a step led to SHALL be awaited like a navigation, but not a history change keeping path and query. The signal used is recorded.
 
 #### Scenario: Application signals readiness
 - **WHEN** the configured readiness signal becomes true 80 ms after load
@@ -27,6 +27,10 @@ ID BROWSER-010. Readiness after navigation and after each step SHALL be detected
 #### Scenario: A link that leaves through a transition
 - **WHEN** a clicked link opens the next page after a scripted exit transition, and that page finishes a scripted entrance and adds content before raising its readiness flag
 - **THEN** the checkpoint is captured on the next page after its readiness flag, with its entrance finished
+
+#### Scenario: A spinner that never stops
+- **WHEN** a page keeps rotating a spinner by script after it is otherwise ready
+- **THEN** the layout wait ends once the motion is seen to cycle, before its bound
 
 #### Scenario: Chatty page
 - **WHEN** a page never becomes network-idle

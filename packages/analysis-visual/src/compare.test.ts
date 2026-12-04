@@ -347,32 +347,96 @@ describe('compareVisual: structure and causes', () => {
     expect(r.note).toBeUndefined();
   });
 
-  it('[CLASS-009] puts pixels no structural difference accounts for down to a third-party file served in two versions; a changed element is still reported', () => {
-    const text: Box = { x: 0, y: 0, width: W, height: 30 };
+  // CLASS-009: a heading set in a hosted font, and the font style sheet the two environments were served in two versions.
+  const headline: Box = { x: 0, y: 0, width: W, height: 30 };
+  const heading = (family = '"Display", sans-serif'): NodeSpec => ({ tag: 'h1', text: 'Autumn sale', box: headline, styles: { 'font-family': family }, path: 'body/h1[1]' });
+  const FONT_CSS = { resource: 'fonts.example-cdn.com/css2', kind: 'stylesheet' as const, families: ['display'] };
+
+  it('[CLASS-009] puts pixels on text set in a font served in two versions down to that file; a changed element is still reported', () => {
     const r = run({
-      production: { png: png(W, H, [{ box: button(100).box as Box, colour: BLUE }]), dom: dom([button(100)]) },
-      productionSecondPass: { png: png(W, H, [{ box: button(100).box as Box, colour: BLUE }]), dom: dom([button(100)]) },
+      production: { png: png(W, H, [{ box: button(100).box as Box, colour: BLUE }]), dom: dom([heading(), button(100)]) },
+      productionSecondPass: { png: png(W, H, [{ box: button(100).box as Box, colour: BLUE }]), dom: dom([heading(), button(100)]) },
       preview: {
         png: png(W, H, [
           { box: button(124).box as Box, colour: BLUE },
-          { box: text, colour: RED },
+          { box: headline, colour: RED },
         ]),
-        dom: dom([button(124)]),
+        dom: dom([heading(), button(124)]),
       },
-      thirdPartyDiffers: ['fonts.example-cdn.com/css2'],
+      thirdPartyDiffers: [FONT_CSS],
     });
     const pixel = r.observations.find((o) => o.kind === 'pixel_change')!;
-    expect(pixel).toMatchObject({ environmentalCause: 'third_party_resource', severityHint: 'info', region: text });
+    expect(pixel).toMatchObject({ environmentalCause: 'third_party_resource', severityHint: 'info', region: headline });
+    expect(pixel.summary).toContain('text set in display');
     expect(pixel.summary).toContain('served different versions of fonts.example-cdn.com/css2');
-    expect(pixel.facts.thirdPartyDiffers).toEqual(['fonts.example-cdn.com/css2']);
+    expect(pixel.facts).toMatchObject({ thirdPartyDiffers: ['fonts.example-cdn.com/css2'], fontFamilies: ['display'] });
     // The button that moved is the pull request's, whatever the font provider served.
     expect(r.observations.find((o) => o.kind === 'layout_shift')!.environmentalCause).toBeNull();
   });
 
-  it('[CLASS-009] lists a third-party URL only when both captures loaded it with different content, by host and path', () => {
-    const at = (url: string, sha: string) => ({ url, kind: 'font' as const, sha256: sha.repeat(64) });
-    const v1 = at('https://fonts.example-cdn.com/s/display/v8.woff2?key=k1', 'a');
-    expect(thirdPartyDiffers([v1], [at(v1.url, 'b')])).toEqual(['fonts.example-cdn.com/s/display/v8.woff2']);
+  it("[CLASS-009] a real pixel change where the differing font is not used is still the pull request's", () => {
+    const picture: Box = { x: 40, y: 120, width: 120, height: 80 };
+    const banner: Box = { x: 220, y: 120, width: 120, height: 80 };
+    const nodes = (): NodeSpec[] => [
+      heading(),
+      // A background picture, and a banner whose text is in another font: neither is the provider's to change.
+      { tag: 'div', attrs: { class: 'hero' }, box: picture, path: 'body/div[1]' },
+      { tag: 'p', text: 'Free delivery', box: banner, styles: { 'font-family': 'Georgia, serif' }, path: 'body/p[1]' },
+    ];
+    const r = run({
+      production: { png: png(W, H), dom: dom(nodes()) },
+      productionSecondPass: { png: png(W, H), dom: dom(nodes()) },
+      preview: {
+        png: png(W, H, [
+          { box: headline, colour: RED },
+          { box: picture, colour: BLUE },
+          { box: banner, colour: BLUE },
+        ]),
+        dom: dom(nodes()),
+      },
+      thirdPartyDiffers: [FONT_CSS, { resource: 'widgets.example-chat.com/widget.css', kind: 'stylesheet', families: [] }],
+    });
+    const byRegion = (b: Box) => r.observations.find((o) => o.kind === 'pixel_change' && o.region?.x === b.x && o.region?.y === b.y)!;
+    expect(byRegion(headline).environmentalCause).toBe('third_party_resource');
+    for (const b of [picture, banner]) {
+      expect(byRegion(b)).toMatchObject({ environmentalCause: null, severityHint: 'medium' });
+      expect(byRegion(b).summary).not.toContain('served different versions');
+    }
+  });
+
+  it('[CLASS-009] text over an image is not put down to a font: the image may be what changed', () => {
+    const photo: Box = { x: 0, y: 0, width: 200, height: 30 };
+    const nodes = (): NodeSpec[] => [heading(), { tag: 'img', attrs: { src: '/hero.jpg', alt: 'Hero' }, box: photo, path: 'body/img[1]' }];
+    const r = run({
+      production: { png: png(W, H), dom: dom(nodes()) },
+      productionSecondPass: { png: png(W, H), dom: dom(nodes()) },
+      preview: { png: png(W, H, [{ box: headline, colour: RED }]), dom: dom(nodes()) },
+      thirdPartyDiffers: [FONT_CSS],
+    });
+    expect(r.observations.filter((o) => o.kind === 'pixel_change').map((o) => o.environmentalCause)).toEqual([null]);
+  });
+
+  it('[CLASS-009] a style sheet that is not a font, or text in a family no differing file serves, accounts for nothing', () => {
+    const base = {
+      production: { png: png(W, H), dom: dom([heading()]) },
+      productionSecondPass: { png: png(W, H), dom: dom([heading()]) },
+      preview: { png: png(W, H, [{ box: headline, colour: RED }]), dom: dom([heading()]) },
+    };
+    const widget = run({ ...base, thirdPartyDiffers: [{ resource: 'widgets.example-chat.com/widget.css', kind: 'stylesheet', families: [] }] });
+    expect(widget.observations.map((o) => o.environmentalCause)).toEqual([null]);
+    const other = run({ ...base, thirdPartyDiffers: [{ ...FONT_CSS, families: ['body serif'] }] });
+    expect(other.observations.map((o) => o.environmentalCause)).toEqual([null]);
+    // Without both DOM snapshots nothing says what the pixels are: an evidence gap is never put down to a provider.
+    const blind = run({ ...base, production: { png: png(W, H), dom: null }, thirdPartyDiffers: [FONT_CSS] });
+    expect(blind.observations.filter((o) => o.kind === 'pixel_change').map((o) => o.environmentalCause)).toEqual([null]);
+  });
+
+  it('[CLASS-009] lists a third-party URL only when both captures loaded it with different content, by host and path, with the families it serves', () => {
+    const at = (url: string, sha: string, families?: string[]) => ({ url, kind: 'font' as const, sha256: sha.repeat(64), ...(families ? { families } : {}) });
+    const v1 = at('https://fonts.example-cdn.com/s/display/v8.woff2?key=k1', 'a', ['display']);
+    expect(thirdPartyDiffers([v1], [at(v1.url, 'b', ['Display'])])).toEqual([{ resource: 'fonts.example-cdn.com/s/display/v8.woff2', kind: 'font', families: ['display'] }]);
+    expect(thirdPartyDiffers([v1], [at(v1.url, 'b')])[0]!.families).toEqual(['display']);
+    expect(thirdPartyDiffers([at(v1.url, 'a')], [at(v1.url, 'b')])[0]!.families).toEqual([]);
     expect(thirdPartyDiffers([v1], [v1])).toEqual([]);
     // A file only one environment loaded is a change of the page, not of what the provider served.
     expect(thirdPartyDiffers([v1], [at('https://fonts.example-cdn.com/s/display/v9.woff2', 'b')])).toEqual([]);

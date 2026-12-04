@@ -145,16 +145,25 @@ export const ResourceEntry = z.strictObject({
   status: z.number().int().optional(),
 });
 /**
- * CLASS-009: a style sheet or font from outside the environment's origins, by content. Two captures that loaded one
- * URL with different content were served different versions of it (a font CDN that varies by region, say).
+ * CLASS-009: a style sheet or font from another site than the environment's (registrable domain), by content. Two
+ * captures that loaded one URL with different content were served different versions of it (a font CDN that varies
+ * by region, say). `families`: the font families it serves (lower case), for a style sheet of `@font-face` rules
+ * only, or a font such a sheet names; absent otherwise, and then it accounts for no difference.
  */
 export const ThirdPartyResource = z.strictObject({
   url: z.string(),
   kind: z.enum(['stylesheet', 'font']),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  families: z.array(z.string().max(200)).max(20).optional(),
 });
 export type ThirdPartyResource = z.infer<typeof ThirdPartyResource>;
-export const ResourceTiming = z.strictObject({ entries: z.array(ResourceEntry), thirdParty: z.array(ThirdPartyResource).max(50).optional() });
+export const ResourceTiming = z.strictObject({
+  entries: z.array(ResourceEntry),
+  /** The first 50 by URL. */
+  thirdParty: z.array(ThirdPartyResource).max(50).optional(),
+  /** CLASS-009: third-party files not recorded: their content could not be read, or they were past the first 50. */
+  thirdPartyDropped: z.strictObject({ unreadable: z.number().int().nonnegative(), overLimit: z.number().int().nonnegative() }).optional(),
+});
 export type ResourceTiming = z.infer<typeof ResourceTiming>;
 
 export const AxeViolation = z.strictObject({
