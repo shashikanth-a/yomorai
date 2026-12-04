@@ -23,6 +23,7 @@ Tutorial, from a first review to every pull request: https://yomorai.com/tutoria
 - [CLI reference](https://github.com/shashikanth-a/yomorai/blob/main/docs/cli.md)
 - [MCP server](https://github.com/shashikanth-a/yomorai/blob/main/docs/mcp.md)
 - [Configuration](https://github.com/shashikanth-a/yomorai/blob/main/docs/configuration.md)
+- [Choosing models](https://github.com/shashikanth-a/yomorai/blob/main/docs/models.md)
 - [GitHub Action](https://github.com/shashikanth-a/yomorai/blob/main/docs/github-action.md)
 - [Self-hosting on Cloudflare](https://github.com/shashikanth-a/yomorai/blob/main/docs/self-hosting.md)
 - [Security model](https://github.com/shashikanth-a/yomorai/blob/main/docs/security.md)

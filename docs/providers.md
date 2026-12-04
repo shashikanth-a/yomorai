@@ -54,7 +54,9 @@ key; measurements with different keys are never compared.
 ## Models
 
 Models are optional. Without them, findings rest on deterministic analysis and
-anything the gate cannot decide alone is `inconclusive`. Two roles:
+anything the gate cannot decide alone is `inconclusive`. Which models to use,
+with complete configuration examples for each provider, is in
+[Choosing models](models.md). Two roles:
 
 | Role | Does | Typical provider |
 |---|---|---|

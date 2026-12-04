@@ -104,9 +104,12 @@ Everything else has a default, shown in the tables below.
   database with production, treat it as production.
 - **Models are optional and have no default identifier.** A configured model
   that the provider does not offer is an error reported by `yomorai doctor`,
-  never replaced by another model.
-- **`budgets.prices`** replaces the built-in price table as a whole. The
-  built-in table and the date it was checked are listed in
+  never replaced by another model. [Choosing models](models.md) explains the
+  roles, the plan defaults of a deployment and each provider.
+- **`budgets.prices`** adds model prices to the built-in price table and
+  replaces the entries it names; its `date` and its browser, performance
+  runner and storage prices replace the built-in ones. The built-in table and
+  the date it was checked are listed in
   [Self-hosting](self-hosting.md#cost-model).
 - **`retention.auditDays`** is validated but nothing deletes audit records in
   this release (the audit table rejects deletion).
@@ -290,7 +293,7 @@ Types: `path` is a string starting with `/`; `id` is 1 to 64 characters from `A-
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `models` | object |  | Optional models. Without any, findings rest on deterministic analysis only. |
+| `models` | object |  | Optional models. Without any, findings rest on deterministic analysis only. Which models to use, the plan defaults and complete provider examples: [Choosing models](models.md). |
 | `models.<role>` | object |  | One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications; `linker` proposes links from differences still unlinked after the deterministic steps to intent items, each with a verbatim quote that code verifies before the link counts (call site `intent_link`, at most one call per scenario, reserved against `budgets.perReviewUsd`). When `linker` is not configured: on a deployment with a plan (`YOMORAI_PLAN`), it is `@cf/google/gemma-4-26b-a4b-it` on Workers AI, also when `visual` or `reasoning` is configured; without a plan (local reviews), it is the `reasoning` model with its fallback, called with the linker's own profile and priced like any other model. |
 | `models.<role>.provider` | `"workers-ai"` \| `"deepseek"` \| `"openai-compatible"` | required | Which adapter talks to the model. |
 | `models.<role>.model` | string | required | The provider's model identifier. There is no default: `yomorai doctor` checks that it exists. |

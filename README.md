@@ -44,7 +44,7 @@ account, and there is no Yomorai-operated service.
 5. Scenarios are planned and run in preview, then twice in production — which
    is read-only: requests that could change data are blocked.
 6. Evidence is compared deterministically; a model may describe and propose,
-   a fixed gate decides each classification.
+   a fixed gate decides each classification ([choosing models](docs/models.md)).
 7. One check run and one comment are published for that commit, never for a
    stale one. Evidence is stored content-addressed and write-once.
 
@@ -167,9 +167,9 @@ configure.
 ## Documentation
 
 [`docs/README.md`](docs/README.md) is the index: quick start, concepts,
-configuration reference, CLI, MCP server, GitHub Action, self-hosting,
-architecture, security model, providers, observability, verification,
-troubleshooting and status.
+configuration reference, [choosing models](docs/models.md), CLI, MCP server,
+GitHub Action, self-hosting, architecture, security model, providers,
+observability, verification, troubleshooting and status.
 
 ## Status and limitations in brief
 

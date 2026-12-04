@@ -22,6 +22,7 @@ export const PUBLISHED: Readonly<Record<string, string>> = {
   'docs/mcp.md': '/docs/mcp/',
   'docs/self-hosting.md': '/docs/self-hosting/',
   'docs/providers.md': '/docs/providers/',
+  'docs/models.md': '/docs/models/',
   'docs/observability.md': '/docs/observability/',
   'docs/troubleshooting.md': '/docs/troubleshooting/',
   'docs/security.md': '/docs/security/',

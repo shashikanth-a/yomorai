@@ -560,6 +560,9 @@ each with its date.
 
 ## Default models per plan
 
+[Choosing models](models.md) explains these defaults, how to change them per
+repository and how to choose others.
+
 A repository that configures no models uses the defaults of the account's
 plan, set with the Worker variable `YOMORAI_PLAN` (`free` or `paid`; unset:
 no default models, deterministic analysis only). They are to be confirmed or

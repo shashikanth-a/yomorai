@@ -5,6 +5,8 @@ import type { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '@yomorai/core';
 import { appManifest } from '@yomorai/github';
+import { parseRepoConfig } from '@yomorai/schemas';
+import { parse as parseYaml } from 'yaml';
 import { buildProgram } from '../../apps/cli/src/program.ts';
 import { referenceIsCurrent } from '../../docs/scripts/generate-config-reference.ts';
 
@@ -72,6 +74,26 @@ describe('documentation', () => {
       'examples/nextjs-cloudflare-pages/yomorai.config.yaml',
     ]);
     for (const file of exampleConfigs) await expect(loadConfig(text(file)), rel(file)).resolves.toMatchObject({ config: { version: 1 } });
+  });
+
+  it('[DASH-002] every YAML example in docs/models.md is a valid configuration fragment', () => {
+    // Fragments name only `models`, `budgets` and the like; the minimal file of docs/configuration.md completes them.
+    const base = {
+      version: 1,
+      environments: {
+        production: { origins: ['https://app.example.com'], discovery: [{ type: 'static', url: 'https://app.example.com' }] },
+        preview: { origins: ['https://preview.example.com'], discovery: [{ type: 'github-deployments' }] },
+      },
+    };
+    const blocks = [...text(join(root, 'docs', 'models.md')).matchAll(/^```ya?ml\n([\s\S]*?)^```/gm)].map((m) => m[1]!);
+    expect(blocks.length).toBeGreaterThanOrEqual(10);
+    const problems: string[] = [];
+    blocks.forEach((block, i) => {
+      const fragment = parseYaml(block) as Record<string, unknown>;
+      const result = parseRepoConfig({ ...base, ...fragment });
+      if (!result.ok) problems.push('example ' + (i + 1) + ': ' + result.issues.map((x) => x.path + ': ' + x.message).join('; '));
+    });
+    expect(problems).toEqual([]);
   });
 
   it('[DASH-002] the configuration reference in docs/configuration.md is up to date with the schema', () => {

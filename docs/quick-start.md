@@ -264,7 +264,8 @@ No check failed.
 ```
 
 Every key is described in the [configuration reference](configuration.md);
-complete examples are in [`examples/`](../examples/README.md).
+complete examples are in [`examples/`](../examples/README.md). To add the
+missing models, see [Choosing models](models.md).
 
 ## Next
 

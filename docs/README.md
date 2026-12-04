@@ -10,6 +10,7 @@ run where, and what has not.
 | [Quick start](quick-start.md) | A local review in five minutes, the configuration file, reading the output and exit codes |
 | [Concepts](concepts.md) | Intent, scenarios, evidence, observations versus AI assessment, the five classifications, severity, partial reviews |
 | [Configuration reference](configuration.md) | Every key of `yomorai.config.yaml`, generated from the schema |
+| [Choosing models](models.md) | What models do, the plan defaults, configuring Workers AI, DeepSeek, OpenRouter, OpenAI, vLLM or Ollama, and how to choose |
 | [CLI](cli.md) | Every command, flag, exit code and environment variable |
 | [MCP server](mcp.md) | Reviews for coding agents over the Model Context Protocol |
 | [GitHub Action](github-action.md) | Forward and local mode, and why the action is safe on fork pull requests |

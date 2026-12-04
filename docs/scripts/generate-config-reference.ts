@@ -185,7 +185,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'analysis.runtime.ignore[].reason': 'Why it is ignored. Required.',
   'analysis.destructiveDenylist': 'Fragments of accessible names. A control whose name contains one is never activated in production.',
 
-  models: 'Optional models. Without any, findings rest on deterministic analysis only.',
+  models: 'Optional models. Without any, findings rest on deterministic analysis only. Which models to use, the plan defaults and complete provider examples: [Choosing models](models.md).',
   'models.<role>':
     "One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications; `linker` proposes links from differences still unlinked after the deterministic steps to intent items, each with a verbatim quote that code verifies before the link counts (call site `intent_link`, at most one call per scenario, reserved against `budgets.perReviewUsd`). When `linker` is not configured: on a deployment with a plan (`YOMORAI_PLAN`), it is `@cf/google/gemma-4-26b-a4b-it` on Workers AI, also when `visual` or `reasoning` is configured; without a plan (local reviews), it is the `reasoning` model with its fallback, called with the linker's own profile and priced like any other model.",
   'models.<role>.provider': 'Which adapter talks to the model.',

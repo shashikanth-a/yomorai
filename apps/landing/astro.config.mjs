@@ -38,6 +38,7 @@ export default defineConfig({
             { slug: 'docs/self-hosting' },
             { slug: 'docs/github-action' },
             { slug: 'docs/mcp' },
+            { slug: 'docs/models' },
             { slug: 'docs/providers' },
             { slug: 'docs/observability' },
             { slug: 'docs/troubleshooting' },
