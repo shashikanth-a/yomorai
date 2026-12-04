@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { YomoraiError } from '@yomorai/schemas';
 import { createLogger, createTracer, memoryExporter, memorySink, Metrics } from '@yomorai/telemetry';
-import { backoffDelay, DEFAULT_RETRY, localCoordinatorPort, MemoryStageResults, runStage, skipStage, type StageHost } from './stage-runner.ts';
+import { backoffDelay, DEFAULT_RETRY, localCoordinatorPort, MemoryStageResults, preloadedResults, runStage, skipStage, type StageHost } from './stage-runner.ts';
 import { harness } from './testing.ts';
 
 function setup() {
@@ -171,5 +171,73 @@ describe('stage runner', () => {
     const { h, id, host } = setup();
     await skipStage(host, id, 'measure_performance', 'no performance routes configured');
     expect(h.c.getReview(id)!.stages.find((s) => s.stage === 'measure_performance')).toMatchObject({ status: 'skipped', message: 'no performance routes configured' });
+  });
+});
+
+/** Stored results that count reads of whole stages. */
+function countingResults() {
+  const inner = new MemoryStageResults();
+  const reads = { get: 0, getMany: 0 };
+  const store = {
+    get: (id: string, stage: Parameters<MemoryStageResults['get']>[1]) => (reads.get++, inner.get(id, stage)),
+    getMany: (id: string, stages: Parameters<MemoryStageResults['getMany']>[1]) => (reads.getMany++, inner.getMany(id, stages)),
+    put: inner.put.bind(inner),
+    getPart: inner.getPart.bind(inner),
+    putPart: inner.putPart.bind(inner),
+  };
+  return { store, reads };
+}
+
+describe('step state', () => {
+  it('[LIFE-013, LIFE-008] a step reads the finished stages it passes through in one query, and runs only the next', async () => {
+    const { id, host } = setup();
+    const { store, reads } = countingResults();
+    for (const stage of ['discover_deployments', 'analyze_intent', 'plan_scenarios'] as const) await store.put(id, stage, { done: stage });
+    const step = { ...host, results: preloadedResults(store, id) };
+    const ran: string[] = [];
+    for (const stage of ['discover_deployments', 'analyze_intent', 'plan_scenarios', 'execute_preview'] as const) {
+      const r = await runStage(step, id, stage, async () => (ran.push(stage), { done: stage }));
+      expect(r).toMatchObject({ status: 'succeeded', value: { done: stage }, cached: stage !== 'execute_preview' });
+    }
+    expect(ran).toEqual(['execute_preview']);
+    // One query for the finished stages; the stage not found there is asked for again when it is about to run.
+    expect(reads).toEqual({ get: 1, getMany: 1 });
+    // A stage this step wrote, or one another step may still finish, is read from the store again.
+    expect(await step.results.get(id, 'execute_preview')).toEqual({ value: { done: 'execute_preview' } });
+    expect(await step.results.get(id, 'measure_performance')).toBeNull();
+    await store.put(id, 'measure_performance', { by: 'another step' });
+    expect(await step.results.get(id, 'measure_performance')).toEqual({ value: { by: 'another step' } });
+    expect(reads).toEqual({ get: 4, getMany: 1 });
+  });
+
+  it('[LIFE-013] a preloaded result is served as a copy, as a read from the store would be', async () => {
+    const { store } = countingResults();
+    await store.put('rev', 'compare', { observations: [1] });
+    const view = preloadedResults(store, 'rev');
+    ((await view.get('rev', 'compare'))!.value as { observations: number[] }).observations.push(2);
+    expect(await view.get('rev', 'compare')).toEqual({ value: { observations: [1] } });
+  });
+
+  it('[LIFE-013, LIFE-003] the checkpoint and the start of a stage are one coordinator call where the coordinator offers it', async () => {
+    const { h, id, host } = setup();
+    const calls: string[] = [];
+    const inner = host.coordinator;
+    const coordinator = {
+      ...inner,
+      checkpoint: (r: string) => (calls.push('checkpoint'), inner.checkpoint(r)),
+      stageStarted: (r: string, s: Parameters<typeof inner.stageStarted>[1]) => (calls.push('stageStarted'), inner.stageStarted(r, s)),
+      beginStage: async (r: string, s: Parameters<typeof inner.stageStarted>[1]) => {
+        calls.push('beginStage');
+        const checkpoint = h.c.checkpoint(r);
+        return checkpoint.action === 'continue' ? { checkpoint, started: h.c.stageStarted(r, s) } : { checkpoint };
+      },
+    };
+    const r = await runStage({ ...host, coordinator }, id, 'discover_deployments', async () => 1);
+    expect(r).toMatchObject({ status: 'succeeded', value: 1 });
+    expect(calls).toEqual(['beginStage']);
+    expect(h.c.getReview(id)!.stages.find((s) => s.stage === 'discover_deployments')).toMatchObject({ status: 'succeeded', attempts: 1 });
+    await h.c.cancel({ reviewId: id, reason: 'user', actor: { type: 'user', id: 'u' } });
+    expect(await runStage({ ...host, coordinator }, id, 'analyze_intent', async () => 2)).toMatchObject({ status: 'stopped' });
+    expect(calls).toEqual(['beginStage', 'beginStage']);
   });
 });

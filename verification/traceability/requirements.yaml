@@ -4257,6 +4257,7 @@ requirements:
       - Eviction during production execution
       - Eviction inside a shared step
       - Deployment not ready
+      - Step state in one read
     methods:
       - acceptance
     artifacts:
@@ -6040,6 +6041,7 @@ requirements:
     acceptance:
       - Early comparison
       - Same verdicts everywhere
+      - Crop near the top of a tall page
     methods:
       - acceptance
     artifacts:
@@ -6059,6 +6061,7 @@ requirements:
       - Footer moved
       - Same overlay in two scenarios
       - Overlay and pixel-only differences
+      - Calls do not wait for every crop
     methods:
       - acceptance
     artifacts:

@@ -144,6 +144,8 @@ export interface MetadataStore extends StageResultStore {
   /** `putEvidence` for several items, inserted in one transaction; an id that exists with other content is refused (STORE-003). */
   putEvidenceMany?(items: readonly EvidenceItem[]): Promise<void>;
   getEvidence(evidenceId: string): Promise<EvidenceItem | null>;
+  /** `getEvidence` for several ids, in one query per chunk of ids (VISUAL-007); ids without a row are absent from the map. */
+  getEvidenceMany?(evidenceIds: readonly string[]): Promise<Map<string, EvidenceItem>>;
   listEvidence(reviewId: string, filter?: { kind?: EvidenceKind; scenarioId?: string; environment?: Environment }): Promise<EvidenceItem[]>;
   /** Evidence whose retention has passed (STORE-004). */
   listExpiredEvidence(nowIso: string, limit: number): Promise<EvidenceItem[]>;

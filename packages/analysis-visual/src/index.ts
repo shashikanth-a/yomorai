@@ -6,7 +6,7 @@ export { structuralSignals } from './structural.ts';
 export type { StructuralDraft, StructuralOptions } from './structural.ts';
 export { diffRasters, rasteriseMask } from './diff.ts';
 export type { PixelDiff, PixelRegion } from './diff.ts';
-export { decodePng, decodeScreenshotPng, encodePng, pngSize } from './png.ts';
+export { decodePng, decodePngWindow, decodeScreenshotPng, encodePng, pngSize } from './png.ts';
 export type { Raster } from './png.ts';
 export { diffCore } from './diff-core.ts';
 export type { Pixelmatch, RasterLike } from './diff-core.ts';

@@ -262,4 +262,36 @@ describe('SqlMetadataStore', () => {
     expect(JSON.parse(row!.summary!)).toEqual({ generatedAt: newer.generatedAt, summary: summarizeReport(newer) });
     expect((await store.getReportSummaries(['rev-race'])).get('rev-race')).toEqual(summarizeReport(newer));
   });
+  it('[VISUAL-007, STORE-002] evidence rows of several ids come from one query, missing ids absent, rows as getEvidence gives them', async () => {
+    await store.putEvidence(sampleEvidence({ id: 'ev-1' }));
+    await store.putEvidence(sampleEvidence({ id: 'ev-2', kind: 'dom_snapshot' }));
+    await store.markEvidenceExpired('ev-2', '2026-11-01T00:00:00.000Z');
+    const statements: string[] = [];
+    const all = driver.all.bind(driver);
+    driver.all = async (sql, params) => {
+      statements.push(sql);
+      return all(sql, params);
+    };
+    const rows = await store.getEvidenceMany(['ev-2', 'ev-1', 'ev-none', 'ev-1']);
+    expect(statements).toHaveLength(1);
+    expect([...rows.keys()].sort()).toEqual(['ev-1', 'ev-2']);
+    expect(rows.get('ev-1')).toEqual(await store.getEvidence('ev-1'));
+    expect(rows.get('ev-2')).toEqual(await store.getEvidence('ev-2'));
+  });
+
+  it('[LIFE-013, LIFE-008] the results of several whole stages come from one query, parts and other reviews left out', async () => {
+    await store.put('rev-1', 'discover_deployments', { a: 1 });
+    await store.put('rev-1', 'compare', { observations: [] });
+    await store.putPart('rev-1', 'compare', 'sc-1', { part: true });
+    await store.put('rev-2', 'plan_scenarios', { other: true });
+    const statements: string[] = [];
+    const all = driver.all.bind(driver);
+    driver.all = async (sql, params) => {
+      statements.push(sql);
+      return all(sql, params);
+    };
+    const got = await store.getMany('rev-1', ['discover_deployments', 'plan_scenarios', 'compare']);
+    expect(statements).toHaveLength(1);
+    expect(Object.fromEntries(got)).toEqual({ discover_deployments: { value: { a: 1 } }, compare: { value: { observations: [] } } });
+  });
 });

@@ -265,6 +265,9 @@ export class RepoAgent extends Agent<Env> {
   stageStarted(reviewId: string, stage: StageName) {
     return this.core.stageStarted(reviewId, stage);
   }
+  beginStage(reviewId: string, stage: StageName) {
+    return this.core.beginStage(reviewId, stage);
+  }
   stageFinished(reviewId: string, stage: StageName, outcome: Parameters<Core['stageFinished']>[2]) {
     return this.core.stageFinished(reviewId, stage, outcome);
   }

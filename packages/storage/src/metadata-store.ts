@@ -364,6 +364,15 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
     return rows[0] ? this.evidenceFromRow(rows[0]) : null;
   }
 
+  async getEvidenceMany(evidenceIds: readonly string[]): Promise<Map<string, EvidenceItem>> {
+    const out = new Map<string, EvidenceItem>();
+    for (const ids of chunks([...new Set(evidenceIds)])) {
+      const rows = await this.db.all<EvidenceRow & { id: string }>(`SELECT id, doc, expired_at FROM evidence WHERE id IN (${marks(ids.length)})`, ids);
+      for (const row of rows) out.set(row.id, this.evidenceFromRow(row));
+    }
+    return out;
+  }
+
   async listEvidence(reviewId: string, filter: { kind?: EvidenceKind; scenarioId?: string; environment?: Environment } = {}): Promise<EvidenceItem[]> {
     const where = ['review_id = ?'];
     const params: SqlValue[] = [reviewId];
@@ -1395,6 +1404,17 @@ export class SqlMetadataStore implements MetadataStore, ReviewDocumentReader {
   async get(reviewId: string, stage: StageName): Promise<{ value: unknown } | null> {
     const rows = await this.db.all<{ value: string }>('SELECT value FROM stage_results WHERE review_id = ? AND stage = ?', [reviewId, stage]);
     return rows[0] ? { value: JSON.parse(rows[0].value) as unknown } : null;
+  }
+
+  /** LIFE-013: the results of several whole stages in one query. */
+  async getMany(reviewId: string, stages: readonly StageName[]): Promise<Map<StageName, { value: unknown }>> {
+    const out = new Map<StageName, { value: unknown }>();
+    const names = [...new Set(stages)].map((stage) => checkWrite(StageName, stage, 'stage name'));
+    for (const part of chunks(names)) {
+      const rows = await this.db.all<{ stage: StageName; value: string }>(`SELECT stage, value FROM stage_results WHERE review_id = ? AND stage IN (${marks(part.length)})`, [reviewId, ...part]);
+      for (const row of rows) out.set(row.stage, { value: JSON.parse(row.value) as unknown });
+    }
+    return out;
   }
 
   async put(reviewId: string, stage: StageName, value: unknown): Promise<void> {

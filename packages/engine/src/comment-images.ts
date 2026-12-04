@@ -94,7 +94,7 @@ async function cropOf(deps: CommentImageDeps, f: Finding, environment: 'producti
   if (fill === null) return null;
   const png = await deps.bytesOf(source.id);
   if (!png) return null;
-  const bytes = cropPng(png, region, deps.scaleOf(f.viewport), { ...CROP, fill });
+  const bytes = await cropPng(png, region, deps.scaleOf(f.viewport), { ...CROP, fill });
   const sha256 = await sha256Hex(bytes);
   const expiresAt = source.expiresAt ?? deps.fallbackExpiry();
   await deps.blobs.put(sha256, bytes, 'image/png');

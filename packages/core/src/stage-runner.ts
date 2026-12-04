@@ -1,4 +1,4 @@
-import { YomoraiError, type ErrorCode, type StageName } from '@yomorai/schemas';
+import { STAGES, YomoraiError, type ErrorCode, type StageName } from '@yomorai/schemas';
 import type { Logger, Metrics, Span } from '@yomorai/telemetry';
 import type { Checkpoint, OpResult } from './coordinator.ts';
 import type { Clock } from './ports.ts';
@@ -19,6 +19,11 @@ import type { Clock } from './ports.ts';
 export interface CoordinatorPort {
   checkpoint(reviewId: string): Promise<Checkpoint>;
   stageStarted(reviewId: string, stage: StageName): Promise<{ run: true; attempt: number } | { run: false; reason: string }>;
+  /**
+   * `checkpoint`, then `stageStarted` only when it says continue, in one call (LIFE-013): one round trip per
+   * stage attempt instead of two where the coordinator is across a process boundary. Optional.
+   */
+  beginStage?(reviewId: string, stage: StageName): Promise<StageBegin>;
   stageFinished(
     reviewId: string,
     stage: StageName,
@@ -28,9 +33,14 @@ export interface CoordinatorPort {
   cancel(input: { reviewId: string; reason: string; actor: { type: 'user' | 'system' | 'github_app'; id: string } }): Promise<OpResult>;
 }
 
+/** What `beginStage` answers: the checkpoint, and the start of the attempt when the checkpoint let it start. */
+export type StageBegin = { checkpoint: Checkpoint; started?: { run: true; attempt: number } | { run: false; reason: string } };
+
 /** Durable storage of stage results. */
 export interface StageResultStore {
   get(reviewId: string, stage: StageName): Promise<{ value: unknown } | null>;
+  /** The stored results of several whole stages in one read (LIFE-013); a stage without one is absent. Optional. */
+  getMany?(reviewId: string, stages: readonly StageName[]): Promise<Map<StageName, { value: unknown }>>;
   put(reviewId: string, stage: StageName, value: unknown): Promise<void>;
   /**
    * Results of finished parts of a stage (one browser execution, one scenario's comparison), so that a
@@ -50,6 +60,14 @@ export class MemoryStageResults implements StageResultStore {
     const k = reviewId + ':' + stage;
     return this.m.has(k) ? { value: structuredClone(this.m.get(k)) } : null;
   }
+  async getMany(reviewId: string, stages: readonly StageName[]) {
+    const out = new Map<StageName, { value: unknown }>();
+    for (const stage of stages) {
+      const k = reviewId + ':' + stage;
+      if (this.m.has(k)) out.set(stage, { value: structuredClone(this.m.get(k)) });
+    }
+    return out;
+  }
   async put(reviewId: string, stage: StageName, value: unknown) {
     this.m.set(reviewId + ':' + stage, structuredClone(value));
   }
@@ -61,6 +79,41 @@ export class MemoryStageResults implements StageResultStore {
     if (!PART_NAME.test(part)) throw new YomoraiError('internal', 'invalid stage part name: ' + part.slice(0, 80));
     this.m.set(reviewId + ':' + stage + '#' + part, structuredClone(value));
   }
+}
+
+/**
+ * LIFE-013: the stored results as one run of the engine (one Workflow step) reads them. The first read of a
+ * whole stage loads every stage of the review in one `getMany`; a result found there is final (LIFE-008: a
+ * completed stage is never run, so never written, again) and is served from it, a copy each time, as the
+ * store would. A stage without a result then, or one this run wrote, is read from the store each time it is
+ * asked for, since another step may finish it meanwhile. Writes and parts go to the store.
+ */
+export function preloadedResults(store: StageResultStore, reviewId: string): StageResultStore {
+  if (!store.getMany) return store;
+  const getMany = store.getMany.bind(store);
+  let loaded: Promise<Map<StageName, { value: unknown }>> | null = null;
+  const settled = new Set<StageName>();
+  const view: StageResultStore = {
+    get: async (id, stage) => {
+      if (id !== reviewId || settled.has(stage)) return store.get(id, stage);
+      const first = !loaded;
+      loaded ??= getMany(reviewId, STAGES).catch((error: unknown) => {
+        loaded = null;
+        throw error;
+      });
+      const found = (await loaded).get(stage);
+      if (found) return { value: structuredClone(found.value) };
+      // Absent in the read just made: that is the store's answer. Absent in an earlier one: ask again.
+      return first ? null : store.get(id, stage);
+    },
+    put: async (id, stage, value) => {
+      if (id === reviewId) settled.add(stage);
+      return store.put(id, stage, value);
+    },
+  };
+  if (store.getPart) view.getPart = store.getPart.bind(store);
+  if (store.putPart) view.putPart = store.putPart.bind(store);
+  return view;
 }
 
 export interface RetryPolicy {
@@ -124,12 +177,13 @@ export async function runStage<T>(host: StageHost, reviewId: string, stage: Stag
       log.warn('review_duration_limit', { outcome: 'cancelled' });
       return { status: 'stopped', reason: 'duration_limit' };
     }
-    const cp = await host.coordinator.checkpoint(reviewId);
+    const begun = await beginStage(host.coordinator, reviewId, stage);
+    const cp = begun.checkpoint;
     if (cp.action !== 'continue') {
       log.info('stage_not_started', { outcome: 'stopped', reason: cp.reason });
       return { status: 'stopped', reason: cp.reason };
     }
-    const started = await host.coordinator.stageStarted(reviewId, stage);
+    const started = begun.started ?? (await host.coordinator.stageStarted(reviewId, stage));
     if (!started.run) {
       log.info('stage_not_started', { outcome: 'stopped', reason: started.reason });
       return { status: 'stopped', reason: started.reason };
@@ -166,6 +220,12 @@ export async function runStage<T>(host: StageHost, reviewId: string, stage: Stag
       return { status: 'failed', code: e.code, message: e.message };
     }
   }
+}
+
+/** The checkpoint and, if it says continue, the attempt's start: in one call where the coordinator offers it. */
+async function beginStage(coordinator: CoordinatorPort, reviewId: string, stage: StageName): Promise<StageBegin> {
+  if (coordinator.beginStage) return coordinator.beginStage(reviewId, stage);
+  return { checkpoint: await coordinator.checkpoint(reviewId) };
 }
 
 /** Record a stage that does not apply to this review, with the reason. */

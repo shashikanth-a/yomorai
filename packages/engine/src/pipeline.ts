@@ -10,7 +10,6 @@ import {
   type LinkCandidate,
   type ModelIoRecord,
   type TaskContext,
-  type VisualItem,
 } from '@yomorai/ai';
 import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes, pageOf, placeObservation } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
@@ -29,6 +28,7 @@ import {
   meterMicros,
   modelCallEstimateMicros,
   modelCallMicros,
+  preloadedResults,
   priceBook,
   readSpendView,
   runStage,
@@ -86,7 +86,7 @@ import { derivedIds, mapLimit, Semaphore } from './pool.ts';
 import { aggregateObservations } from './aggregate.ts';
 import { matchMemory, proposeNoiseCandidates } from './memory.ts';
 import { baselineCacheKey, cacheEntryFor, productionCommitNow, reuseBaseline } from './baseline-cache.ts';
-import { cropPng } from './crop.ts';
+import { describeEach, parseDom } from './vision-items.ts';
 import { commentImagesFor, wantsCommentImages } from './comment-images.ts';
 import { sensitiveBoxes } from './redact-image.ts';
 import { attemptMeasurement, performanceStatus, type PerfStageSummary } from './perf.ts';
@@ -211,9 +211,11 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     input: { repository: target.repository, prNumber: target.prNumber, headSha: target.headSha, baseSha: target.baseSha },
   });
   const log = deps.logger.child({ traceId: input.traceId, reviewId });
+  /** LIFE-013: the finished stages this run needs are read at once, not one read per stage. */
+  const results = preloadedResults(deps.store, reviewId);
   const host: StageHost = {
     coordinator: deps.coordinator,
-    results: deps.store,
+    results,
     clock: deps.clock,
     sleep: deps.sleep,
     logger: log,
@@ -401,11 +403,11 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   const readAll = <const T extends readonly (() => Promise<unknown>)[]>(reads: T) =>
     mapLimit(reads, reads.length, (read) => read()) as Promise<{ -readonly [K in keyof T]: Awaited<ReturnType<T[K]>> }>;
   const none = async () => null;
-  /** The DOM snapshot among an observation's evidence ids, if it has one. */
+  /** The DOM snapshot among an observation's evidence ids, if it has one; its row is read once. */
   const domOf = async (evidence: string[]): Promise<DomSnapshot | null> => {
     for (const id of evidence) {
       const item = await deps.store.getEvidence(id);
-      if (item?.kind === 'dom_snapshot') return jsonOf(id, (v) => DomSnapshot.parse(v));
+      if (item?.kind === 'dom_snapshot') return parseDom(await readVerified(deps.blobs, item.sha256));
     }
     return null;
   };
@@ -1313,7 +1315,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       await skipStage(host, reviewId, 'measure_performance', perfSkipReason);
       return noPerformance;
     }
-    const stored = await deps.store.get(reviewId, 'measure_performance');
+    const stored = await results.get(reviewId, 'measure_performance');
     if (stored) return (stored.value as { skipped?: boolean }).skipped ? noPerformance : (stored.value as PerfResult);
     // A host that runs one stage per call measures here when asked to; otherwise its own step does.
     if (opts.until === 'measure_performance' && !perfTask) measurePerformance(d);
@@ -1490,7 +1492,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     if (!perf.observations.length) return { findings: [], unassessed: 0 };
     const stored = await deps.store.getPart?.(reviewId, 'classify', 'performance');
     if (stored) return stored.value as { findings: Finding[]; unassessed: number };
-    const intent = (await deps.store.get(reviewId, 'analyze_intent'))?.value as { intent: IntentRecord } | undefined;
+    const intent = (await results.get(reviewId, 'analyze_intent'))?.value as { intent: IntentRecord } | undefined;
     const r = await classifyObservations(perf.observations, { name: 'classify:perf', firstId: before + 1, intent: intent!.intent, baseline: d.baseline, d });
     await deps.store.putPart?.(reviewId, 'classify', 'performance', r);
     return r;
@@ -1730,7 +1732,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
    * store a second candidate for a scenario. Returns the number of candidates, or why the review stopped.
    */
   async function generateTestCandidates(findings: Finding[], runs: ScenarioRuns[], d: DeploymentsResult): Promise<number | { status: 'stopped'; reason: string }> {
-    const stored = await deps.store.get(reviewId, 'generate_tests');
+    const stored = await results.get(reviewId, 'generate_tests');
     if (stored) return (stored.value as { count?: number }).count ?? 0;
     if (!deps.generateTests) {
       await skipStage(host, reviewId, 'generate_tests', 'no test generator is configured');
@@ -1796,7 +1798,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       opts.until !== 'discover_deployments' &&
       !opts.batch &&
       !opts.performance &&
-      !(await deps.store.get(reviewId, 'analyze_intent'))
+      !(await results.get(reviewId, 'analyze_intent'))
     ) {
       const first = analyzePullRequest({ pr: input.pr, files: input.files, routesConfig: config.routes });
       earlyIntent = inferIntent(taskContext(deps.models.reasoning, 'intent', 'intent', 'analyze_intent', root), {
@@ -2085,8 +2087,6 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       const model = deps.models.visual!;
       visionTask ??= runStage<VisionResult>(host, reviewId, 'describe_visual', async ({ span }) => {
         try {
-          const items: VisualItem[] = [];
-          const notRedactable: string[] = [];
           // VISUAL-007: the same difference seen by several scenarios (same route, viewport, kind, element and
           // region) is described once; its description is attached to each of them.
           const sameAs = new Map<string, string[]>();
@@ -2099,50 +2099,34 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
             else sameAs.set(first, [...(sameAs.get(first) ?? []), o.id]);
           }
           const representatives = new Set(firstOf.values());
-          for (const o of visualObs) {
-            if (!representatives.has(o.id)) continue;
-            const [prodId, prevId] = [o.productionEvidence[0], o.previewEvidence[0]];
-            const prevPng = await bytesOf(prevId);
-            if (!prevId || !prevPng) continue;
-            const prodPng = await bytesOf(prodId);
-            const scale = profiles[o.viewport]?.deviceScaleFactor ?? 1;
-            // MODEL-008: masked, selector-matched and secret-bearing regions are filled before any pixel is
-            // sent; an image whose regions cannot be determined from its own DOM snapshot is not sent.
-            const fills = async (evidence: string[]) => sensitiveBoxes(await domOf(evidence), config, redactor);
-            const prevFill = await fills(o.previewEvidence);
-            const prodFill = prodId && prodPng ? await fills(o.productionEvidence) : [];
-            if (prevFill === null || prodFill === null) {
-              notRedactable.push(o.id);
-              log.warn('image_not_redactable', { observationId: o.id });
-              continue;
-            }
-            items.push({
-              observation: o,
-              production: prodId && prodPng ? { evidenceId: prodId, png: cropPng(prodPng, o.region!, scale, { fill: prodFill }) } : null,
-              preview: { evidenceId: prevId, png: cropPng(prevPng, o.region!, scale, { fill: prevFill }) },
-              diff: null,
-            });
-          }
-          const skippedNote = notRedactable.length ? notRedactable.length + ' visual difference(s) were not described: image_not_redactable' : null;
-          if (!items.length) return { descriptions: [], rejected: 0, note: skippedNote };
           // VISUAL-007: one call per difference, up to the role's bound at once (MODEL-007), each reserved and
-          // recorded under its own key; a call that fails leaves only its own difference undescribed.
-          const described: (VisualDescription[] | string)[] = new Array(items.length);
-          let next = 0;
-          const lane = async () => {
-            while (next < items.length) {
-              const i = next++;
+          // recorded under its own key; a call that fails leaves only its own difference undescribed. Each
+          // difference is called as soon as its own crops are ready.
+          const { described, notRedactable } = await describeEach<VisualDescription[] | string>(
+            visualObs.filter((o) => representatives.has(o.id)),
+            {
+              store: deps.store,
+              blobs: deps.blobs,
+              scaleOf: (viewport) => profiles[viewport]?.deviceScaleFactor ?? 1,
+              // MODEL-008: masked, selector-matched and secret-bearing regions are filled before any pixel is
+              // sent; an image whose regions cannot be determined from its own DOM snapshot is not sent.
+              fills: (dom) => sensitiveBoxes(dom, config, redactor),
+            },
+            Math.max(1, config.models.maxConcurrentCalls),
+            async (item) => {
               try {
-                const r = await describeVisual(taskContext(model, 'visual', 'visual:' + items[i]!.observation.id, 'describe_visual', span), [items[i]!]);
+                const r = await describeVisual(taskContext(model, 'visual', 'visual:' + item.observation.id, 'describe_visual', span), [item]);
                 await saveModelIo([r.io], d);
-                described[i] = r.value;
+                return r.value;
               } catch (error) {
                 if (!(error instanceof YomoraiError) || !ADVISORY_FAILURES.includes(error.code)) throw error;
-                described[i] = error.code;
+                return error.code;
               }
-            }
-          };
-          await Promise.all(Array.from({ length: Math.min(items.length, Math.max(1, config.models.maxConcurrentCalls)) }, lane));
+            },
+          );
+          for (const id of notRedactable) log.warn('image_not_redactable', { observationId: id });
+          const skippedNote = notRedactable.length ? notRedactable.length + ' visual difference(s) were not described: image_not_redactable' : null;
+          if (!described.length) return { descriptions: [], rejected: 0, note: skippedNote };
           const failed = described.filter((x): x is string => typeof x === 'string');
           // VISUAL-005: a description may cite only evidence that exists for this review.
           const own = described.flatMap((x) => (typeof x === 'string' ? [] : x));
@@ -2150,7 +2134,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           const checked = validVisualDescriptions(withCopies, new Set(visualObs.map((o) => o.id)), await evidenceIds());
           for (const x of checked.rejected) log.warn('invalid_model_output', { stage: 'describe_visual', reason: x.reason, observationId: x.description.observationId });
           // The deterministic visual results stand on their own (MODEL-002).
-          const failedNote = failed.length ? 'visual differences were not described by a model: ' + [...new Set(failed)].join(', ') + ' (' + failed.length + ' of ' + items.length + ')' : null;
+          const failedNote = failed.length ? 'visual differences were not described by a model: ' + [...new Set(failed)].join(', ') + ' (' + failed.length + ' of ' + described.length + ')' : null;
           return { descriptions: checked.valid, rejected: checked.rejected.length, note: [skippedNote, failedNote].filter(Boolean).join('; ') || null };
         } catch (error) {
           // VISUAL-008: whatever goes wrong here is a note on the report; it never fails or changes the verdict.
@@ -2168,7 +2152,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     /** The described result when it is ready, null when no description applies, 'pending' while it runs. */
     const visionNow = async (): Promise<VisionResult | VisionStop | 'pending' | null> => {
       if (visionSkip) return null;
-      const stored = await deps.store.get(reviewId, 'describe_visual');
+      const stored = await results.get(reviewId, 'describe_visual');
       if (stored) return (stored.value as { skipped?: boolean }).skipped ? null : (stored.value as VisionResult);
       if (!visionSettled) return 'pending';
       return visionSettled.status === 'succeeded' ? visionSettled.value : { stopped: visionSettled };
@@ -2205,7 +2189,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       unassessed: s9.value.unassessed,
       linkProposals: s9.value.linkProposals ?? [],
       notes: [s2.value.note],
-      testCandidates: ((await deps.store.get(reviewId, 'generate_tests'))?.value as { count?: number } | undefined)?.count ?? 0,
+      testCandidates: ((await results.get(reviewId, 'generate_tests'))?.value as { count?: number } | undefined)?.count ?? 0,
     };
     const forReport = (v: Awaited<ReturnType<typeof visionNow>>): VisionResult | 'pending' | null => (v === 'pending' ? 'pending' : v && 'stopped' in v ? null : v);
     const perfPartOf = async (p: PerfResult | null) => (p ? performanceFindings(p, findings.length, d) : null);
@@ -2278,7 +2262,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     await deps.coordinator.stageFinished(reviewId, 'publish', { status: 'succeeded' });
     // TESTGEN-005: the review ends once its test candidates were generated, or their failure recorded. A host
     // running one stage per step ends it in whichever of the two steps comes last.
-    if (!(await deps.store.get(reviewId, 'generate_tests'))) return pause();
+    if (!(await results.get(reviewId, 'generate_tests'))) return pause();
     report = (await deps.store.getReport(reviewId)) ?? report;
     await deps.coordinator.complete(reviewId, { partial: report.partial });
     // CLASS-014: regions that keep varying by themselves are proposed as noise masks; nothing applies until

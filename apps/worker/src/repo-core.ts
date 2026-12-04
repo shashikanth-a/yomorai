@@ -14,6 +14,7 @@ import {
   type Policy,
   type PrState,
   type PullRequestEvent,
+  type StageBegin,
 } from '@yomorai/core';
 import type { EngineCoordinator } from '@yomorai/engine';
 import type { AuditInput, ErrorCode, Permission, Review, ReviewEvent, StageName } from '@yomorai/schemas';
@@ -321,6 +322,13 @@ export class RepoCore implements CoordinatorFacade, EngineCoordinator {
   async stageStarted(reviewId: string, stage: StageName): Promise<{ run: true; attempt: number } | { run: false; reason: string }> {
     if (!this.coordinator) return { run: false, reason: 'not_found' };
     return this.done(this.coordinator.stageStarted(reviewId, stage));
+  }
+
+  /** LIFE-013: the checkpoint and, when it says continue, the stage's start, in one call and one flush. */
+  async beginStage(reviewId: string, stage: StageName): Promise<StageBegin> {
+    if (!this.coordinator) return { checkpoint: { action: 'stop', reason: 'not_found', state: 'failed' } };
+    const checkpoint = this.coordinator.checkpoint(reviewId);
+    return this.done(checkpoint.action === 'continue' ? { checkpoint, started: this.coordinator.stageStarted(reviewId, stage) } : { checkpoint });
   }
 
   async stageFinished(reviewId: string, stage: StageName, outcome: Parameters<Coordinator['stageFinished']>[2]): Promise<OpResult> {

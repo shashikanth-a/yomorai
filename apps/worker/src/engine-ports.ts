@@ -33,6 +33,7 @@ export interface AgentRpc {
   getReview(reviewId: string): Promise<Review | null>;
   checkpoint: EngineCoordinator['checkpoint'];
   stageStarted: EngineCoordinator['stageStarted'];
+  beginStage: NonNullable<EngineCoordinator['beginStage']>;
   stageFinished: EngineCoordinator['stageFinished'];
   failReview: EngineCoordinator['fail'];
   cancelReview: EngineCoordinator['cancel'];
@@ -170,6 +171,8 @@ export function enginePorts(c: PortsContext, holder: string, github: GitHubPort 
   const coordinator: EngineCoordinator = {
     checkpoint: (id) => agent.checkpoint(id),
     stageStarted: (id, stage) => agent.stageStarted(id, stage),
+    // LIFE-013: one round trip to the agent per stage attempt.
+    beginStage: (id, stage) => agent.beginStage(id, stage),
     stageFinished: (id, stage, outcome) => agent.stageFinished(id, stage, outcome),
     fail: (id, failure) => agent.failReview(id, failure),
     cancel: (input) => agent.cancelReview(input),

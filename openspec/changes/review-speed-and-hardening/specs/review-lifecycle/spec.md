@@ -17,6 +17,10 @@ ID LIFE-013. On Cloudflare engine stages SHALL run in named Workflow steps; cons
 - **WHEN** the preview deployment is not yet ready
 - **THEN** the Workflow sleeps durably between checks and holds no step open while waiting
 
+#### Scenario: Step state in one read
+- **WHEN** a step resumes the review after seven recorded stages
+- **THEN** their results are read in one query, and each stage it starts takes one coordinator call for the checkpoint and the start
+
 ### Requirement: Permanent errors and deterministic operation keys
 ID LIFE-014. Permanent failures (invalid configuration, missing authorization, stale review) SHALL end the review without retries, and model and browser operations SHALL be keyed by stable identifiers (review, stage, scenario, environment, pass, batch), never by an in-memory counter, so that a retried step reserves and records each operation under the same key.
 
