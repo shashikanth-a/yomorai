@@ -246,6 +246,23 @@ describe('GitHub REST client', () => {
     expect(first.headers).toMatchObject({ authorization: 'Bearer ghs_test_token', 'x-github-api-version': '2022-11-28', accept: 'application/vnd.github+json' });
   });
 
+  it('[CLASS-023] reads one page of commit messages beside the pull request, clipped, and reads none when GitHub cannot list them', async () => {
+    const gh = fakeGitHub();
+    gh.on('GET /repos/acme/shop/pulls/7', pullRequest);
+    gh.on('GET /repos/acme/shop/pulls/7/files', filesPage2);
+    let listing = true;
+    gh.on('GET /repos/acme/shop/pulls/7/commits', () =>
+      listing ? json([{ commit: { message: 'Make the pay button teal' } }, { commit: { message: 'x'.repeat(3000) } }]) : json({ message: 'Server Error' }, 500),
+    );
+    const pr = await client(gh).getPullRequest(REPO, 7);
+    expect(pr.commitMessages).toEqual(['Make the pay button teal', 'x'.repeat(2000)]);
+    expect(gh.count('GET', '/repos/acme/shop/pulls/7/commits')).toBe(1);
+    listing = false;
+    const without = await client(gh).getPullRequest(REPO, 7);
+    expect(without.commitMessages).toBeUndefined();
+    expect(without.title).toBe('Round the primary button');
+  });
+
   it('[LIFE-010] detects a pull request from a fork, and treats a deleted head repository as a fork', async () => {
     const gh = fakeGitHub();
     gh.on('GET /repos/acme/shop/pulls/7/files', []);

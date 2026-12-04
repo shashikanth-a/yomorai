@@ -1870,13 +1870,16 @@ requirements:
     title: Intent coverage
     capability: finding-classification
     critical: true
-    statement: "An intent reference SHALL make a difference intended only when code verifies the cited item covers it: the observed element is within the item's components (an item naming none covers its routes), and for a colour, spacing, border-radius, typography or accessibility difference the author's words state that property class (the block holding the item's quote; for a diff-only item, the title, description or labels). Otherwise it SHALL be refused."
+    statement: "An intent reference SHALL make a difference intended only when code verifies the cited item covers it: the element is within the components the author or diff gave the item (any element for a token or global-style item), and a colour, spacing, shape, typography or accessibility difference has its class stated in the author's text. A grounded, in-scope item whose coverage is unverified SHALL leave the difference inconclusive, asking the author to describe it."
     spec: openspec/changes/review-speed-and-hardening/specs/finding-classification/spec.md
     acceptance:
       - An undescribed token change
       - A described property change
-      - Another property, another element, another route
-      - A denial or a paraphrase
+      - A token change in loose words
+      - Another property or another element
+      - No grounded, in-scope item
+      - Negation in its clause
+      - Where the author's words are read
     methods:
       - acceptance
       - model
@@ -1887,7 +1890,7 @@ requirements:
         ref: "[CLASS-023]"
       - kind: model
         where: formal/classification/Classification.tla
-        ref: IntendedNeedsVerifiedCoverage
+        ref: IntendedNeedsVerifiedCoverage, GapNotUnintended
       - kind: property
         where: verification/model-based/
         ref: "[CLASS-023]"

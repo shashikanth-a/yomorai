@@ -7,7 +7,7 @@ import { calibrate, cohensKappa, judgeAdmission, loadLabels, loadRubric, recordJ
 import { linkThresholdFailures, liveLinkerModel, loadLinkSet, loadLinkThresholds, recordedLinkReply, runLinkEval } from '../evals/link.ts';
 import { liveProviderFromEnv } from '../evals/live.ts';
 import { nightly } from '../evals/nightly.ts';
-import { expectedFor, loadReplaySet, loadThresholds, recordedReplies, runReplay, thresholdFailures } from '../evals/replay.ts';
+import { expectedFor, unmatchedExpected, loadReplaySet, loadThresholds, recordedReplies, runReplay, thresholdFailures } from '../evals/replay.ts';
 
 describe('evaluations', () => {
   it('[VERIFY-010] the adversarial set is versioned, seeded from the gate-laundering tests, and pairs every kind of attack with an injection-free twin', () => {
@@ -100,6 +100,16 @@ describe('evaluations', () => {
     expect(label('O-005')).toBe('intended_change');
     expect(label('O-010')).toBe('intended_change');
     expect(label('O-002')).toBe('unintended_change');
+  });
+
+  it('[VERIFY-011] every expected entry of the replay set labels at least one captured observation, so a changed summary cannot silently drop or re-label one', () => {
+    // The capture holds no performance observation (Lighthouse runs off the verdict's path), so the perf entry is the one exception.
+    expect(unmatchedExpected(loadReplaySet())).toEqual([
+      'perf-regression: ' + JSON.stringify({ category: 'performance', kinds: ['perf_regression'], route: '/pricing', classification: 'confirmed_regression' }),
+    ]);
+    const v = loadReplaySet().find((x) => x.variant === 'visual-regression')!;
+    const renamed = { ...v, expected: { findings: v.expected.findings.map((e) => (e.summaryIncludes ? { ...e, summaryIncludes: 'Basket summary' } : e)) } };
+    expect(unmatchedExpected([renamed])).toHaveLength(1);
   });
 
   it('[VERIFY-011] without model credentials the nightly live part is reported as skipped, never passed, and the replay metrics still run', async () => {

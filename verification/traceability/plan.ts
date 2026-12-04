@@ -45,7 +45,7 @@ export const MODEL: Record<string, { model: string; module: string; checks: stri
   'CLASS-013': { model: 'classification', module: 'Classification', checks: ['IntendedNeedsGroundedScopedItem', 'FailureIntendedOnlyByExplicitItem', 'InvariantRespected'] },
   'CLASS-015': { model: 'classification', module: 'Classification', checks: ['SeverityNotRaisedByModel'] },
   'CLASS-016': { model: 'classification', module: 'Classification', checks: ['InvariantRespected'] },
-  'CLASS-023': { model: 'classification', module: 'Classification', checks: ['IntendedNeedsVerifiedCoverage'] },
+  'CLASS-023': { model: 'classification', module: 'Classification', checks: ['IntendedNeedsVerifiedCoverage', 'GapNotUnintended'] },
   'INTENT-009': { model: 'classification', module: 'Classification', checks: ['IntendedNeedsGroundedScopedItem'] },
   'INTENT-007': { model: 'classification', module: 'Classification', checks: ['IntendedNeedsGroundedScopedItem'] },
   'CLASS-009': { model: 'classification', module: 'Classification', checks: ['EnvironmentalNeedsCause'] },

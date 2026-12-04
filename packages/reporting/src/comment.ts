@@ -497,12 +497,27 @@ const RULE_WORDS: Record<string, string> = {
   intent_ref_contradicted_by_invariant: 'the description says this part must stay the same',
   intent_ref_not_explicit_for_failure: 'a failure counts as intended only when the description says so explicitly',
   intent_ref_model_item_with_suspicious_content: 'the intent it relies on came from suspicious text in the pull request',
-  intent_ref_element_not_covered: 'the description is about other parts of the page',
-  intent_ref_property_not_stated: "the description doesn't say this property changes",
+  intent_ref_element_not_covered: 'the description is about other parts of the page; it should name this element or its component',
   baseline_mismatch: 'production may be older than the base',
   environmental_without_cause: 'no environmental cause was found',
   regression_without_deterministic_failure: 'nothing failed outright',
 };
+
+/** CLASS-023: the property class a refusal names, with words an author might use for it. */
+const PROPERTY_WORDS: Record<string, string> = {
+  colour: "a colour change — e.g. 'colour', 'darker', or a hex value",
+  spacing: "a spacing change — e.g. 'padding', 'margin', or 'tighter'",
+  shape: "a shape change — e.g. 'rounded', 'radius', or 'pill'",
+  typography: "a typography change — e.g. 'font', 'bold', or 'heading size'",
+  accessibility: "an accessibility change — e.g. 'aria-label', 'focus', or 'screen reader'",
+};
+
+/** A gate rule as a reason, keeping a rule's suffix (`intent_ref_property_not_stated:colour` names the colour). */
+function ruleWords(rule: string): string | undefined {
+  const [name, suffix] = rule.split(':') as [string, string | undefined];
+  if (name === 'intent_ref_property_not_stated') return "the description doesn't mention " + (PROPERTY_WORDS[suffix ?? ''] ?? 'this kind of change');
+  return RULE_WORDS[rule] ?? RULE_WORDS[name];
+}
 
 /** An intent item as the pull request words it: its quote, or its statement, shortened at a word. */
 function describedAs(report: ReviewReport, intentRef: string): string | null {
@@ -559,7 +574,7 @@ function disagreementSentence(f: Finding): string {
   const proposed = f.gate.proposed;
   if (!proposed || proposed === f.classification) return '';
   // Rule names stay in the technical details; the reader gets the reason in words, when there is one.
-  const reasons = [...new Set(f.gate.rules.map((r) => RULE_WORDS[r] ?? RULE_WORDS[r.split(':')[0]!]).filter((r): r is string => Boolean(r)))];
+  const reasons = [...new Set(f.gate.rules.map(ruleWords).filter((r): r is string => Boolean(r)))];
   const why = reasons.length ? ': ' + andList(reasons) : '';
   return proposed === 'intended_change'
     ? `The AI thinks this matches the pull request's intent, but Yomorai couldn't confirm it${why}.`

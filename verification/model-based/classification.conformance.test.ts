@@ -6,6 +6,7 @@ import {
   classificationDecide,
   classificationInvariants,
   classificationOutcome,
+  gapNotUnintended,
   INTENT_SCOPES,
   INVARIANT_FACTS,
   LABELS,
@@ -139,7 +140,8 @@ for (const complete of bools)
                       for (const scope of scopesFor(category)[itemScope])
                         for (const g of QUOTES[quote])
                           for (const invariant of invariantsFor(category)[inv]) {
-                            const f: ClassificationFacts = { complete, enough, detFail, itemScope, quote, inv, element, inTargets, propStated, envCause, hint };
+                            // A model's component list is no target (CLASS-023): a model item names none, whatever it lists.
+                            const f: ClassificationFacts = { complete, enough, detFail, itemScope, quote, inv, element, inTargets: inTargets || g.source === 'model', propStated, envCause, hint };
                             const observation = sampleObservation({
                               category,
                               kind: difference.kind,
@@ -227,6 +229,7 @@ describe('classification model conformance', () => {
         const where = JSON.stringify({ f: c.f, how: c.how, p });
         expect(got, where).toEqual(classificationOutcome(c.f, p));
         for (const [name, holds] of Object.entries(classificationInvariants)) expect(holds(c.f, got), name + ' ' + where).toBe(true);
+        expect(gapNotUnintended(c.f, p.label, got), 'GapNotUnintended ' + where).toBe(true);
         checked++;
       }
     }

@@ -27,10 +27,13 @@
 (*                on its route and category: the element need not be in    *)
 (*                its targets, nor the property class in the author's      *)
 (*                words.                                                   *)
+(*  BugGap        a grounded, in-scope item whose coverage code cannot     *)
+(*                verify leaves the difference unintended instead of       *)
+(*                inconclusive (a gap reported as a fail).                 *)
 (***************************************************************************)
 EXTENDS Naturals
 
-CONSTANTS Bug, BugConfidence, BugIntent, BugQuote, BugInvariant, BugSeverity, BugCoverage
+CONSTANTS Bug, BugConfidence, BugIntent, BugQuote, BugInvariant, BugSeverity, BugCoverage, BugGap
 
 VARIABLES complete,    \* comparable evidence exists for both environments
           enough,      \* evidence completeness reaches minCompletenessForHigh
@@ -136,11 +139,22 @@ IntentAccepted ==
          /\ NotContradicted
          /\ Covers
 
+\* CLASS-023: the cited item is grounded, in scope and not contradicted, but code
+\* cannot verify that it covers this difference: an evidence gap.
+CoverageGap ==
+    /\ ~BugGap
+    /\ proposal = "intended_change"
+    /\ grounded
+    /\ itemScope \in {"partial", "explicit"}
+    /\ NotContradicted
+    /\ ~Covers
+
 Decide ==
     IF ~complete THEN "inconclusive"
     ELSE IF envCause THEN "environmental_difference"
     ELSE IF IntentAccepted THEN "intended_change"
     ELSE IF detFail THEN "confirmed_regression"
+    ELSE IF CoverageGap THEN "inconclusive"
     ELSE IF proposal = "inconclusive" THEN "inconclusive"
     ELSE "unintended_change"
 
@@ -222,6 +236,17 @@ InvariantRespected ==
 \* property class stated in the author's words).
 IntendedNeedsVerifiedCoverage ==
     label = "intended_change" => inTargets /\ propStated
+
+\* CLASS-023, rule 5 of AGENTS.md: what code could not verify is a gap. A
+\* grounded, in-scope, uncontradicted item cited for a difference that is not a
+\* deterministic failure never leaves it unintended.
+GapNotUnintended ==
+    (/\ label = "unintended_change"
+     /\ proposal = "intended_change")
+    => ~(/\ quote \in {"diff", "author"}
+         /\ itemScope \in {"partial", "explicit"}
+         /\ \/ inv \in {"none", "ungrounded"}
+            \/ inv = "broad" /\ itemScope = "explicit" /\ quote = "author" /\ element)
 
 \* CLASS-015: a published severity above the deterministic hint never comes
 \* from a model.

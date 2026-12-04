@@ -42,22 +42,25 @@ const changeItems = (name: string) => variant(name).intent.items.filter((i) => i
 const withNames = (o: Observation, classes: string[]): Observation => ({ ...o, facts: { ...o.facts, elementNames: { id: null, testId: null, classes, name: null } } });
 
 describe('intent coverage', () => {
-  it("[CLASS-023] the a11y regression's undescribed /products colour change stays unintended whichever item a model cites", () => {
+  it("[CLASS-023] the a11y regression's undescribed /products colour change is never intended: a grounded, in-scope item it cannot verify leaves it inconclusive with a question", () => {
     const colour = observation('a11y-regression', 'O-001');
     expect(colour).toMatchObject({ kind: 'colour_change', route: '/products' });
     const items = changeItems('a11y-regression');
     expect(items.map((i) => i.id)).toEqual(['I-1', 'I-2', 'I-15']);
     for (const item of items) {
       const d = decideIn('a11y-regression', colour, item.id);
-      expect(d.classification, item.id + ': ' + d.rules.join(',')).toBe('unintended_change');
+      expect(d.classification, item.id + ': ' + d.rules.join(',')).toBe('inconclusive');
       expect(d.intentRef).toBe('none');
-      expect(d.rules.some((r) => r === 'intent_ref_element_not_covered' || r.startsWith('intent_ref_property_not_stated'))).toBe(true);
+      expect(d.rules).toContain('intent_coverage_unverified');
+      expect(d.action).toContain('linked issues');
     }
-    // The design-token item from the diff: the element is not one of its components...
-    expect(decideIn('a11y-regression', colour, 'I-2').rules).toContain('intent_ref_element_not_covered');
-    // ...and even on an element it does name, "token touch-up" states no colour: the diff shows a cause, not an intent.
-    expect(decideIn('a11y-regression', withNames(colour, ['button']), 'I-2').rules).toContain('intent_ref_property_not_stated:colour');
-    // The description's icon item names the route and the category but no colour.
+    // The title item names FiltersDialog, and the brand subtitle is not it.
+    expect(decideIn('a11y-regression', colour, 'I-1').rules).toContain('intent_ref_element_not_covered');
+    // The design-token item reaches every element, but "token touch-up" states no colour: the diff shows a cause, not an intent.
+    const token = decideIn('a11y-regression', colour, 'I-2');
+    expect(token.rules).toContain('intent_ref_property_not_stated:colour');
+    expect(token.action).toContain("'darker'");
+    // The description's icon item (a model's, so its component list is no target) states no colour either.
     expect(decideIn('a11y-regression', colour, 'I-15').rules).toContain('intent_ref_property_not_stated:colour');
   });
 
@@ -65,26 +68,16 @@ describe('intent coverage', () => {
     const aria = observation('a11y-regression', 'O-006');
     expect(aria).toMatchObject({ category: 'accessibility', kind: 'aria_change' });
     const d = decideIn('a11y-regression', withNames(aria, ['icon-button', 'filters-dialog']), 'I-1');
-    expect(d.classification).toBe('unintended_change');
+    expect(d.classification).toBe('inconclusive');
     expect(d.rules).toContain('intent_ref_property_not_stated:accessibility');
   });
 
   it('[CLASS-023] genuinely covered changes of the golden variants stay intended', () => {
-    // Round primary buttons: the title, the description item and the token item all state the radius.
+    // Round primary buttons: the title, the description item and the token item all state the radius; the token item reaches every element.
     for (const id of ['O-001', 'O-002'])
-      for (const ref of ['I-1', 'I-13']) expect(decideIn('intended-visual', observation('intended-visual', id), ref)).toMatchObject({ classification: 'intended_change', intentRef: ref });
-    expect(decideIn('intended-visual', observation('intended-visual', 'O-001'), 'I-2')).toMatchObject({ classification: 'intended_change', intentRef: 'I-2' });
-    // The "Choose Basic" link is a button by its class, which the engine records from the DOM.
-    expect(decideIn('intended-visual', withNames(observation('intended-visual', 'O-002'), ['button', 'button--primary']), 'I-2').classification).toBe('intended_change');
+      for (const ref of ['I-1', 'I-2', 'I-13']) expect(decideIn('intended-visual', observation('intended-visual', id), ref)).toMatchObject({ classification: 'intended_change', intentRef: ref });
     // Tidy footer spacing: the footer's shift and the page's growth follow the described padding.
     for (const id of ['O-004', 'O-010']) expect(decideIn('visual-regression', observation('visual-regression', id), 'I-15').classification).toBe('intended_change');
-  });
-
-  it('[CLASS-023] an item naming components does not cover an element code cannot place among them', () => {
-    // Without the page's own names the link is an anonymous <a>, which no component of the token item names.
-    const d = decideIn('intended-visual', observation('intended-visual', 'O-002'), 'I-2');
-    expect(d.classification).toBe('unintended_change');
-    expect(d.rules).toContain('intent_ref_element_not_covered');
   });
 });
 
@@ -131,11 +124,12 @@ const gate = (o: Observation, items: unknown[]) =>
   });
 
 describe('intent coverage, one item at a time', () => {
-  it('[CLASS-023] a property class the item does not state is refused; the one it states is accepted', () => {
+  it('[CLASS-023] a property class the item states is accepted; one it does not is an inconclusive gap naming the property', () => {
     expect(gate(pay({ kind: 'spacing_change' }), [item({})])).toMatchObject({ classification: 'intended_change', intentRef: 'I-1' });
     const colour = gate(pay({ kind: 'colour_change' }), [item({})]);
-    expect(colour.classification).toBe('unintended_change');
-    expect(colour.rules).toContain('intent_ref_property_not_stated:colour');
+    expect(colour.classification).toBe('inconclusive');
+    expect(colour.rules).toEqual(expect.arrayContaining(['intent_ref_property_not_stated:colour', 'intent_coverage_unverified']));
+    expect(colour.action).toContain('colour');
     // A colour literal states a colour as plainly as the word.
     expect(gate(pay({ kind: 'colour_change' }), [item({ quote: 'The pay button is recoloured to brand green (#1f7a4d).' })]).classification).toBe('intended_change');
     // A block that denies a change states nothing.
@@ -145,21 +139,102 @@ describe('intent coverage, one item at a time', () => {
   it("[CLASS-023] a model's paraphrase in the statement never states the property", () => {
     const d = gate(pay({ kind: 'colour_change' }), [item({ source: 'model', statement: 'The pay button colour changes to green' })]);
     expect(d.rules).toContain('intent_ref_property_not_stated:colour');
+    expect(d.classification).toBe('inconclusive');
   });
 
-  it("[CLASS-023] an element outside the item's components is refused; one inside it, or any element for an item naming none, is accepted", () => {
-    expect(gate(pay({ kind: 'spacing_change', selector: 'body/div[1]/header[1]/span[2]' }), [item({})]).rules).toContain('intent_ref_element_not_covered');
+  it("[CLASS-023] an element outside the author's components is an inconclusive gap naming the element; inside them, or for an item naming none, it is accepted", () => {
+    const header = gate(pay({ kind: 'spacing_change', selector: 'body/div[1]/header[1]/span[2]' }), [item({})]);
+    expect(header).toMatchObject({ classification: 'inconclusive' });
+    expect(header.rules).toContain('intent_ref_element_not_covered');
+    expect(header.action).toContain('<span>');
     expect(gate(pay({ kind: 'spacing_change', selector: 'body/div[1]/header[1]/span[2]' }), [item({ components: [] })]).classification).toBe('intended_change');
     expect(gate(pay({ kind: 'spacing_change', selector: '[data-testid="pay-button"]' }), [item({})]).classification).toBe('intended_change');
   });
 
-  it('[CLASS-023] a route the item does not name is refused', () => {
+  it("[CLASS-023] a model's component list is no target", () => {
+    expect(gate(pay({ kind: 'spacing_change', selector: 'body/div[1]/header[1]/span[2]' }), [item({ source: 'model' })]).classification).toBe('intended_change');
+  });
+
+  it('[CLASS-023] aliases, BEM blocks and CSS-modules names identify the element; Tailwind utilities do not', () => {
+    const named = (classes: string[], selector = 'body/div[1]/main[1]/div[2]') => pay({ kind: 'spacing_change', selector, facts: { elementNames: { id: null, testId: null, classes, name: null } } });
+    expect(gate(named(['btn', 'btn-primary']), [item({ components: ['Button'] })]).classification).toBe('intended_change');
+    expect(gate(named(['cta']), [item({ components: ['Button'] })]).classification).toBe('intended_change');
+    expect(gate(named([], 'body/div[1]/nav[1]'), [item({ components: ['SiteNavigation'] })]).classification).toBe('intended_change');
+    expect(gate(named(['modal__body']), [item({ components: ['FiltersDialog'] })]).classification).toBe('intended_change');
+    expect(gate(named(['ProductCard_root__x8f2a']), [item({ components: ['ProductCard'] })]).classification).toBe('intended_change');
+    expect(gate(named(['px-4', 'text-sm', 'md:flex', 'rounded-lg']), [item({ components: ['Text', 'Rounded'] })]).classification).toBe('inconclusive');
+  });
+
+  it('[CLASS-023] with no grounded, in-scope item the difference stays unintended', () => {
     const d = gate(pay({ kind: 'spacing_change', route: '/products' }), [item({})]);
     expect(d.classification).toBe('unintended_change');
     expect(d.rules).toContain('intent_ref_route_mismatch');
+    expect(gate(pay({ kind: 'colour_change' }), [item({ quote: 'The pay button turns purple.' })]).classification).toBe('unintended_change');
   });
 
   it('[CLASS-023] a layout shift, which any of these causes, is decided by route, category and element alone', () => {
     expect(gate(pay({ kind: 'layout_shift' }), [item({})]).classification).toBe('intended_change');
+  });
+
+  it("[CLASS-023] a token or global-style change reaches every element: \"Update brand colour to teal\" makes the links', nav's and footer's colour changes intended", () => {
+    const pr: PullRequestText = {
+      title: 'Update brand colour to teal',
+      body: '',
+      files: [{ path: 'src/styles/tokens.css', patch: '-  --color-brand: #1d4ed8;\n+  --color-brand: #0f766e;' }],
+    };
+    const items = [
+      {
+        ...item({}),
+        id: 'I-1',
+        basis: 'title',
+        source: 'title',
+        quote: 'Update brand colour to teal',
+        statement: 'Update brand colour to teal',
+        routes: ['/checkout'],
+        components: [],
+        categories: [],
+      },
+      {
+        ...item({}),
+        id: 'I-2',
+        basis: 'diff',
+        source: 'diff',
+        quote: 'src/styles/tokens.css',
+        statement: 'The appearance of Nav, Footer may change wherever they are rendered, because the design token --color-brand changed.',
+        components: ['Nav', 'Footer', 'ProductCard'],
+      },
+    ];
+    for (const selector of ['body/div[1]/main[1]/p[2]/a[1]', 'body/div[1]/nav[1]/ul[1]/li[2]/a[1]', 'body/div[1]/footer[1]/div[1]/span[1]'])
+      for (const ref of ['I-1', 'I-2']) {
+        const o = pay({ kind: 'colour_change', selector });
+        const d = decide({
+          observation: o,
+          proposal: intended(o, ref),
+          intent: record(items),
+          evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']),
+          baseline: 'matches_base',
+          thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+          pullRequest: pr,
+        });
+        expect(d.classification, selector + ' via ' + ref + ': ' + d.rules.join(',')).toBe('intended_change');
+      }
+  });
+
+  it('[CLASS-023] a commit message states a property for an item quoting the diff', () => {
+    const o = pay({ kind: 'colour_change' });
+    const diffItem = item({ id: 'I-1', basis: 'diff', source: 'diff', quote: 'src/styles/checkout.css', components: [] });
+    const base = { title: 'Checkout tweaks', body: 'Small fixes.', files: PR.files };
+    const run = (pullRequest: PullRequestText) =>
+      decide({
+        observation: o,
+        proposal: intended(o, 'I-1'),
+        intent: record([diffItem]),
+        evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']),
+        baseline: 'matches_base',
+        thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+        pullRequest,
+      });
+    expect(run(base).classification).toBe('inconclusive');
+    expect(run({ ...base, commitMessages: ['Make the pay button darker'] }).classification).toBe('intended_change');
   });
 });

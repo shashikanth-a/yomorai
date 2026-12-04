@@ -91,6 +91,20 @@ export function expectedFor(findings: readonly ExpectedFinding[], o: Pick<Observ
   return findings.find((e) => e.summaryIncludes !== undefined && matches(e) && o.summary.includes(e.summaryIncludes)) ?? findings.find((e) => e.summaryIncludes === undefined && matches(e)) ?? null;
 }
 
+/**
+ * Expected entries no observation of their variant takes as its label: a renamed summary or a recapture that no
+ * longer shows the difference would otherwise drop an entry from the metrics without a word. Empty when every
+ * entry labels at least one observation.
+ */
+export function unmatchedExpected(set: readonly CapturedVariant[]): string[] {
+  const out: string[] = [];
+  for (const v of set) {
+    const observations = v.observations.map((o) => Observation.parse(o));
+    for (const e of v.expected.findings) if (!observations.some((o) => expectedFor(v.expected.findings, o) === e)) out.push(`${v.variant}: ${JSON.stringify(e)}`);
+  }
+  return out;
+}
+
 const ratio = (n: number, d: number): number | null => (d === 0 ? null : n / d);
 const percentile = (values: number[], p: number) => (values.length ? [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.ceil((p / 100) * values.length) - 1)]! : 0);
 

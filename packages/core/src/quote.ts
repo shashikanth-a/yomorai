@@ -27,6 +27,11 @@ export interface PullRequestText {
   body: string;
   labels?: readonly string[];
   files: readonly { path: string; patch?: string | undefined }[];
+  /**
+   * The pull request's commit messages, when fetched (bounded). They never ground a quote (INTENT-007); they
+   * count only as the author's words stating a property class for an item quoting the diff (CLASS-023).
+   */
+  commitMessages?: readonly string[] | undefined;
 }
 
 /** `author`: title, visible description or a label. `diff`: a changed file path or added patch lines. */

@@ -11,7 +11,19 @@ import {
   type Severity,
   type VisualDescription,
 } from '@yomorai/schemas';
-import { authorStatedClasses, elementWithinTargets, elementWords, groundedOrigin, invariantEffective, propertyClass, routeBroad, UNCHANGED_KINDS, words } from './intent-items.ts';
+import {
+  authorStatedClasses,
+  elementWithinTargets,
+  elementWords,
+  groundedOrigin,
+  invariantEffective,
+  PROPERTY_EXAMPLES,
+  propertyClass,
+  routeBroad,
+  selectorIds,
+  UNCHANGED_KINDS,
+  words,
+} from './intent-items.ts';
 import { PRODUCTION_DRIFT_ACTION, PRODUCTION_UNKNOWN_ACTION, productionDrift, type VerifiedLink } from './intent-link.ts';
 import { type PullRequestText, type QuoteOrigin } from './quote.ts';
 
@@ -148,7 +160,26 @@ export function unresolvedCitations(text: string, scope: { evidenceIds: Readonly
   return [...new Set([...evidence, ...observations])];
 }
 
-function acceptedIntentRef(proposal: ClassificationProposal, o: Observation, intent: IntentRecord | null, pr: PullRequestText | null): { ok: true; id: string } | { ok: false; rule: string } {
+/** A refused intent reference; `gap` is the question to the author when only CLASS-023 coverage could not be verified. */
+type RefVerdict = { ok: true; id: string } | { ok: false; rule: string; gap?: string };
+
+/** CLASS-023: where the pull request text is read for coverage, said in every question to the author. */
+export const COVERAGE_SOURCES = 'Yomorai reads the title, the description, the labels and the commit messages, not linked issues.';
+
+/** How the question to the author names the element: its component, test id, id or last selector step. */
+function elementLabel(o: Observation): string {
+  if (o.component) return o.component;
+  const { testId, id } = selectorIds(o.selector);
+  if (testId) return `[data-testid="${testId}"]`;
+  if (id) return '#' + id;
+  const last = (o.selector ?? '')
+    .split(/[/>\s]+/)
+    .filter(Boolean)
+    .at(-1);
+  return last ? '<' + last.replace(/\[\d+\]$/, '') + '>' : 'this element';
+}
+
+function acceptedIntentRef(proposal: ClassificationProposal, o: Observation, intent: IntentRecord | null, pr: PullRequestText | null): RefVerdict {
   if (!proposal.intentRef) return { ok: false, rule: 'intended_without_intent_ref' };
   const item = intent?.items.find((i) => i.id === proposal.intentRef);
   if (!item) return { ok: false, rule: 'intent_ref_not_found' };
@@ -179,10 +210,22 @@ function acceptedIntentRef(proposal: ClassificationProposal, o: Observation, int
   if (contradicted) return { ok: false, rule: 'intent_ref_contradicted_by_invariant' };
   // CLASS-023: the item must cover THIS difference, as code can check it, not only its route and category.
   // The observed element is within the item's targets (or the item names none) ...
-  if (!elementWithinTargets(item, o)) return { ok: false, rule: 'intent_ref_element_not_covered' };
+  // An item that is grounded and in scope but whose coverage code cannot verify leaves an evidence gap: the
+  // difference is inconclusive with a question to the author, never unintended on a word list's say-so.
+  if (!elementWithinTargets(item, o, intent))
+    return {
+      ok: false,
+      rule: 'intent_ref_element_not_covered',
+      gap: `Say in the pull request whether the change to ${elementLabel(o)} is intended, naming that element or its component; ${item.id} names other components. ${COVERAGE_SOURCES}`,
+    };
   // ... and a changed style property or accessibility semantics is one the author's own words state.
   const cls = propertyClass(o);
-  if (cls !== null && (pr === null || !authorStatedClasses(item, origin, pr).has(cls))) return { ok: false, rule: 'intent_ref_property_not_stated:' + cls };
+  if (cls !== null && (pr === null || !authorStatedClasses(item, origin, pr).has(cls)))
+    return {
+      ok: false,
+      rule: 'intent_ref_property_not_stated:' + cls,
+      gap: `Say in the pull request whether this is intended: describe ${PROPERTY_EXAMPLES[cls]}. ${COVERAGE_SOURCES}`,
+    };
   return { ok: true, id: item.id };
 }
 
@@ -273,6 +316,11 @@ export function decide(input: GateInput): GateDecision {
         intentRef = link.intentItemId;
         linked = { method: link.method, intentItemId: link.intentItemId, quote: link.quote, proposer: link.proposer, cause: link.cause };
         rules.push(LINK_RULES[link.method] + (link.cause ? ':' + link.cause : ''));
+      } else if (ref && !ref.ok && ref.gap) {
+        // CLASS-023: a grounded, in-scope item whose coverage code cannot verify: an evidence gap, not a verdict.
+        classification = 'inconclusive';
+        rules.push('intent_coverage_unverified');
+        action = ref.gap;
       } else if (productionDrift(o, input.baseline, intent, input.pullRequest ?? null)) {
         // CLASS-019: production's commit is unknown and nothing in the pull request reaches or names the element.
         classification = 'inconclusive';

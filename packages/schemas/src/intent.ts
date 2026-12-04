@@ -175,5 +175,13 @@ export const PullRequestInfo = z.strictObject({
   isFork: z.boolean(),
   isDraft: z.boolean(),
   files: z.array(ChangedFile),
+  /**
+   * CLASS-023: the pull request's commit messages, at most `MAX_COMMIT_MESSAGES`, each clipped; read by the gate
+   * as the author's words stating a property class, never sent to a model and never grounding a quote. Absent when
+   * they could not be fetched or for records made before this field existed.
+   */
+  commitMessages: z.array(z.string().max(2000)).max(50).optional(),
 });
+/** CLASS-023: how many commit messages are read (one page of the pull request's commits). */
+export const MAX_COMMIT_MESSAGES = 50;
 export type PullRequestInfo = z.infer<typeof PullRequestInfo>;

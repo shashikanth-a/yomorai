@@ -4,7 +4,7 @@
  *
  * Endpoints: https://docs.github.com/en/rest
  */
-import { YomoraiError, type ChangedFile, type Permission } from '@yomorai/schemas';
+import { MAX_COMMIT_MESSAGES, YomoraiError, type ChangedFile, type Permission } from '@yomorai/schemas';
 import type { CheckRunInput, GitHubDeploymentInfo, GitHubPort, PrComment } from '@yomorai/core';
 import { DEFAULT_API_BASE_URL, DEFAULT_API_VERSION, DEFAULT_USER_AGENT } from './app-auth.ts';
 import { assertNewPullRequestInput, assertRepository, bodyWithMarker, commentMarkerTag, normalizeCheckRun } from './limits.ts';
@@ -166,6 +166,22 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
     return (await paginate(`${repoPath(repository)}/pulls/${seg(prNumber)}/files`)).map(mapChangedFile);
   }
 
+  /**
+   * CLASS-023: the first page of the pull request's commit messages, each clipped. Best effort: when GitHub
+   * cannot list them the gate reads the title, description and labels alone.
+   */
+  async function commitMessages(repository: string, prNumber: number): Promise<string[] | undefined> {
+    try {
+      const res = await request('GET', `${repoPath(repository)}/pulls/${seg(prNumber)}/commits?per_page=${MAX_COMMIT_MESSAGES}`);
+      return arr(res.body)
+        .map((c) => str(obj(obj(c).commit).message).slice(0, 2000))
+        .filter(Boolean)
+        .slice(0, MAX_COMMIT_MESSAGES);
+    } catch {
+      return undefined;
+    }
+  }
+
   async function rawComments(repository: string, prNumber: number): Promise<Json[]> {
     return (await paginate(`${repoPath(repository)}/issues/${seg(prNumber)}/comments`)).map(obj);
   }
@@ -186,7 +202,8 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
 
   return {
     async getPullRequest(repository, prNumber) {
-      const pr = obj((await request('GET', `${repoPath(repository)}/pulls/${seg(prNumber)}`)).body);
+      const [res, files, commits] = await Promise.all([request('GET', `${repoPath(repository)}/pulls/${seg(prNumber)}`), listChangedFiles(repository, prNumber), commitMessages(repository, prNumber)]);
+      const pr = obj(res.body);
       const head = obj(pr.head);
       const baseRef = obj(pr.base);
       const headRepo = isObject(head.repo) ? head.repo : null;
@@ -206,7 +223,8 @@ export function createGitHubClient(opts: GitHubClientOptions): GitHubPort {
         // A deleted head repository can only have been a fork.
         isFork: headRepo === null || (headRepo.id !== undefined ? headRepo.id !== baseRepo.id : str(headRepo.full_name) !== str(baseRepo.full_name)),
         isDraft: pr.draft === true,
-        files: await listChangedFiles(repository, prNumber),
+        files,
+        ...(commits ? { commitMessages: commits } : {}),
         updatedAtMs: Date.parse(str(pr.updated_at)) || 0,
         open: str(pr.state) === 'open',
       };

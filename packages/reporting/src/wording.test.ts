@@ -112,3 +112,28 @@ describe('observations in words (GH-011)', () => {
     expect(describeObservation('New console error in preview: boom', 'console_error', null)).toBe('New console error in preview: boom');
   });
 });
+
+describe('intent coverage in words (CLASS-023)', () => {
+  it('[CLASS-023] a refusal names the property class with words the author could use, and the question to the author is the suggested action', () => {
+    const action =
+      "Say in the pull request whether this is intended: describe a colour change, e.g. 'colour', 'darker' or a hex value. Yomorai reads the title, the description, the labels and the commit messages, not linked issues.";
+    const finding = sampleFinding({
+      category: 'visual',
+      classification: 'inconclusive',
+      severity: 'low',
+      intentRef: 'none',
+      recommendedAction: action,
+      gate: {
+        proposed: 'intended_change',
+        proposedSeverity: 'info',
+        decided: 'inconclusive',
+        decidedSeverity: 'low',
+        rules: ['intent_ref_property_not_stated:colour', 'intent_coverage_unverified', 'proposal_overridden:intended_change'],
+      },
+    });
+    const body = renderComment(sampleReport({ findings: [finding] }), { dashboardUrl: 'https://yomorai.example.com' });
+    expect(body).toContain("the description doesn't mention a colour change — e.g. 'colour', 'darker', or a hex value");
+    expect(body).toContain('not linked issues');
+    expect(body).toContain("Yomorai couldn't confirm it: the description doesn't mention a colour change — e.g. 'colour', 'darker', or a hex value.");
+  });
+});

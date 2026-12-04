@@ -429,12 +429,17 @@ const covers = (f: ClassificationFacts): boolean => f.inTargets && f.propStated;
 const intentAccepted = (f: ClassificationFacts, proposal: Label): boolean =>
   proposal === 'intended_change' && quoteGrounded(f) && (f.itemScope === 'explicit' || (f.itemScope === 'partial' && !f.detFail)) && notContradicted(f) && covers(f);
 
+/** The model's `CoverageGap` (CLASS-023): grounded, in scope, not contradicted, coverage unverified. */
+const coverageGap = (f: ClassificationFacts, proposal: Label): boolean =>
+  proposal === 'intended_change' && quoteGrounded(f) && (f.itemScope === 'partial' || f.itemScope === 'explicit') && notContradicted(f) && !covers(f);
+
 /** The model's `Decide` operator. */
 export function classificationDecide(f: ClassificationFacts, proposal: Label): Label {
   if (!f.complete) return 'inconclusive';
   if (f.envCause) return 'environmental_difference';
   if (intentAccepted(f, proposal)) return 'intended_change';
   if (f.detFail) return 'confirmed_regression';
+  if (coverageGap(f, proposal)) return 'inconclusive';
   if (proposal === 'inconclusive') return 'inconclusive';
   return 'unintended_change';
 }
@@ -467,6 +472,15 @@ export const classificationInvariants: Record<string, (f: ClassificationFacts, o
   MissingEvidenceNotNegative: (f, { label: l }) => f.complete || l === 'inconclusive',
   EnvironmentalNeedsCause: (f, { label: l }) => l !== 'environmental_difference' || f.envCause,
 };
+
+/** The model's `GapNotUnintended` (CLASS-023): a grounded, in-scope, uncontradicted citation never ends unintended. */
+export const gapNotUnintended = (f: ClassificationFacts, proposal: Label, o: ClassificationOutcome): boolean =>
+  !(o.label === 'unintended_change' && proposal === 'intended_change') ||
+  !(
+    quoteGrounded(f) &&
+    (f.itemScope === 'partial' || f.itemScope === 'explicit') &&
+    (f.inv === 'none' || f.inv === 'ungrounded' || (f.inv === 'broad' && f.itemScope === 'explicit' && f.quote === 'author' && f.element))
+  );
 
 export type PerfVerdictLabel = 'regression' | 'improvement' | 'within_noise' | 'incomparable';
 /** PERF-004 as modelled: an incomparable measurement admits only `incomparable`. */

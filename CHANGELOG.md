@@ -7,13 +7,18 @@ All notable changes to this project. The format follows
 ## [Unreleased]
 
 - The classification gate accepts a model's intent reference only for a difference the cited item covers: the element
-  is within the item's components (or it names none), and for a colour, spacing, border-radius, typography or
-  accessibility difference the author's own words state that property class. A classification benchmark of the replay
-  set found every model calling the a11y-regression variant's undescribed muted-text colour change on `/products`
-  ("token touch-up") intended, and the gate accepting it, because it checked only the item's route, category, quote
-  and invariants. Refusals are recorded as `intent_ref_element_not_covered` and `intent_ref_property_not_stated`
-  (CLASS-023). The replay labels tell the footer's described shift from the order summary's undescribed one on
-  `/checkout`: an expected entry may name `summaryIncludes` (VERIFY-011).
+  is within the components the author or the diff gave the item (any element for a design-token or global-style item;
+  aliases such as `btn` and `nav`, BEM blocks and CSS-modules names count, Tailwind utilities do not), and for a colour,
+  spacing, border-radius, typography or accessibility difference the author's own words state that property class,
+  from a fixed, broad vocabulary ("darker", "brand teal", "roomier", "pill", "restyle") with negation read within its
+  clause. When a grounded, in-scope item's coverage cannot be verified, the difference is `inconclusive` with a
+  question to the author naming the property or element to describe, never `intended_change` and never
+  `unintended_change`. A classification benchmark of the replay set had found every model calling the a11y-regression
+  variant's undescribed muted-text colour change on `/products` ("token touch-up") intended, and the gate accepting it
+  (CLASS-023). The pull request's commit messages (one page, at most 50) are now fetched beside its files and read as the
+  author's words for this check only; linked issues are not read. The replay labels tell the footer's described shift
+  from the order summary's undescribed one on `/checkout` (`summaryIncludes`), and every expected entry must label a
+  captured observation (VERIFY-011).
 - On Cloudflare, a review's Workflow instance and batch runners, and any repository agent or installation ledger
   created from now on, are created with a location hint: `YOMORAI_LOCATION_HINT`, or else the region D1 reports
   serving from. A live review's steps took 230 to 270 ms per D1, R2 and Durable Object call against 0.1 ms of SQL,
