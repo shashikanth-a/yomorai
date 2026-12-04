@@ -20,3 +20,10 @@
 - [x] 3.1 API contract tests (DASH-013, DASH-014).
 - [x] 3.3 Every exfiltration path refused with its message, in configuration, provider and test; the dashboard shows the message at the field (MODEL-019).
 - [x] 3.2 Dashboard tests: plan defaults shown, catalogue choice saved, custom model price warning and prices saved, profiles saved, test success and failure, no key in responses (DASH-013, DASH-014).
+
+## 4. Hardening
+
+- [x] 4.1 A review on the deployment redacts the value of every model key its configuration names, custom `apiKeySecret` names for every role, fallback and the judge included, in its redactor and in the isolate's loggers and stores (MODEL-004).
+- [x] 4.2 One provider resolution for a review and the model test (`deploymentModelProvider`): REST with the role's key, the Workers AI binding only when that cannot be built, never past a MODEL-019 refusal (DASH-014, MODEL-019).
+- [x] 4.3 Call profiles checked against the plan's default models on a deployment with a plan: API validate and save, the webhook's configuration check and review preparation (MODEL-014, MODEL-015).
+- [x] 4.4 Tests for 4.1 to 4.3 (MODEL-004, DASH-014, MODEL-015); docs/models.md (MODEL-015).

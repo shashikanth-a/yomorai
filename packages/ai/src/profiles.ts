@@ -1,4 +1,15 @@
-import { defaultSamplingFor, DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor, type CallProfileRecord, type CallSite, type ModelRole, type RepoConfig } from '@yomorai/schemas';
+import {
+  defaultSamplingFor,
+  DOCUMENTED_MODELS,
+  effortsFor,
+  modelFamily,
+  modelProfileIssues,
+  structuredModesFor,
+  type CallProfileRecord,
+  type CallSite,
+  type ModelRole,
+  type RepoConfig,
+} from '@yomorai/schemas';
 
 /**
  * Per-call model profiles (MODEL-014) and the default Workers AI models per plan (MODEL-015).
@@ -177,6 +188,23 @@ export function withPlanDefaults(models: RepoConfig['models'], plan: AccountPlan
   const linker = linkerFor(base, plan);
   if (!d && linker === models.linker) return models;
   return { ...base, ...(linker ? { linker } : {}) };
+}
+
+/**
+ * MODEL-014, MODEL-015: the issues of a configuration's call profiles against the models a deployment with this plan
+ * would call, plan defaults included. Configuration validation knows no plan, so it checks a profile only against a
+ * model the configuration names; on a deployment with a plan, a profile for a call site whose model comes from the
+ * plan (an effort `high` for the Free plan's `qwen3.8-27b`, a `topK` for a model that takes none) would otherwise
+ * be refused only when the review calls it. Issues the configuration has on its own are not repeated. Paths are
+ * dotted, as `ConfigIssue` paths are.
+ */
+export function planProfileIssues(models: RepoConfig['models'], plan: AccountPlan | null): { path: string; message: string }[] {
+  if (!plan) return [];
+  const key = (i: { path: (string | number)[]; message: string }) => i.path.join('.') + '\u0000' + i.message;
+  const own = new Set(modelProfileIssues(models).map(key));
+  return modelProfileIssues(withPlanDefaults(models, plan))
+    .filter((i) => !own.has(key(i)))
+    .map((i) => ({ path: i.path.join('.'), message: i.message + ' (the ' + plan + ' plan\u2019s default model for this call site)' }));
 }
 
 /** Facts the defaults rely on, for `doctor` and the documentation. */

@@ -1,7 +1,8 @@
-import { providerForRole, withPlanDefaults } from '@yomorai/ai';
+import { planProfileIssues, withPlanDefaults, type AccountPlan } from '@yomorai/ai';
 import { createAuthResolver } from '@yomorai/auth-profiles';
-import { workersAiProvider, type WorkersAiBindingLike } from '@yomorai/adapters-cloudflare';
+import type { WorkersAiBindingLike } from '@yomorai/adapters-cloudflare';
 import {
+  formatIssues,
   randomIds,
   type BlobStore,
   type BrowserProvider,
@@ -21,7 +22,9 @@ import { createRedactor } from '@yomorai/security';
 import { putVerified, readVerified } from '@yomorai/storage';
 import { createTracer, exporterFromEnv, Metrics, scoreExporterFromEnv, traceLimitsFromEnv, type Logger } from '@yomorai/telemetry';
 import { createTestGenerator } from '@yomorai/testgen';
-import { configurationFailure, CREDENTIALS_NOT_SET } from './app-credentials.ts';
+import { configurationFailure, CREDENTIALS_NOT_SET, rememberRedactedValues } from './app-credentials.ts';
+import { deploymentModelProvider, modelKeyValues } from './model-provider.ts';
+import { planOf } from './plan.ts';
 import { effectiveConfig } from './repo-config.ts';
 import type { ProbeAnswer } from './review-steps.ts';
 
@@ -95,6 +98,8 @@ export async function collectSourceFiles(
 
 export interface PrepareContext {
   github: GitHubPort;
+  /** MODEL-015: the deployment's plan (`YOMORAI_PLAN`), whose default models the configuration's profiles must suit. */
+  plan?: AccountPlan | null;
   store: Pick<MetadataStore, 'getConfig' | 'saveConfig'>;
   /** Where the prepared input is kept between workflow steps. Not the evidence store. */
   inputs: BlobStore;
@@ -109,6 +114,9 @@ export async function prepareReview(ctx: PrepareContext, review: Review): Promis
   const { repository, prNumber, headSha } = review.target;
   const effective = await effectiveConfig(ctx.github, ctx.store, repository);
   if (!effective) return { ok: false, code: 'invalid_config', message: 'The repository has no Yomorai configuration on its default branch or in the dashboard.' };
+  // MODEL-014, MODEL-015: a profile the plan's default model does not document stops the review before anything runs.
+  const planned = planProfileIssues(effective.config.models, ctx.plan ?? null);
+  if (planned.length > 0) return { ok: false, code: 'invalid_config', message: 'Configuration is invalid: ' + formatIssues(planned) };
   const info = await ctx.github.getPullRequest(repository, prNumber);
   const changed = await ctx.github.listChangedFiles(repository, prNumber);
   const pr: PullRequestInfo = {
@@ -322,8 +330,7 @@ export interface EnginePorts {
  * (`YOMORAI_PLAN`: `free` or `paid`); without a plan setting, none.
  */
 export function withPlan<T extends { config: RepoConfig }>(p: Pick<EnginePorts, 'settings'>, input: T): T {
-  const plan = p.settings.YOMORAI_PLAN === 'paid' || p.settings.YOMORAI_PLAN === 'free' ? p.settings.YOMORAI_PLAN : null;
-  return { ...input, config: { ...input.config, models: withPlanDefaults(input.config.models, plan) } };
+  return { ...input, config: { ...input.config, models: withPlanDefaults(input.config.models, planOf(p.settings)) } };
 }
 
 async function modelFor(
@@ -334,14 +341,9 @@ async function modelFor(
 ): Promise<ModelProvider | null> {
   if (!role) return null;
   try {
-    return await providerForRole(role, {
-      secrets: p.secrets,
-      fetch: p.fetch,
-      ...(p.settings.CLOUDFLARE_ACCOUNT_ID ? { cloudflareAccountId: p.settings.CLOUDFLARE_ACCOUNT_ID } : {}),
-      ...(gateway ? { gateway } : {}),
-    });
+    // DASH-014: the same resolution the dashboard's model test uses.
+    return await deploymentModelProvider(role, { secrets: p.secrets, fetch: p.fetch, cloudflareAccountId: p.settings.CLOUDFLARE_ACCOUNT_ID, ai: p.ai }, gateway);
   } catch (error) {
-    if (role.provider === 'workers-ai' && !role.endpoint && p.ai) return workersAiProvider(p.ai, role.model, gateway ? { gateway: { id: gateway.id } } : {});
     // The review still runs on deterministic analysis alone; the report says no model took part.
     p.logger.error('model_not_available', {
       role: name,
@@ -357,7 +359,12 @@ async function modelFor(
 export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<EngineDeps> {
   const sleep = p.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const ids = p.ids ?? randomIds;
-  const redactor = createRedactor(p.secretValues);
+  // MODEL-004: every model key this review may read, under whatever name the configuration gives it, is redacted
+  // like the deployment's own secrets: here, and by loggers and stores this isolate built before.
+  const keyValues = await modelKeyValues(config.models, p.secrets);
+  rememberRedactedValues(keyValues);
+  const secretValues = [...new Set([...p.secretValues, ...keyValues])];
+  const redactor = createRedactor(secretValues);
   const exporter = exporterFromEnv(p.settings, p.fetch);
   // LIFE-016, LIFE-017: an invalid sampling or content setting falls back (documented) and is logged.
   for (const problem of traceLimitsFromEnv(p.settings).problems) p.logger.warn('trace_setting_invalid', { detail: problem });
@@ -413,7 +420,7 @@ export async function engineDeps(p: EnginePorts, config: RepoConfig): Promise<En
     // VERIFY-013: review scores on the trace when Langfuse is configured.
     scores: scoreExporterFromEnv(p.settings, p.fetch),
     installationId: p.installationId,
-    secretValues: p.secretValues,
+    secretValues,
     ...(p.executionPool ? { concurrency: { executions: p.executionPool } } : {}),
     ...(p.comparePixelsInBrowser ? { comparePixelsInBrowser: true } : {}),
     generateTests: createTestGenerator({ store: p.store, blobs: p.blobs, browser: p.browser, ids, clock: p.clock, auth, ...(p.executionPool ? { concurrency: p.executionPool } : {}) }),

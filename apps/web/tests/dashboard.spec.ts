@@ -1302,7 +1302,8 @@ test.describe('model settings', () => {
     const intent = reasoning.getByTestId('profile-intent');
     const effort = intent.getByLabel('Reasoning effort');
     await expect(effort.locator('option')).toHaveText(['Default (low)', 'low', 'medium', 'xhigh']);
-    await expect(intent.getByLabel('Max output tokens')).toHaveAttribute('placeholder', '1216');
+    // The Free plan's qwen3.8-27b has its own measured intent limit (MEASURED_OUTPUT_TOKENS_BY_MODEL, MODEL-014).
+    await expect(intent.getByLabel('Max output tokens')).toHaveAttribute('placeholder', '3520');
     await effort.selectOption('medium');
     await intent.getByLabel('Temperature').fill('0.2');
     await intent.getByLabel('Max output tokens').fill('2048');

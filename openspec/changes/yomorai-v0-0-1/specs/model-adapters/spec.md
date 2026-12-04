@@ -34,6 +34,10 @@ ID MODEL-004 (critical). Prompts SHALL be built only from an allowlisted set of 
 - **WHEN** a captured request URL contains `?access_token=abc123`
 - **THEN** the value is redacted before any model prompt is built
 
+#### Scenario: Model key under a name of the repository's choosing
+- **WHEN** a repository's configuration names its own secret for a model key (`apiKeySecret`), for any role, fallback or the judge, and a deployment's review reads it
+- **THEN** its value is redacted like the deployment's own secrets from model I/O records, evidence, traces and logs, and a store refuses a record carrying it
+
 ### Requirement: Prompt and response retention policy
 ID MODEL-005. Model inputs and outputs SHALL be stored only according to the repository's retention policy (`full`, `metadata_only`, `none`), and token usage SHALL be recorded regardless of policy.
 

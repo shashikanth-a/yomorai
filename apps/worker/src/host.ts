@@ -17,6 +17,7 @@ import { exportCandidates } from '@yomorai/testgen';
 import { CREDENTIALS_NOT_SET } from './app-credentials.ts';
 import { createSuggestionCache, dashboardUrlOf, markRerun, publishReviewCheck, publishStatusComment } from './checks.ts';
 import { effectiveConfig, installationKey, setupFrom } from './repo-config.ts';
+import { planOf } from './plan.ts';
 import type { Sessions } from './session.ts';
 import { handleWebhook, type RepoAgentPort } from './webhook.ts';
 
@@ -264,7 +265,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
     // DEPLOY-008: the Worker discovers previews itself; configurations it could never verify are refused.
     hosted: true,
     // MODEL-015, DASH-013: the plan whose defaults apply to a repository that configures no models.
-    modelPlan: () => (p.settings.YOMORAI_PLAN === 'paid' || p.settings.YOMORAI_PLAN === 'free' ? p.settings.YOMORAI_PLAN : null),
+    modelPlan: () => planOf(p.settings),
     ...(p.modelCalls ? { modelCalls: p.modelCalls } : {}),
     store,
     blobs: p.blobs,
@@ -424,6 +425,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
           clock,
           logger: p.logger,
           dashboardUrl: p.dashboardUrl,
+          plan: planOf(p.settings),
           suggestions,
           agent: p.agent,
           startPrecapture: async (input) => {

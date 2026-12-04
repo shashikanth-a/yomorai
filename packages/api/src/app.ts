@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { planProfileIssues } from '@yomorai/ai';
 import { stringify as toYaml } from 'yaml';
 import { DEFAULT_PRICES, iso, monthKey, priceBook, readSpendView, unitPrice, validateConfig, type ApiTokenRecord, type MetadataStore } from '@yomorai/core';
 import { acceptNoiseCandidate, dismissNoiseCandidate, rememberFinding, removeMemoryEntry, renewMemoryEntry, setPrecapture } from '@yomorai/engine';
@@ -677,7 +678,11 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
       // DEPLOY-008: a deployment that discovers previews itself refuses a preview it could never verify; a local
       // server does not (a local review warns instead).
       const hosted = baseHost.hosted === true ? hostedConfigIssues(loaded.config) : [];
-      return hosted.length > 0 ? { ok: false, issues: hosted } : { ok: true, loaded };
+      // MODEL-014, MODEL-015: on a deployment with a plan, profiles are checked against the plan's default models too,
+      // so a setting the model in effect does not document is refused when it is saved, not when a review calls it.
+      const planned = planProfileIssues(loaded.config.models, baseHost.modelPlan?.() ?? null);
+      const issues = [...hosted, ...planned];
+      return issues.length > 0 ? { ok: false, issues } : { ok: true, loaded };
     } catch (error) {
       if (error instanceof YomoraiError && error.code === 'invalid_config') {
         const issues = (error.details?.issues ?? []) as { path: string; message: string }[];

@@ -11,10 +11,8 @@ import { LedgerObject } from './ledger.ts';
 import { PerfRunner } from './perf-container.ts';
 import { runRetention } from './retention-run.ts';
 import { d1Driver } from '@yomorai/adapters-cloudflare';
-import { agentName, appEnvOf, appEnvOrBase, clock, forgetStoredApp, evidenceOf, githubOf, inputsOf, loggerOf, secretsOf, storeOf } from './platform.ts';
-import { providerForRole } from '@yomorai/ai';
-import { workersAiProvider } from '@yomorai/adapters-cloudflare';
-import type { ModelCalls } from '@yomorai/api';
+import { agentName, appEnvOf, appEnvOrBase, clock, forgetStoredApp, evidenceOf, githubOf, inputsOf, loggerOf, storeOf } from './platform.ts';
+import { modelCallsOf } from './model-provider.ts';
 import { handleSetup, isSetupPath, type SetupDeps } from './setup.ts';
 import { COMMENT_IMAGE_PATH, commentImageKey, serveCommentImage } from './comment-images.ts';
 import { appInSecrets, configurationFailure } from './app-credentials.ts';
@@ -105,32 +103,6 @@ async function handleSelfTestRoutes(request: Request, env: Env, path: string): P
     return Response.json({ checkedAt: new Date().toISOString(), results });
   }
   return fail(404, 'Unknown self-test route.');
-}
-
-/**
- * DASH-014: model tests from the dashboard. A provider is built as a review builds one (review-run.ts `modelFor`):
- * the role's key secret, else the Workers AI binding for a Workers AI model; the installation's ledger reserves
- * and settles the call.
- */
-function modelCallsOf(env: Env, settings: Record<string, string | undefined>): ModelCalls {
-  const ledger = (installationId: string) => env.LEDGER.get(env.LEDGER.idFromName(installationId));
-  return {
-    provider: async (ref, gateway) => {
-      try {
-        return await providerForRole(ref, {
-          secrets: secretsOf(env),
-          fetch: (input, init) => fetch(input, init),
-          ...(settings.CLOUDFLARE_ACCOUNT_ID ? { cloudflareAccountId: settings.CLOUDFLARE_ACCOUNT_ID } : {}),
-          ...(gateway ? { gateway } : {}),
-        });
-      } catch (error) {
-        if (ref.provider === 'workers-ai' && !ref.endpoint && env.AI) return workersAiProvider(env.AI, ref.model, gateway ? { gateway: { id: gateway.id } } : {});
-        throw error;
-      }
-    },
-    reserve: async (installationId, input) => (await ledger(installationId).reserve(input)) as Awaited<ReturnType<ModelCalls['reserve']>>,
-    settle: async (installationId, opId, usd) => void (await ledger(installationId).settle(opId, usd)),
-  };
 }
 
 function partsOf(env: Env): Omit<WorkerHostParts, 'dashboardUrl'> {

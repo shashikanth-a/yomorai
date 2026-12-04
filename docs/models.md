@@ -122,7 +122,17 @@ installation budgets (and a monthly test budget as large as
 `budgets.perReviewUsd`) and recorded in the spend ledger. It reports whether
 the model answered, with valid JSON, its latency, tokens and cost. The
 provider's own error text is never shown, only a fixed message per error
-code. A model without a price is not called.
+code. A model without a price is not called. The test builds its provider
+exactly as a review does, so it answers for the route a review's call would
+take (over REST or through the binding, see below).
+
+**Profiles are checked against the models in effect.** With a plan, a
+per-call setting is checked against the call site's model, plan default
+included, when the configuration is validated or saved: `effort: high` for
+classification is refused on the Free plan, whose `qwen3.8-27b` documents
+`low`, `medium` and `xhigh`, and accepted on the Paid plan, whose `glm-5.3`
+documents it. A file on the default branch with such a setting is reported on
+the pull request's check, and no review runs until it is corrected.
 
 **The file on the default branch wins.** A deployment reads
 `yomorai.config.yaml` (or `.yml`, `.json`, `.github/yomorai.yaml`) from the
@@ -157,12 +167,15 @@ and the dashboard hold only the secret's **name**, never its value.
 
 | `provider` | Key, unless `apiKeySecret` names another | Endpoint |
 |---|---|---|
-| `workers-ai` | `CLOUDFLARE_API_TOKEN`; without it, the Worker's `AI` binding | Workers AI's REST API for the deployment's `CLOUDFLARE_ACCOUNT_ID`, or through `models.gateway` |
+| `workers-ai` | `CLOUDFLARE_API_TOKEN` (over REST); without it, the Worker's `AI` binding | Workers AI's REST API for the deployment's `CLOUDFLARE_ACCOUNT_ID`, or through `models.gateway` |
 | `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com` |
 | `openai-compatible` | `MODEL_API_KEY` | `endpoint` (required) |
 
 To use two OpenAI-compatible providers, give each key its own name, for
-example `apiKeySecret: OPENROUTER_API_KEY`, and set that secret.
+example `apiKeySecret: OPENROUTER_API_KEY`, and set that secret. A review
+redacts the value of every key its configuration names, under any name, like
+the deployment's own secrets: from model I/O records, evidence, traces and
+logs.
 
 **What is refused (MODEL-019).** A model reference comes from repository
 configuration, which a maintainer of the repository can change. So that it
@@ -181,7 +194,8 @@ configuration is rejected (`invalid_config`, naming the field) when:
 - the endpoint carries credentials (`https://user:pass@...`).
 
 The same rule is applied when the configuration is validated, again where
-the key is read for a review, and by the dashboard's Test button.
+the key is read for a review, and by the dashboard's Test button. A refused
+Workers AI reference is not quietly sent through the binding instead.
 
 ## Locally: CLI, MCP server and GitHub Action local mode
 
@@ -292,12 +306,12 @@ models:
   visual:
     provider: openai-compatible
     endpoint: https://openrouter.ai/api/v1
-    model: mistralai/mistral-small-3.1-24b-instruct
+    model: mistralai/mistral-small-3.2-24b-instruct
     apiKeySecret: OPENROUTER_API_KEY
   reasoning:
     provider: openai-compatible
     endpoint: https://openrouter.ai/api/v1
-    model: z-ai/glm-4.6
+    model: z-ai/glm-5.3
     apiKeySecret: OPENROUTER_API_KEY
 budgets:
   prices:
@@ -306,9 +320,13 @@ budgets:
     perfRunnerHourUsd: 0.25
     storageGbMonthUsd: 0.015
     models:
-      mistralai/mistral-small-3.1-24b-instruct: { inputPerMTok: 0.05, outputPerMTok: 0.1 }
-      z-ai/glm-4.6: { inputPerMTok: 0.5, outputPerMTok: 1.75 }
+      mistralai/mistral-small-3.2-24b-instruct: { inputPerMTok: 0.075, outputPerMTok: 0.2 }
+      z-ai/glm-5.3: { inputPerMTok: 0.0697, outputPerMTok: 1.4 }
 ```
+
+OpenRouter lists, per model, the request parameters it supports. Mistral
+Small 3.2 takes images and `response_format`; OpenRouter's Mistral Small 3.1
+does not list `response_format`, so it is not used here.
 
 **OpenAI** (key in `OPENAI_API_KEY`):
 
@@ -317,12 +335,12 @@ models:
   visual:
     provider: openai-compatible
     endpoint: https://api.openai.com/v1
-    model: gpt-4.1-mini
+    model: gpt-5.4-mini
     apiKeySecret: OPENAI_API_KEY
   reasoning:
     provider: openai-compatible
     endpoint: https://api.openai.com/v1
-    model: gpt-4.1
+    model: gpt-5.4-mini
     apiKeySecret: OPENAI_API_KEY
 budgets:
   prices:
@@ -331,13 +349,16 @@ budgets:
     perfRunnerHourUsd: 0.25
     storageGbMonthUsd: 0.015
     models:
-      gpt-4.1-mini: { inputPerMTok: 0.4, outputPerMTok: 1.6 }
-      gpt-4.1: { inputPerMTok: 2, outputPerMTok: 8 }
+      gpt-5.4-mini: { inputPerMTok: 0.75, outputPerMTok: 4.5 }
 ```
 
-The adapter sends `max_tokens` and `temperature`. A model whose API refuses
-either (some OpenAI reasoning models do) fails every call; `yomorai doctor`
-shows it.
+Not called live by this project. OpenAI marks the GPT-4.1 and GPT-4o models
+deprecated; GPT-5.4 mini accepts text and images and is a reasoning model.
+Yomorai sends it no reasoning effort (it is not in the catalogue) and sends
+`max_tokens`, which OpenAI's Chat Completions reference marks deprecated in
+favour of `max_completion_tokens` and incompatible with its o-series models.
+Run `yomorai doctor` before you rely on it: if OpenAI refuses the request,
+every call fails, and doctor says so.
 
 **A self-hosted vLLM server.** On the same machine, plain `http` to
 `localhost` is allowed; anywhere else, put it behind `https`:
@@ -347,11 +368,11 @@ models:
   visual:
     provider: openai-compatible
     endpoint: http://localhost:8000/v1
-    model: Qwen/Qwen2.5-VL-7B-Instruct
+    model: Qwen/Qwen3-VL-8B-Instruct
   reasoning:
     provider: openai-compatible
     endpoint: https://vllm.internal.example.com/v1
-    model: google/gemma-3-27b-it
+    model: Qwen/Qwen3-14B
 budgets:
   prices:
     date: "2026-12-04"
@@ -359,9 +380,13 @@ budgets:
     perfRunnerHourUsd: 0.25
     storageGbMonthUsd: 0.015
     models:
-      Qwen/Qwen2.5-VL-7B-Instruct: { inputPerMTok: 0, outputPerMTok: 0 }
-      google/gemma-3-27b-it: { inputPerMTok: 0, outputPerMTok: 0 }
+      Qwen/Qwen3-VL-8B-Instruct: { inputPerMTok: 0, outputPerMTok: 0 }
+      Qwen/Qwen3-14B: { inputPerMTok: 0, outputPerMTok: 0 }
 ```
+
+Serve each with `vllm serve <model id>`. Qwen3's model card serves it with
+`--enable-reasoning --reasoning-parser deepseek_r1`, which keeps the
+reasoning out of the reply text that Yomorai parses.
 
 **Ollama** on your machine:
 
@@ -370,7 +395,7 @@ models:
   visual:
     provider: openai-compatible
     endpoint: http://localhost:11434/v1
-    model: qwen2.5vl:7b
+    model: qwen3-vl:8b-instruct
   reasoning:
     provider: openai-compatible
     endpoint: http://localhost:11434/v1
@@ -382,16 +407,28 @@ budgets:
     perfRunnerHourUsd: 0.25
     storageGbMonthUsd: 0.015
     models:
-      qwen2.5vl:7b: { inputPerMTok: 0, outputPerMTok: 0 }
+      qwen3-vl:8b-instruct: { inputPerMTok: 0, outputPerMTok: 0 }
       qwen3:14b: { inputPerMTok: 0, outputPerMTok: 0 }
 ```
 
 vLLM and Ollama need no key unless you configured one, but Yomorai still
 reads one: set `MODEL_API_KEY` to any value (`export MODEL_API_KEY=local`).
 A price of 0 is a price: the call is allowed and costs nothing in the ledger.
-The model prices in these examples are illustrative; enter your provider's
-current list price and the date you read it. A deployment cannot reach your
-machine's `localhost`, so local servers are for local reviews.
+A deployment cannot reach your machine's `localhost`, so local servers are
+for local reviews.
+
+**The model ids and prices above are examples, checked on 2026-12-04** against
+OpenRouter's model list (`https://openrouter.ai/api/v1/models`), OpenAI's
+[pricing](https://developers.openai.com/api/docs/pricing),
+[GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) and
+[Chat Completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+pages, the Ollama library ([qwen3-vl](https://ollama.com/library/qwen3-vl/tags),
+[qwen3](https://ollama.com/library/qwen3/tags)), Hugging Face
+([Qwen3-VL-8B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct),
+[Qwen3-14B](https://huggingface.co/Qwen/Qwen3-14B)) and vLLM's
+[supported models](https://docs.vllm.ai/en/latest/models/supported_models.html).
+Prices change: enter your provider's current list price and the date you read
+it.
 
 ## Choosing
 
@@ -452,9 +489,11 @@ models:
       timeoutMs: 180000
 ```
 
-A profile is checked against its call site's model when the file is
-validated only if that model is configured; under plan defaults an effort the
-default model does not document fails the call (`invalid_config`) instead.
+An effort, sampling field or structured output mode the call site's model
+does not document is refused when the configuration is validated. On a
+deployment with a plan that includes the plan's default models
+([above](#changing-them-in-the-dashboard)); `yomorai doctor` and local reviews
+know no plan and check the models the file names.
 
 ### Sampling
 
@@ -595,6 +634,7 @@ and caches identical requests (default one hour).
 |---|---|---|
 | The review fails with `unpriced_operation`; `doctor` fails `price:<role>`; the dashboard shows "no price" | The model is not in the price table, so it is never called | Add it under `budgets.prices.models` (or the price fields of a custom model in the dashboard) |
 | `invalid_config` naming `models.<role>.apiKeySecret` or `models.<role>.endpoint` | MODEL-019: a deployment secret as the key, `CLOUDFLARE_API_TOKEN` to a host other than Cloudflare's API, plain `http` beyond `localhost`, or credentials in the URL | Store the key under a name of its own and name it in `apiKeySecret`; use `https` |
+| `invalid_config` at `models.profiles.<site>`, ending "(the free plan’s default model for this call site)" | A per-call setting the plan's default model does not document, such as `effort: high` for the Free plan's `qwen3.8-27b` | Use a value the message lists, or configure the role's model yourself |
 | `invalid_config`: "Secret … is not set" | The key's secret or environment variable is missing | `wrangler secret put <NAME>` on a deployment; export it locally |
 | HTTP 400 with error 8007 ("Failed to compile json grammar") | The provider's grammar engine refused a reply schema | Upgrade to 0.0.6 or later; for a model outside the catalogue, set the call site's `structuredOutput: json_object` |
 | `provider_unavailable` after HTTP 429 or code 3021 | The provider's rate limit outlasted the waits | Lower `models.maxConcurrentCalls`; spread reviews; add a fallback on another provider |

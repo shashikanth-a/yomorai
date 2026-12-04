@@ -2833,6 +2833,7 @@ requirements:
     spec: openspec/changes/yomorai-v0-0-1/specs/model-adapters/spec.md
     acceptance:
       - Token in captured network URL
+      - Model key under a name of the repository's choosing
     methods:
       - acceptance
       - integration
@@ -2848,6 +2849,8 @@ requirements:
         where: verification/mutations/remove-prompt-redaction.patch
         ref: must be killed
     tasks:
+      - "4.1"
+      - "4.4"
       - "8.2"
   - id: MODEL-005
     title: Prompt and response retention policy
@@ -3058,6 +3061,7 @@ requirements:
       - "2.2"
       - "3.1"
       - "4.1"
+      - "4.3"
       - "4.7"
       - "5.1"
       - "5.2"
@@ -3066,11 +3070,12 @@ requirements:
     title: Default Workers AI models per plan
     capability: model-adapters
     critical: false
-    statement: The Cloudflare deployment SHALL ship default model profiles per account plan, configurable per repository, using a model id only after its needed capabilities (image input, structured output, reasoning control) are confirmed in provider documentation and recorded with the date. Defaults SHALL be confirmed or replaced by the bake-off (VERIFY-015). An unavailable configured model SHALL fail `doctor` and review start, never be substituted silently.
+    statement: The Cloudflare deployment SHALL ship default model profiles per account plan, configurable per repository, using a model id only after its needed capabilities are confirmed in provider documentation and recorded with the date. Defaults SHALL be confirmed or replaced by the bake-off (VERIFY-015). An unavailable configured model SHALL fail `doctor` and review start, never be substituted silently. Profiles SHALL be checked against the plan's defaults in effect.
     spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
     acceptance:
       - Paid plan defaults
       - One describer on both plans
+      - A profile the plan's default does not document
       - Judge family validated
     methods:
       - acceptance
@@ -3086,6 +3091,8 @@ requirements:
       - "1.2"
       - "3.1"
       - "4.1"
+      - "4.3"
+      - "4.4"
       - "4.8"
   - id: MODEL-016
     title: A provider that cannot answer never fails a review
@@ -3199,6 +3206,7 @@ requirements:
       - "1.5"
       - "1.6"
       - "3.3"
+      - "4.2"
   - id: PERF-001
     title: Lighthouse measurement
     capability: performance-analysis
@@ -3889,11 +3897,12 @@ requirements:
     title: Test a model from the dashboard
     capability: review-dashboard
     critical: false
-    statement: A maintainer SHALL be able to send one tiny request to a chosen model with the deployment's own keys and see whether it answered, its latency and a stable error code. The test SHALL be closed to API tokens, limited to 6 a minute per repository, priced, reserved against the repository and installation budgets before the call and recorded in the spend ledger like any model call. The answer SHALL never contain a key, a secret value or the provider's error text.
+    statement: A maintainer SHALL be able to send one tiny request to a chosen model with the deployment's own keys and see whether it answered, its latency and a stable error code. It SHALL be closed to API tokens, limited to 6 a minute per repository, priced, reserved against the repository and installation budgets before the call and recorded in the spend ledger. The answer SHALL carry no key, secret or provider error text. Its provider SHALL be built as a review builds it.
     spec: openspec/changes/dashboard-model-settings/specs/review-dashboard/spec.md
     acceptance:
       - A model answers
       - A model fails
+      - The test takes the review's route
       - Too many tests
     methods:
       - acceptance
@@ -3911,6 +3920,8 @@ requirements:
       - "2.1"
       - "3.1"
       - "3.2"
+      - "4.2"
+      - "4.4"
   - id: LIFE-001
     title: Review is bound to an immutable target
     capability: review-lifecycle

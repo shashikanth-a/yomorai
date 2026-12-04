@@ -75,7 +75,7 @@ ID MODEL-014. Every model call site (intent, vision, classification, drafting, j
 - **THEN** `doctor` and review start report the profile as invalid instead of sending the parameter silently
 
 ### Requirement: Default Workers AI models per plan
-ID MODEL-015. The Cloudflare deployment SHALL ship default model profiles per account plan, configurable per repository, using a model id only after its needed capabilities (image input, structured output, reasoning control) are confirmed in provider documentation and recorded with the date. Defaults SHALL be confirmed or replaced by the bake-off (VERIFY-015). An unavailable configured model SHALL fail `doctor` and review start, never be substituted silently.
+ID MODEL-015. The Cloudflare deployment SHALL ship default model profiles per account plan, configurable per repository, using a model id only after its needed capabilities are confirmed in provider documentation and recorded with the date. Defaults SHALL be confirmed or replaced by the bake-off (VERIFY-015). An unavailable configured model SHALL fail `doctor` and review start, never be substituted silently. Profiles SHALL be checked against the plan's defaults in effect.
 
 #### Scenario: Paid plan defaults
 - **WHEN** an installation on a paid plan has not configured models
@@ -84,6 +84,10 @@ ID MODEL-015. The Cloudflare deployment SHALL ship default model profiles per ac
 #### Scenario: One describer on both plans
 - **WHEN** an installation on either plan has not configured models
 - **THEN** visual differences are described by `@cf/mistralai/mistral-small-3.1-24b-instruct`, which is on the Workers AI free tier, accepts images and `json_schema`, has no reasoning control and has a recorded price
+
+#### Scenario: A profile the plan's default does not document
+- **WHEN** a repository on the Free plan configures no reasoning model and sets `models.profiles.classify.effort: high`, which the plan's `qwen3.8-27b` does not document
+- **THEN** validating or saving the configuration in the dashboard is refused at `models.profiles.classify.effort`, naming the plan's model and its accepted efforts; a configuration on the default branch is reported on the pull request's check and no review runs
 
 #### Scenario: Judge family validated
 - **WHEN** a repository configures a judge of the same model family as its classifier

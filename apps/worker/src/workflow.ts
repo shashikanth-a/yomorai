@@ -4,7 +4,8 @@ import { chooseDerived, precaptureProduction, sureDerived } from '@yomorai/engin
 import { effectiveConfig } from './repo-config.ts';
 import type { Scenario, YomoraiError } from '@yomorai/schemas';
 import { dashboardUrlOf, publishReviewCheck } from './checks.ts';
-import type { Env } from './env.ts';
+import { settingsOf, type Env } from './env.ts';
+import { planOf } from './plan.ts';
 import { clock, githubOf, inputsOf, loggerOf, secretsOf, storeOf } from './platform.ts';
 import type { RepoAgent, ReviewWorkflowParams } from './repo-agent.ts';
 import {
@@ -128,7 +129,7 @@ export class ReviewWorkflow extends AgentWorkflow<RepoAgent, ReviewWorkflowParam
       return prepareStep(resolveGithub, async (github) => {
         const review = await agent.getReview(reviewId);
         if (!review) return { ok: false, code: 'stale_review', message: 'The review no longer exists.' };
-        return prepareReview({ github, store: storeOf(env), inputs, logger }, review);
+        return prepareReview({ github, store: storeOf(env), inputs, logger, plan: planOf(settingsOf(env)) }, review);
       });
     });
 

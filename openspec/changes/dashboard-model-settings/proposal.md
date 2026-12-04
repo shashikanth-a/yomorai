@@ -18,6 +18,12 @@ The dashboard's model settings did not match what a deployment does:
 - **Model keys go only to model providers (MODEL-019).** One rule (`modelKeyIssue`, `packages/schemas/src/model-keys.ts`) refuses a deployment secret that is not a model key as `apiKeySecret` (the list is kept equal to the Worker's secrets by a test), `CLOUDFLARE_API_TOKEN` sent anywhere but `api.cloudflare.com` and `gateway.ai.cloudflare.com`, and a plain-HTTP endpoint other than localhost and 127.0.0.1, for every role, fallback and the judge. Configuration validation applies it (so saving refuses it, with the message at the field), `providerForRole` applies it again where the key is read, and so does the model test.
 - **Dashboard.** The models section, loaded on demand, shows each role's model in effect with a "plan default" or "configured" badge; a role is chosen from the catalogue (price, image support, reasoning levels shown) or as a custom model (provider, model id, endpoint, key secret name, and prices written to `budgets.prices`, with a warning when a model has no price); a fallback; per call site an "Advanced" group (effort limited to the documented values, sampling fields the configuration accepts, output limit with the default as placeholder, timeout, structured output, retries); and a Test button per role. Enabling a role no longer writes an output limit. Saving goes through the existing save and validation path.
 
+## Hardening (same release)
+
+- **Custom-named model keys are redacted (MODEL-004).** On the deployment the redactor knew only the default key names (`MODEL_API_KEY`, `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`); a key under a name the repository chose was read but not redacted. A review now adds the value of every model key its configuration names to its redactor and to the isolate's loggers and stores, as local reviews already did.
+- **The model test takes the review's route (DASH-014).** The test and a review build a provider with one function, `deploymentModelProvider`.
+- **Profiles against the plan's defaults (MODEL-015).** Configuration validation knows no plan, so a profile for a call site whose model comes from the plan (`effort: high` for the Free plan's `qwen3.8-27b`) was refused only when a review called the model. On a deployment with a plan the API's validate and save, the webhook's configuration check and review preparation now check profiles against the model in effect.
+
 ## Impact
 
 - API: two routes; `ApiHost` gains optional `modelPlan` and `modelCalls` (the Worker and the local server implement them).

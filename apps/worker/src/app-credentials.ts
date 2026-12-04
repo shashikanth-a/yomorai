@@ -155,6 +155,20 @@ export function rememberSecretValues(credentials: Pick<StoredAppCredentials, 'pr
   }
 }
 
+/**
+ * MODEL-004: remember other secret values this isolate has read, such as a model key under a name the repository
+ * chose (`apiKeySecret`), so that loggers and stores built before redact them too. Values shorter than 6 characters
+ * are ignored, as for the credentials above.
+ */
+export function rememberRedactedValues(values: readonly string[]): void {
+  for (const value of values) {
+    if (value.length >= 6 && !storedValues.has(value)) {
+      storedValues.add(value);
+      storedVersion++;
+    }
+  }
+}
+
 export const storedSecretValues = (): string[] => [...storedValues];
 
 /** `values` (the environment's secrets) and the stored secret values this isolate knows, without duplicates. */
