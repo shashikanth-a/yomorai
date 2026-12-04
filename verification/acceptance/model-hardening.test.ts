@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { completeJson, MEASURED_OUTPUT_TOKENS, measuredLimit, PLAN_DEFAULTS, providerMessage, resolveProfile, ScriptedModel, withPlanDefaults } from '@yomorai/ai';
 import { affectsVerdict, decide, gateFixesOutcome } from '@yomorai/core';
 import { isSecondary, renderCheck, renderComment } from '@yomorai/reporting';
-import { modelProfileWarnings, parseRepoConfig, YomoraiError, type RepoConfigInput } from '@yomorai/schemas';
+import { MAX_CALL_MS, modelProfileWarnings, parseRepoConfig, YomoraiError, type RepoConfigInput } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
 import { z } from 'zod';
 import { redPixels, reviewWithToken } from '../contracts/image-redaction-harness.ts';
@@ -120,6 +120,49 @@ describe('model I/O hardening', () => {
     expect((report.partialReasons ?? []).join(' ')).not.toContain('evidence could not be captured');
     // The difference the request concerns is undecided, so it weighs on the verdict: no note downplays it.
     expect(report.notes ?? []).not.toContainEqual(expect.stringContaining('do not affect the verdict'));
+  });
+
+  it('[MODEL-016] a configuration whose worst-case call cannot fit a review step is refused, naming the profile to lower', () => {
+    // The defaults, and the documented example (180 s, one retry: 6 + 4 minutes), fit.
+    expect(issuesOf({})).toEqual([]);
+    expect(issuesOf({ profiles: { classify: { timeoutMs: 180_000 } } })).toEqual([]);
+    // 300 s with one retry is 10 minutes before the fallback's 4.
+    expect(issuesOf({ profiles: { classify: { timeoutMs: 300_000 } } })).toEqual([
+      'models.profiles.classify: a classify call could take 14 min (timeoutMs × (1 + retries): 10 min, plus 4 min for the fallback), more than the 10 min a call may take within a review step; lower timeoutMs or retries',
+    ]);
+    // A large fallback budget is blamed on the fallback profile, once.
+    expect(issuesOf({ profiles: { fallback: { timeoutMs: 600_000 } } })).toEqual([expect.stringMatching(/^models\.profiles\.fallback: an intent call could take/)]);
+    // Retries set for every call site: blamed on maxRetries, once.
+    expect(issuesOf({ maxRetries: 3 })).toEqual([expect.stringMatching(/^models\.maxRetries: an intent call could take 14 min/)]);
+    expect(MAX_CALL_MS).toBe(10 * 60_000);
+  });
+
+  it('[MODEL-016] at the stage deadline, model calls still running stop: the differences are decided by the rules with a gap, and the review finishes', async () => {
+    const intentOk = new ScriptedModel('m', [JSON.stringify({ summary: 's', items: [], uncertainty: { level: 'low', reasons: [] } })]);
+    const deadline = new AbortController();
+    const model = {
+      provider: 'scripted',
+      model: 'm',
+      probe: intentOk.probe.bind(intentOk),
+      // Classification hangs until the request's signal aborts, as a slow provider would.
+      complete: (r: Parameters<typeof intentOk.complete>[0]) => {
+        if (r.system.includes('state what this pull request intends')) return intentOk.complete(r);
+        return new Promise<never>((_, reject) => {
+          const stop = () => reject(new YomoraiError('provider_unavailable', 'scripted request failed: AbortError', { retryable: true }));
+          if (r.signal?.aborted) stop();
+          r.signal?.addEventListener('abort', stop, { once: true });
+          if (!r.signal) reject(new Error('the call has no deadline'));
+          else setTimeout(() => deadline.abort(), 10);
+        });
+      },
+    };
+    const { outcome } = await scriptedReview({ models: { reasoning: model }, modelSignal: deadline.signal });
+    expect(outcome.status, outcome.reason).toBe('succeeded');
+    const report = outcome.report!;
+    const f = report.findings.find((x) => x.observation.kind === 'added_control')!;
+    expect(f.classification).toBe('inconclusive');
+    expect(f.gate.rules).toContain('provider_unavailable');
+    expect(report.evidenceGaps.map((g) => g.reason)).toContainEqual(expect.stringMatching(/^AI assessment for \d+ difference\(s\) not made \(provider_unavailable\): .*AbortError/));
   });
 
   it('[MODEL-016, CLASS-007] an AI request that could not be made about differences that do not affect the verdict is an evidence gap and a note, not a partial review', async () => {

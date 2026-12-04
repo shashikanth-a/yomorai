@@ -1,4 +1,5 @@
 import {
+  CALL_SITE_TIMEOUT_MS,
   defaultSamplingFor,
   DOCUMENTED_MODELS,
   effortsFor,
@@ -96,9 +97,6 @@ export function measuredLimit(site: CallSite, model: string, effort: string): nu
   return reasons ? REASONING_VISUAL_OUTPUT_TOKENS.limit : MEASURED_OUTPUT_TOKENS.visual.limit;
 }
 
-/** Generous per-call timeouts: a call that hangs is cut off, a slow one is not. */
-const TIMEOUT_MS: Record<CallSite, number> = { intent: 90_000, visual: 120_000, classify: 120_000, draft: 90_000, judge: 120_000, repair: 120_000, fallback: 120_000, intent_link: 60_000 };
-
 /** The role whose model a call site uses. */
 export function roleFor(site: CallSite): 'visual' | 'reasoning' | 'judge' | 'linker' {
   return site === 'visual' ? 'visual' : site === 'judge' ? 'judge' : site === 'intent_link' ? 'linker' : 'reasoning';
@@ -120,7 +118,7 @@ export function resolveProfile(models: RepoConfig['models'], site: CallSite, mod
     ...((own.topP ?? sampling.topP) === undefined ? {} : { topP: (own.topP ?? sampling.topP)! }),
     ...((own.topK ?? sampling.topK) === undefined ? {} : { topK: (own.topK ?? sampling.topK)! }),
     structuredOutput: own.structuredOutput ?? (modes.includes('json_schema') ? 'json_schema' : 'json_object'),
-    timeoutMs: own.timeoutMs ?? TIMEOUT_MS[site],
+    timeoutMs: own.timeoutMs ?? CALL_SITE_TIMEOUT_MS[site],
     retries: own.retries ?? models.maxRetries,
   };
 }

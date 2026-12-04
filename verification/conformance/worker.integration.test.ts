@@ -20,7 +20,7 @@ import { createApi } from '@yomorai/api';
 import { chooseDerived, sureDerived, type LedgerPort } from '@yomorai/engine';
 import { FakeGitHub } from '@yomorai/github';
 import { CHECK_NAME, runActionIdentifier, runAgainAction } from '@yomorai/reporting';
-import { STAGES, YomoraiError, type AuditRecord, type DomNode, type Review, type ReviewEvent, type StartReviewResponse, type TestCandidate } from '@yomorai/schemas';
+import { MAX_CALL_MS, STAGES, YomoraiError, type AuditRecord, type DomNode, type Review, type ReviewEvent, type StartReviewResponse, type TestCandidate } from '@yomorai/schemas';
 import { signWebhookBody } from '@yomorai/security';
 import { SqlMetadataStore } from '@yomorai/storage';
 import { noopLogger } from '@yomorai/telemetry';
@@ -43,7 +43,7 @@ import {
   runPreparedUntil,
   type EnginePorts,
 } from '../../apps/worker/src/review-run.ts';
-import { BATCH_SIZE, chunk, runReviewSteps, STAGE_STEPS, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
+import { BATCH_SIZE, chunk, runReviewSteps, STAGE_MODEL_DEADLINE_MS, STAGE_STEPS, STEP_TIMEOUT, type ReviewSteps, type StepRuntime } from '../../apps/worker/src/review-steps.ts';
 import { BrowserSlots, browserLimitOf, launchIntervalOf } from '../../apps/worker/src/browser-slots.ts';
 import { openSession, sealSession } from '../../apps/worker/src/session.ts';
 import { handleWebhook, type WebhookContext, type WebhookResponse } from '../../apps/worker/src/webhook.ts';
@@ -372,6 +372,14 @@ afterEach(() => {
 });
 
 /* --------------------------------------------------------------- tests */
+
+describe('worker: model call bounds', () => {
+  it('[MODEL-016] a stage step stops its model calls with 5 minutes of the step left, and two worst-case calls fit before that', () => {
+    const step = Number(/^(\d+) minutes$/.exec(STEP_TIMEOUT)![1]) * 60_000;
+    expect(STAGE_MODEL_DEADLINE_MS + 5 * 60_000).toBeLessThanOrEqual(step);
+    expect(STAGE_MODEL_DEADLINE_MS).toBeGreaterThanOrEqual(2 * MAX_CALL_MS);
+  });
+});
 
 describe('worker: webhook intake', () => {
   it('[LIFE-009, AUDIT-004] a forged delivery is answered 401, changes nothing and leaves no audit record', async () => {

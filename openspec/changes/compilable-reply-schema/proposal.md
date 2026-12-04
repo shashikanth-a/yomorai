@@ -43,6 +43,16 @@ combinations (#958 to #961, #964, #965) and allOf with more than one branch (#93
    over REST, DeepSeek and any compatible endpoint: what the CLI, MCP server, Action and self-hosters use)
    does the same for HTTP 429 and a 3021 body, waiting as long as `Retry-After` asks, up to 30 s, and
    reports `provider_unavailable` after the last attempt.
+5. **One deadline per call (MODEL-016).** Fresh timeouts per attempt plus up to 90 s of waits let one adapter call
+   last about four timeouts and more, multiplied again by repairs: against the one-minute review and the Workflow
+   step timeouts. Each adapter call now has one deadline, the request's timeout: attempts get what is left, a
+   wait that does not fit is not made, and the caller's signal ends a wait at once. `completeJson` gives the
+   attempts with one model a budget of `timeoutMs` × (1 + `retries`) (the fallback has its own), so a default
+   classification call takes at most 8 min. Configuration refuses a call site whose worst case, with the
+   fallback's, exceeds 10 min, and a stage step's model calls stop 20 min into its 25 min timeout, so the
+   waves of classification batches in one step end in evidence gaps rather than a failed step.
+6. **Untyped nodes (MODEL-018).** A node without `type` that carries string, number, array or object keywords
+   (zod's `unrepresentable: 'any'`) is projected and checked like a typed one.
 
 `@cf/qwen/qwen3.8-27b`, the Free plan's reasoning model, refused the intent schema (24 of 24 calls in
 another agent's run); bisected live, the cause is the same unknown `starts_with` format: the intent schema

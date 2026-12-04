@@ -42,6 +42,8 @@ export interface TaskContext {
   fallback?: CallTarget | null;
   /** MODEL-013: gateway cache time to live in seconds. */
   cacheTtlSeconds?: number;
+  /** MODEL-016: the stage's deadline; when it aborts, the task's calls stop and fail as `provider_unavailable`. */
+  signal?: AbortSignal;
 }
 
 /** The profile a task context implies when it names none: JSON mode, no reasoning parameter. */
@@ -53,7 +55,7 @@ export function contextProfile(ctx: TaskContext, site: CallSite): CallProfileRec
 function callOptions(
   ctx: TaskContext,
   site: CallSite,
-): Pick<CompleteJsonOptions<unknown>, 'target' | 'repair' | 'fallback' | 'redactor' | 'retention' | 'hooks' | 'span'> & { cacheTtlSeconds?: number } {
+): Pick<CompleteJsonOptions<unknown>, 'target' | 'repair' | 'fallback' | 'redactor' | 'retention' | 'hooks' | 'span' | 'signal'> & { cacheTtlSeconds?: number } {
   return {
     target: { provider: ctx.provider, profile: contextProfile(ctx, site) },
     ...(ctx.repair ? { repair: ctx.repair } : {}),
@@ -63,6 +65,7 @@ function callOptions(
     ...(ctx.hooks ? { hooks: ctx.hooks } : {}),
     ...(ctx.span ? { span: ctx.span } : {}),
     ...(ctx.cacheTtlSeconds ? { cacheTtlSeconds: ctx.cacheTtlSeconds } : {}),
+    ...(ctx.signal ? { signal: ctx.signal } : {}),
   };
 }
 

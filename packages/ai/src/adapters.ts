@@ -22,14 +22,51 @@ export interface OpenAiCompatibleOptions {
   extraBody?: Record<string, unknown>;
   /** MODEL-013: requests go through an AI Gateway, which honours the cache headers. */
   gateway?: boolean;
-  /** MODEL-016: how a rate-limit wait is spent (tests pass a recorder). */
-  sleep?: (ms: number) => Promise<void>;
+  /** MODEL-016: how a rate-limit wait is spent (tests pass a recorder). It may stop early when `signal` aborts. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** MODEL-016: the clock of a call's deadline (tests pass a fake one). */
+  now?: () => number;
 }
 
 /** MODEL-016: waits before the second, third and fourth attempt at a rate-limited request. */
 export const RATE_LIMIT_DELAYS_MS = [1_000, 4_000, 15_000] as const;
 /** MODEL-016: the longest `Retry-After` honoured; a longer one is capped to this. */
 export const RETRY_AFTER_CAP_MS = 30_000;
+
+/** MODEL-016: a call's deadline when neither the request nor the adapter sets a timeout. */
+export const DEFAULT_CALL_TIMEOUT_MS = 120_000;
+
+/** A timer wait that ends early, and its timer cleared, when `signal` aborts. */
+export const timerSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+
+/**
+ * MODEL-016: a wait between attempts that the caller's signal ends at once, whatever `sleep` does with it: it rejects
+ * with the abort as soon as `signal` aborts.
+ */
+export async function waitUnlessAborted(sleep: (ms: number, signal?: AbortSignal) => Promise<void>, ms: number, signal: AbortSignal | undefined, aborted: () => Error): Promise<void> {
+  if (!signal) return sleep(ms);
+  if (signal.aborted) throw aborted();
+  let onAbort = () => {};
+  const stop = new Promise<never>((_, reject) => {
+    onAbort = () => reject(aborted());
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    await Promise.race([sleep(ms, signal), stop]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+  if (signal.aborted) throw aborted();
+}
 
 /** The wait a `Retry-After` header asks for (seconds or an HTTP date), capped; null when absent or unreadable. */
 export function retryAfterMs(header: string | null, now = Date.now()): number | null {
@@ -138,30 +175,40 @@ export function openAiCompatibleProvider(o: OpenAiCompatibleOptions): ModelProvi
   const doFetch = o.fetch ?? fetch;
   const base = o.baseUrl.replace(/\/+$/, '');
   const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + o.apiKey };
-  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sleep = o.sleep ?? timerSleep;
+  const now = o.now ?? Date.now;
 
+  /**
+   * One request, with MODEL-016's waits for a rate limit, under ONE deadline: the request's timeout (else the
+   * adapter's). Each attempt may use what is left of it; a wait the deadline cannot fit is not made, and the call
+   * fails as `provider_unavailable` saying so; the caller's signal ends a wait at once.
+   */
   async function call(path: string, init: RequestInit, signal?: AbortSignal, extra: { timeoutMs?: number; headers?: Record<string, string> } = {}): Promise<Response> {
+    const deadline = now() + (extra.timeoutMs ?? o.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS);
+    const failed = (name: string) => new YomoraiError('provider_unavailable', o.provider + ' request failed: ' + name, { retryable: true });
     let res: Response;
     let text = '';
     for (let attempt = 0; ; attempt++) {
-      const timeout = AbortSignal.timeout(extra.timeoutMs ?? o.timeoutMs ?? 120_000);
+      const timeout = AbortSignal.timeout(Math.max(1, deadline - now()));
       try {
         res = await doFetch(base + path, { ...init, headers: { ...headers, ...(extra.headers ?? {}) }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       } catch (error) {
-        throw new YomoraiError('provider_unavailable', o.provider + ' request failed: ' + (error instanceof Error ? error.name : 'network error'), { retryable: true });
+        throw failed(error instanceof Error ? error.name : 'network error');
       }
       if (res.ok) return res;
       // The body may echo the request; never put it in the error.
       text = (await res.text().catch(() => '')).slice(0, 2000);
       if (!rateLimited(res.status, text)) break;
       // MODEL-016: a rate limit is waited out, as the provider asks when it says how long, then reported.
-      if (attempt >= RATE_LIMIT_DELAYS_MS.length || signal?.aborted) {
-        throw new YomoraiError('provider_unavailable', o.provider + ' is rate limited (HTTP ' + res.status + ') after ' + (attempt + 1) + ' attempts.', {
+      const limited = (why: string) =>
+        new YomoraiError('provider_unavailable', o.provider + ' is rate limited (HTTP ' + res.status + ') after ' + (attempt + 1) + ' attempts' + why + '.', {
           retryable: true,
           details: { attempts: attempt + 1 },
         });
-      }
-      await sleep(retryAfterMs(res.headers.get('retry-after')) ?? RATE_LIMIT_DELAYS_MS[attempt]!);
+      if (attempt >= RATE_LIMIT_DELAYS_MS.length || signal?.aborted) throw limited('');
+      const wait = retryAfterMs(res.headers.get('retry-after'), now()) ?? RATE_LIMIT_DELAYS_MS[attempt]!;
+      if (wait >= deadline - now()) throw limited('; the next wait would pass the deadline of the call');
+      await waitUnlessAborted(sleep, wait, signal, () => failed('AbortError'));
     }
     if (res.status === 404 || /model[^"]{0,40}(not found|does not exist|not exist|unknown)/i.test(text)) {
       throw new YomoraiError('model_unavailable', 'Model "' + o.model + '" is not available from ' + o.provider + ' (HTTP ' + res.status + ').');

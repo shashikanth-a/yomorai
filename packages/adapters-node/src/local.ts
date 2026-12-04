@@ -73,6 +73,8 @@ export interface LocalReviewRequest {
   only?: { categories?: Category[]; routes?: string[]; viewports?: string[] };
   /** CLI-010: the branch and commit subject the review was run on, recorded beside it to name it. */
   source?: LocalSource;
+  /** MODEL-016: a deadline for the review's model calls; calls still running when it aborts become evidence gaps. */
+  modelSignal?: AbortSignal;
 }
 
 export interface LocalEngine {
@@ -235,7 +237,7 @@ export async function createLocalEngine(o: LocalEngineOptions): Promise<LocalEng
       deployments: request.deployments,
       ...(request.only ? { only: request.only } : {}),
     };
-    const outcome = await runReview(deps, input);
+    const outcome = await runReview(deps, input, request.modelSignal ? { modelSignal: request.modelSignal } : {});
     await writes;
     return { ...outcome, reviewId: r.id };
   }

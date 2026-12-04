@@ -455,9 +455,16 @@ export async function permanentlyFailing<T>(run: () => Promise<T>, wrap: (error:
 }
 
 /** Run the prepared review up to and including `stage`. */
-export async function runPreparedUntil(p: EnginePorts, inputs: BlobStore, inputKey: string, stage: StageName): Promise<{ status: ReviewOutcome['status']; reason?: string }> {
+export async function runPreparedUntil(
+  p: EnginePorts,
+  inputs: BlobStore,
+  inputKey: string,
+  stage: StageName,
+  modelSignal?: AbortSignal,
+): Promise<{ status: ReviewOutcome['status']; reason?: string }> {
   const input = withPlan(p, await loadPrepared(inputs, inputKey));
-  const outcome = await runReview(await engineDeps(p, input.config), input, { until: stage });
+  // MODEL-016: the step's model calls stop at the stage deadline.
+  const outcome = await runReview(await engineDeps(p, input.config), input, { until: stage, ...(modelSignal ? { modelSignal } : {}) });
   return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
 }
 
@@ -469,9 +476,9 @@ export async function runPreparedPerformance(p: EnginePorts, inputs: BlobStore, 
 }
 
 /** VISUAL-008: the visual description step, beside classification; the verdict does not wait for it. */
-export async function runPreparedVision(p: EnginePorts, inputs: BlobStore, inputKey: string): Promise<{ status: ReviewOutcome['status']; reason?: string }> {
+export async function runPreparedVision(p: EnginePorts, inputs: BlobStore, inputKey: string, modelSignal?: AbortSignal): Promise<{ status: ReviewOutcome['status']; reason?: string }> {
   const input = withPlan(p, await loadPrepared(inputs, inputKey));
-  const outcome = await runReview(await engineDeps(p, input.config), input, { vision: true });
+  const outcome = await runReview(await engineDeps(p, input.config), input, { vision: true, ...(modelSignal ? { modelSignal } : {}) });
   return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
 }
 

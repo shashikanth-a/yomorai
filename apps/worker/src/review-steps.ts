@@ -108,6 +108,15 @@ export interface ReviewSteps {
 
 /** Steps are bounded well under the platform's guidance of 30 minutes. */
 export const STEP_TIMEOUT = '25 minutes';
+/**
+ * MODEL-016: the model calls of a stage step stop this long after the step starts, leaving 5 minutes of the step for
+ * the work after them (report, publication). A call takes at most MAX_CALL_MS (10 minutes, fallback included), so
+ * at least two calls in a row fit; what is still running then is decided by the rules and recorded as an evidence gap,
+ * and the step finishes instead of timing out.
+ */
+export const STAGE_MODEL_DEADLINE_MS = 20 * 60_000;
+/** MODEL-016: the signal a stage step's model calls run under, started when the step's work starts. */
+export const stageModelSignal = (): AbortSignal => AbortSignal.timeout(STAGE_MODEL_DEADLINE_MS);
 export const BATCH_SIZE = 4;
 const STAGE_RETRIES: StepConfig['retries'] = { limit: 3, delay: '10 seconds', backoff: 'exponential' };
 const BATCH_RETRIES: StepConfig['retries'] = { limit: 3, delay: '15 seconds', backoff: 'exponential' };
