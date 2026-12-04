@@ -14,7 +14,8 @@ export const probeDepsOf = (env: Pick<Env, 'DB' | 'EVIDENCE'>): ProbeDeps => ({
 /**
  * DEPLOYOPS-013: one step that reports where a Workflow step of this deployment runs and its round trips to D1 and
  * R2. Started by `/healthz/placement` (from the Worker, or from a repository's agent as review Workflows are), with
- * the deployment's location hint. Its instances are kept a day.
+ * the deployment's location hint. The check deletes each instance once it has read its result; one it could not
+ * delete (still running at the deadline) ends with its retention of a day.
  */
 export class PlacementProbeWorkflow extends WorkflowEntrypoint<Env, Record<string, never>> {
   override async run(_event: Readonly<WorkflowEvent<Record<string, never>>>, step: WorkflowStep): Promise<ProbeReport> {

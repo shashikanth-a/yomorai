@@ -3,6 +3,7 @@ import {
   awaitProbeWorkflow,
   coloOfTrace,
   FAR_MS,
+  HINT_RETRY_MS,
   hintOfD1Region,
   locationHintOf,
   parseLocationHint,
@@ -12,6 +13,7 @@ import {
   PROBE_KEY,
   PROBE_ROUNDS,
   probeHere,
+  probeRunnerName,
   stubOptions,
   TRACE_URL,
   type PlacementCheckDeps,
@@ -85,6 +87,38 @@ describe('location hint (DEPLOYOPS-014)', () => {
     expect(db.calls()).toBe(2);
     const unknown = fakeDb({});
     expect(await stubOptions({ DB: unknown })).toEqual({});
+  });
+
+  it("[DEPLOYOPS-014] a replica's answer is not kept for the isolate: D1 is asked again after a short wait, and the primary's region is then kept", async () => {
+    let answer: Record<string, unknown> = { served_by_region: 'WEUR', served_by_primary: false };
+    const db = fakeDb(() => answer);
+    let t = 0;
+    const now = () => t;
+    expect(await locationHintOf({ DB: db }, now)).toMatchObject({ hint: null, source: 'none' });
+    answer = APAC;
+    t = HINT_RETRY_MS - 1;
+    // Within the wait, no query per object created.
+    expect(await stubOptions({ DB: db }, now)).toEqual({});
+    expect(db.calls()).toBe(1);
+    t = HINT_RETRY_MS;
+    expect(await stubOptions({ DB: db }, now)).toEqual({ locationHint: 'apac' });
+    t = 10 * HINT_RETRY_MS;
+    expect(await stubOptions({ DB: db }, now)).toEqual({ locationHint: 'apac' });
+    expect(db.calls()).toBe(2);
+  });
+
+  it('[DEPLOYOPS-014] where D1 offers sessions, the region is read in a session whose first query goes to the primary', async () => {
+    const constraints: string[] = [];
+    const db: PlacementDb = {
+      prepare: () => ({
+        all: async () => {
+          throw new Error('outside a session');
+        },
+      }),
+      withSession: (constraint) => (constraints.push(constraint), fakeDb(APAC)),
+    };
+    expect(await locationHintOf({ DB: db })).toEqual({ hint: 'apac', source: 'database', problem: null });
+    expect(constraints).toEqual(['first-primary']);
   });
 
   it('[DEPLOYOPS-014] Durable Object stubs are addressed by name and created with the hint', async () => {
@@ -212,9 +246,10 @@ describe('placement probe (DEPLOYOPS-013)', () => {
     const d: PlacementCheckDeps = {
       hint: async () => ({ hint: 'apac', source: 'database', problem: null }),
       here: async () => near('SIN'),
-      batchRunner: async () => near('SIN'),
+      batchRunner: async (hint) => (calls.push('runner ' + probeRunnerName(hint)), near('SIN')),
       startWorkflow: async () => (calls.push('startWorkflow'), 'placement-abc-123'),
       workflowStatus: async (id) => (calls.push('status ' + id), { status: 'complete', output: near('SIN') }),
+      deleteWorkflow: async (id) => void calls.push('delete ' + id),
       repositoryKnown: async (name) => (calls.push('known ' + name), name === 'acme/shop'),
       agent: async () => (calls.push('agent'), { agent: near('IAD', 232), ledger: near('IAD', 228), ledgerError: null, workflow: 'placement-def-456', workflowError: null }),
       now: () => t,
@@ -235,7 +270,7 @@ describe('placement probe (DEPLOYOPS-013)', () => {
       ['BatchRunner', 'new', 'SIN'],
       ['Workflow step (started by the Worker)', 'new', 'SIN'],
     ]);
-    expect(calls).toEqual(['startWorkflow', 'status placement-abc-123']);
+    expect(calls).toEqual(['startWorkflow', 'runner placement-probe:apac', 'status placement-abc-123', 'delete placement-abc-123']);
     // No instance ids in the answer.
     expect(JSON.stringify(r.body)).not.toContain('placement-abc');
   });
@@ -256,11 +291,28 @@ describe('placement probe (DEPLOYOPS-013)', () => {
       'RepoAgent runs in IAD, 232 ms from D1 (APAC); an existing object does not move (see docs/self-hosting.md, Placement).',
       'LedgerObject runs in IAD, 228 ms from D1 (APAC); an existing object does not move (see docs/self-hosting.md, Placement).',
     ]);
-    expect(calls).toEqual(['known acme/shop', 'agent', 'status placement-def-456']);
+    expect(calls).toEqual(['known acme/shop', 'agent', 'runner placement-probe:apac', 'status placement-def-456', 'delete placement-def-456']);
     expect(232).toBeGreaterThan(FAR_MS);
     const text = JSON.stringify(r.body);
     expect(text).not.toContain('acme');
     expect(text).not.toContain('placement-def');
+  });
+
+  it('[DEPLOYOPS-013] repeated checks leave nothing behind: one probe batch runner per hint, reused, and each probe Workflow instance deleted once read', async () => {
+    let n = 0;
+    const { d, calls } = deps({ startWorkflow: async () => (calls.push('startWorkflow'), 'placement-' + ++n) });
+    await placementCheck(d, null);
+    await placementCheck(d, null);
+    expect(calls.filter((c) => c.startsWith('runner') || c.startsWith('delete'))).toEqual(['runner placement-probe:apac', 'delete placement-1', 'runner placement-probe:apac', 'delete placement-2']);
+    expect(probeRunnerName('weur')).toBe('placement-probe:weur');
+    expect(probeRunnerName(null)).toBe('placement-probe:none');
+    // An instance that cannot be deleted yet does not change the answer; its retention ends it.
+    const failing = deps({
+      deleteWorkflow: async () => {
+        throw new Error('instance is running');
+      },
+    });
+    expect((await placementCheck(failing.d, null)).body).toMatchObject({ ok: true, notes: [] });
   });
 
   it('[DEPLOYOPS-013] a malformed or unknown repository addresses no object (no agent is created by the check)', async () => {

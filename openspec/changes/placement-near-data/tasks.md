@@ -10,6 +10,7 @@
 
 - [x] 2.1 `YOMORAI_LOCATION_HINT`, or else D1's `served_by_region` from the primary, read once per isolate; none when neither is known (DEPLOYOPS-014).
 - [x] 2.2 Hinted stubs for `RepoAgent`, `LedgerObject` and `BatchRunner` everywhere they are addressed; the agent's Workflow binding creates instances with the hint (DEPLOYOPS-014).
+- [x] 2.3 An unknown region is asked again after 30 s (a `first-primary` session where D1 offers one); the probe batch runner is one per hint, and each probe Workflow instance is deleted once read; the agent's environment keeps every binding (DEPLOYOPS-013, DEPLOYOPS-014).
 
 ## 3. Tests and docs
 

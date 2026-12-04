@@ -6,8 +6,10 @@
  *   https://developers.cloudflare.com/workers/configuration/placement/
  * So the objects a review uses (its Workflow instance, its batch runners, and the repository's agent and the
  * installation's ledger when they are first created) are created with a hint for the region of the D1 database:
- * `YOMORAI_LOCATION_HINT` when set, otherwise the region D1 reports serving the query from (`served_by_region`,
- * https://developers.cloudflare.com/d1/best-practices/read-replication/), read once per isolate.
+ * `YOMORAI_LOCATION_HINT` when set, otherwise the region of D1's primary: a query in a `first-primary` session
+ * (https://developers.cloudflare.com/d1/best-practices/read-replication/) and the `served_by_region` it reports. Once
+ * known it is kept for the isolate; while unknown (a replica answered, or D1 named no region) it is asked again after
+ * `HINT_RETRY_MS`, so one unlucky answer does not leave every object the isolate creates without a hint.
  *
  * DEPLOYOPS-013: `probeHere` measures, from wherever it runs, the data centre it runs in (the `colo` of
  * https://cloudflare.com/cdn-cgi/trace, the documented way to see which data centre serves a request:
@@ -56,6 +58,8 @@ export interface D1MetaLike {
 
 export interface PlacementDb {
   prepare(sql: string): { all(): Promise<{ meta?: D1MetaLike | object }> };
+  /** D1's Sessions API; `first-primary` sends the session's first query to the primary. Absent on look-alikes. */
+  withSession?(constraint: 'first-primary'): { prepare(sql: string): { all(): Promise<{ meta?: D1MetaLike | object }> } };
 }
 
 export interface PlacementEnv {
@@ -63,32 +67,46 @@ export interface PlacementEnv {
   YOMORAI_LOCATION_HINT?: string;
 }
 
-/** Per isolate and database binding: the region D1 served from, once known. A failed read is tried again next time. */
-const derived = new WeakMap<object, Promise<LocationHint | null>>();
+/** How long an unknown region (a replica answered, or D1 named none) is kept before D1 is asked again. */
+export const HINT_RETRY_MS = 30_000;
+
+/**
+ * Per isolate and database binding: the region of D1's primary. A region is kept; no region is kept only until
+ * `retryAt`; a failed read is not kept at all.
+ */
+const derived = new WeakMap<object, { pending: Promise<LocationHint | null>; retryAt: number | null }>();
+
+/** The query whose metadata names the primary's region: in a `first-primary` session where D1 offers one. */
+const primaryQuery = (db: PlacementDb) => (typeof db.withSession === 'function' ? db.withSession('first-primary') : db).prepare('SELECT 1').all();
 
 /** The location hint for objects created now (DEPLOYOPS-014). Never throws: without a hint, objects are placed as before. */
-export async function locationHintOf(env: PlacementEnv): Promise<ResolvedHint> {
+export async function locationHintOf(env: PlacementEnv, now: () => number = Date.now): Promise<ResolvedHint> {
   const configured = parseLocationHint(env.YOMORAI_LOCATION_HINT);
   if (configured.hint) return { hint: configured.hint, source: 'variable', problem: null };
-  let pending = derived.get(env.DB);
-  if (!pending) {
-    pending = env.DB.prepare('SELECT 1')
-      .all()
-      .then((r) => {
-        const meta = (r.meta ?? {}) as D1MetaLike;
-        return hintOfD1Region(meta.served_by_region, meta.served_by_primary);
-      });
-    derived.set(env.DB, pending);
-    pending.catch(() => derived.delete(env.DB));
+  let entry = derived.get(env.DB);
+  if (entry && entry.retryAt !== null && now() >= entry.retryAt) entry = undefined;
+  if (!entry) {
+    const fresh: { pending: Promise<LocationHint | null>; retryAt: number | null } = { pending: Promise.resolve(null), retryAt: null };
+    fresh.pending = primaryQuery(env.DB).then((r) => {
+      const meta = (r.meta ?? {}) as D1MetaLike;
+      const hint = hintOfD1Region(meta.served_by_region, meta.served_by_primary);
+      if (!hint) fresh.retryAt = now() + HINT_RETRY_MS;
+      return hint;
+    });
+    entry = fresh;
+    derived.set(env.DB, fresh);
+    fresh.pending.catch(() => {
+      if (derived.get(env.DB) === fresh) derived.delete(env.DB);
+    });
   }
-  const hint = await pending.catch(() => null);
+  const hint = await entry.pending.catch(() => null);
   if (hint) return { hint, source: 'database', problem: configured.problem };
   return { hint: null, source: 'none', problem: configured.problem ?? 'D1 did not report the region it served from' };
 }
 
 /** Options for `namespace.get(id, options)` and `getAgentByName(namespace, name, options)`. */
-export async function stubOptions(env: PlacementEnv): Promise<{ locationHint?: LocationHint }> {
-  const { hint } = await locationHintOf(env);
+export async function stubOptions(env: PlacementEnv, now?: () => number): Promise<{ locationHint?: LocationHint }> {
+  const { hint } = await locationHintOf(env, now);
   return hint ? { locationHint: hint } : {};
 }
 
@@ -120,6 +138,22 @@ export function placedWorkflow<W extends WorkflowLike>(binding: W, env: Placemen
     createBatch: async (batch: Record<string, unknown>[]) => binding.createBatch!(await Promise.all(batch.map((o) => hinted(o)))),
     get: (id: string) => binding.get(id),
   } as unknown as W;
+}
+
+/**
+ * The environment with some bindings replaced, for a Durable Object's base class (`RepoAgent`'s Workflow bindings).
+ * Every own property of `env` is carried over with its descriptor (enumerable or not, getters kept as getters) on
+ * the same prototype, so lookups by name and the Agents SDK's scans of `Object.entries(this.env)` see every binding
+ * the original has; a replaced binding keeps the original's enumerability.
+ */
+export function withBindings<E extends object>(env: E, replaced: Partial<E>): E {
+  const copy = Object.create(Object.getPrototypeOf(env) as object | null, Object.getOwnPropertyDescriptors(env)) as E;
+  for (const [key, value] of Object.entries(replaced)) {
+    if (value === undefined) continue;
+    const enumerable = Object.getOwnPropertyDescriptor(env, key)?.enumerable ?? true;
+    Object.defineProperty(copy, key, { value, enumerable, configurable: true, writable: true });
+  }
+  return copy;
 }
 
 /* DEPLOYOPS-013: where this code runs, and how far D1 and R2 are from it. */
@@ -202,10 +236,19 @@ export async function probeHere(deps: ProbeDeps): Promise<ProbeReport> {
   };
 }
 
+/**
+ * The name of the batch runner the check probes: one per hint, created with that hint and reused by every later
+ * check, so repeated checks address the same object instead of leaving a new one behind each time.
+ */
+export const probeRunnerName = (hint: LocationHint | null): string => 'placement-probe:' + (hint ?? 'none');
+
 /** One component of the report: what ran where. */
 export interface ComponentReport {
   name: string;
-  /** How the object or instance was reached: `new` (created by this check, with the hint), `existing`. */
+  /**
+   * How the object or instance was reached: `new` (created with the hint in effect: a probe Workflow instance per
+   * check, the probe batch runner once per hint), `existing` (placed when it was first created), `request`.
+   */
   instance: 'new' | 'existing' | 'request';
   probe: ProbeReport | null;
   error: string | null;
@@ -309,12 +352,14 @@ export interface PlacementCheckDeps {
   hint(): Promise<ResolvedHint>;
   /** The Worker's fetch handler, here. */
   here(): Promise<ProbeReport>;
-  /** A new batch runner created for this check, with the hint. */
-  batchRunner(): Promise<ProbeReport>;
+  /** The batch runner `probeRunnerName(hint)`, created with `hint` the first time and reused after. */
+  batchRunner(hint: LocationHint | null): Promise<ProbeReport>;
   /** Start a probe Workflow instance from the Worker, with the hint; its id. */
   startWorkflow(): Promise<string>;
   /** The status of a probe Workflow instance. */
   workflowStatus(id: string): Promise<ProbeInstanceStatus>;
+  /** Delete a probe Workflow instance once its result has been read (otherwise its retention of a day ends it). */
+  deleteWorkflow(id: string): Promise<void>;
   /** Whether the repository has reviews, so its agent exists (the check never creates one). */
   repositoryKnown(repository: string): Promise<boolean>;
   /** The repository's agent's own probe. */
@@ -365,10 +410,12 @@ export async function placementCheck(deps: PlacementCheckDeps, repository: strin
       workflowError = message(e);
     }
   }
-  components.push(await component('BatchRunner', 'new', () => deps.batchRunner()));
+  components.push(await component('BatchRunner', 'new', () => deps.batchRunner(hint.hint)));
   const name = 'Workflow step' + (repository !== null ? ' (started by the agent)' : ' (started by the Worker)');
   if (workflowId) {
     const w = await awaitProbeWorkflow(() => deps.workflowStatus(workflowId), deps);
+    // Each check leaves no probe instance behind; one that cannot be deleted yet ends with its retention.
+    await deps.deleteWorkflow(workflowId).catch(() => undefined);
     components.push({ name, instance: 'new', probe: w.probe, error: w.error });
   } else components.push({ name, instance: 'new', probe: null, error: workflowError });
   return { status: 200, body: placementReport(hint, components) };

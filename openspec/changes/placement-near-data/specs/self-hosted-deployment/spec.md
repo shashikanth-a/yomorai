@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Operator placement check
-ID DEPLOYOPS-013. On Cloudflare, `GET /healthz/placement`, behind `SELFTEST_TOKEN` like `/healthz/deep`, SHALL report for the Worker, a Workflow step, a new `BatchRunner`, and a named repository's `RepoAgent` and `LedgerObject` the data centre each ran in and its measured round trips to D1 and R2, with the location hint in effect. It SHALL write nothing, read no customer data, return no secret, identifier or repository name, and never create an agent.
+ID DEPLOYOPS-013. On Cloudflare, `GET /healthz/placement`, behind `SELFTEST_TOKEN` like `/healthz/deep`, SHALL report for the Worker, a Workflow step, a `BatchRunner` per hint, and a named repository's `RepoAgent` and `LedgerObject` the data centre each ran in and its measured round trips to D1 and R2, with the location hint in effect. It SHALL keep no probe Workflow instance it has read, read no customer data, return no secret, identifier or repository name, and never create an agent.
 
 #### Scenario: Steps far from the data
 - **WHEN** the operator calls `/healthz/placement?repository=owner/name` on a deployment whose D1 database is in APAC and whose repository agent was created in North America
@@ -22,7 +22,7 @@ ID DEPLOYOPS-013. On Cloudflare, `GET /healthz/placement`, behind `SELFTEST_TOKE
 - **THEN** the check answers `ok: false` with a note naming the component, its data centre and its round trip
 
 ### Requirement: Review work placed near its data
-ID DEPLOYOPS-014. On Cloudflare, each review's Workflow instance and batch runners, and each repository agent and installation ledger, SHALL be created with a location hint: `YOMORAI_LOCATION_HINT` when valid, otherwise the region D1 reports serving from, read once per isolate; with neither, without a hint as before. Existing objects keep their location, and their state SHALL NOT be moved or recreated.
+ID DEPLOYOPS-014. On Cloudflare, each review's Workflow instance and batch runners, and each repository agent and installation ledger, SHALL be created with a location hint: `YOMORAI_LOCATION_HINT` when valid, otherwise the region of D1's primary, kept per isolate once known and asked again after 30 s while unknown; with neither, without a hint as before. Existing objects keep their location, and their state SHALL NOT be moved or recreated.
 
 #### Scenario: A review on a deployment whose agent is far from D1
 - **WHEN** a review starts on a deployment whose D1 database is in APAC, whose repository agent was created in North America, and whose `YOMORAI_LOCATION_HINT` is empty
@@ -34,4 +34,4 @@ ID DEPLOYOPS-014. On Cloudflare, each review's Workflow instance and batch runne
 
 #### Scenario: Invalid hint or a replica
 - **WHEN** `YOMORAI_LOCATION_HINT` is not a documented hint, or D1 says a read replica served the query
-- **THEN** the variable is reported by the placement check and not used, and a replica's region is not used as a hint
+- **THEN** the variable is reported by the placement check and not used, and a replica's region is not used as a hint, nor kept: D1 is asked again after 30 s
