@@ -83,3 +83,19 @@ describe('Workers AI errors', () => {
     }
   });
 });
+
+describe('Workers AI sampling', () => {
+  it('[MODEL-017] the binding input carries temperature, top_p and top_k as set, and a field the model is not recorded to accept is refused unsent', async () => {
+    const inputs: Record<string, unknown>[] = [];
+    const binding = { run: async (_model: string, input: Record<string, unknown>) => (inputs.push(input), ok) };
+    const mistral = workersAiProvider(binding, '@cf/mistralai/mistral-small-3.1-24b-instruct');
+    await mistral.complete({ ...request, temperature: 0.15 });
+    expect(inputs[0]).toMatchObject({ temperature: 0.15, max_completion_tokens: 10 });
+    expect(inputs[0]).not.toHaveProperty('top_p');
+    expect(inputs[0]).not.toHaveProperty('top_k');
+    await mistral.complete({ ...request, temperature: 0.6, topP: 0.95, topK: 20 });
+    expect(inputs[1]).toMatchObject({ temperature: 0.6, top_p: 0.95, top_k: 20 });
+    await expect(workersAiProvider(binding, 'some-undocumented-model').complete({ ...request, topK: 20 })).rejects.toMatchObject({ code: 'invalid_config' });
+    expect(inputs).toHaveLength(2);
+  });
+});

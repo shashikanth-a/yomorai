@@ -100,6 +100,8 @@ export const METADATA_FIELDS: ReadonlySet<string> = new Set([
   'costUsd',
   'maxOutputTokens',
   'temperature',
+  'topP',
+  'topK',
   'effort',
   'structuredOutput',
   'callSite',

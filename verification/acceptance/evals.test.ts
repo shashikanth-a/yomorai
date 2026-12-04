@@ -99,7 +99,10 @@ describe('evaluations', () => {
   it("[VERIFY-012] the judge is refused for the classifier's family, advisory on its own family's descriptions, and gates nothing until calibrated at kappa 0.6", () => {
     expect(judgeAdmission({ judgeModel: '@cf/qwen/qwen3.8-27b', classifierModel: '@cf/qwen/qwen3.8-27b' })).toMatchObject({ ok: false });
     const free = judgeAdmission({ judgeModel: PLAN_DEFAULTS.free.judge.model, classifierModel: PLAN_DEFAULTS.free.reasoning.model, describerModel: PLAN_DEFAULTS.free.visual.model });
-    expect(free).toEqual({ ok: true, advisoryFor: ['visualDescription'] });
+    expect(free).toEqual({ ok: true, advisoryFor: [] });
+    // A judge of the describer's family scores visual descriptions only as advice.
+    const sameFamily = judgeAdmission({ judgeModel: '@cf/google/gemma-4-26b-a4b-it', classifierModel: '@cf/qwen/qwen3.8-27b', describerModel: '@cf/google/gemma-4-26b-a4b-it' });
+    expect(sameFamily).toEqual({ ok: true, advisoryFor: ['visualDescription'] });
     expect(judgeAdmission({ judgeModel: PLAN_DEFAULTS.paid.judge.model, classifierModel: PLAN_DEFAULTS.paid.reasoning.model, describerModel: PLAN_DEFAULTS.paid.visual.model })).toEqual({
       ok: true,
       advisoryFor: [],
@@ -115,7 +118,7 @@ describe('evaluations', () => {
       field: 'visualDescription',
       criterion: 'faithfulness',
       score: 2,
-      admission: free as { advisoryFor: string[] },
+      admission: sameFamily as { advisoryFor: string[] },
       calibration: none,
     });
     expect(advisory).toMatchObject({ advisory: true, gates: false, reason: expect.stringContaining('own model family') });
@@ -145,7 +148,7 @@ describe('evaluations', () => {
     const report = await runBakeoff({ set, candidates, thresholds, providerFor: () => ({ skipped: 'skipped: no model credentials' }) });
     expect(report.entries.length).toBe(Object.values(candidates.callSites).flatMap((m) => m.flatMap((c) => c.efforts)).length);
     expect(report.entries.every((e) => e.status === 'skipped' && !e.passes)).toBe(true);
-    expect(report.priceTable).toEqual({ version: '2026-12-01.1', date: '2026-12-01' });
+    expect(report.priceTable).toEqual({ version: '2026-12-04.1', date: '2026-12-04' });
     expect(() => assertMayBecomeDefault(report, 'classify', '@cf/zai-org/glm-5.3', 'low')).toThrow(/not measured/);
     // A measured candidate with 4% invented evidence against a 1% threshold fails, and cannot become a default.
     const metrics = await runReplay(set, recordedReplies(set));

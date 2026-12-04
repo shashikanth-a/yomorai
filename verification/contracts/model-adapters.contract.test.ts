@@ -1,6 +1,7 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { completeJson, inferIntent, openAiCompatibleProvider, probeRole, providerForRole, resolveProfile, ScriptedModel, withPlanDefaults, type TaskContext } from '@yomorai/ai';
-import { RepoConfig } from '@yomorai/schemas';
+import { completeJson, inferIntent, openAiCompatibleProvider, probeRole, providerForRole, resolveProfile, samplingFields, ScriptedModel, withPlanDefaults, type TaskContext } from '@yomorai/ai';
+import { defaultSamplingFor, DOCUMENTED_MODELS, parseRepoConfig, RepoConfig, samplingParametersFor } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
 import { z } from 'zod';
 import { redPixels, reviewWithToken, TOKEN } from './image-redaction-harness.ts';
@@ -335,10 +336,84 @@ describe('model I/O hardening against the chat-completions protocol', () => {
         expect(bodies[0]!.model, plan + ' ' + site).toBe(role.model);
         expect(bodies[0]!.response_format).toMatchObject({ type: 'json_schema' });
         if (role.model.includes('gemma')) expect(bodies[0]!.chat_template_kwargs).toEqual({ enable_thinking: false });
-        else expect(bodies[0]!.reasoning_effort).toBe(prof.effort);
+        else if (DOCUMENTED_MODELS[role.model]!.reasoning === null) {
+          // A model that does not reason gets no reasoning field at all.
+          expect(prof.effort).toBe('none');
+          expect(bodies[0]).not.toHaveProperty('reasoning_effort');
+          expect(bodies[0]).not.toHaveProperty('chat_template_kwargs');
+        } else expect(bodies[0]!.reasoning_effort).toBe(prof.effort);
+        // MODEL-017: the model's recommended sampling, and only the fields it accepts.
+        expect(bodies[0]!.temperature).toBe(prof.temperature);
+        expect(bodies[0]!.top_p).toBe(prof.topP);
+        expect(bodies[0]!.top_k).toBe(prof.topK);
         expect(r.io.calls[0]!.model).toBe('m');
         expect(r.io.profile.effort).toBe(prof.effort);
       }
     }
+  });
+});
+
+/* ------------------------------------------------------------ sampling (MODEL-017) */
+
+describe('recommended sampling per model', () => {
+  const MISTRAL = '@cf/mistralai/mistral-small-3.1-24b-instruct';
+  const workersAi = (model: string, api: ReturnType<typeof fakeApi>) =>
+    openAiCompatibleProvider({ provider: 'workers-ai', model, baseUrl: 'https://api.example.com/ai/v1', apiKey: 'k-0123456789', fetch: api.fetch });
+
+  it('[MODEL-017] the catalogue records each recommendation with its source, only in fields the provider accepts', () => {
+    for (const d of Object.values(DOCUMENTED_MODELS)) {
+      if (d.unverified || !d.sampling) continue;
+      // The vendor's page, or the measurement in this repository that chose otherwise.
+      expect(d.sampling.source, d.id).toMatch(/^(https:\/\/|openspec\/changes\/[a-z-]+\/design\.md$)/);
+      if (!d.sampling.source.startsWith('https://')) expect(existsSync(new URL('../../' + d.sampling.source, import.meta.url)), d.id).toBe(true);
+      if (d.sampling.topP !== undefined) expect(samplingParametersFor(d.id), d.id).toContain('top_p');
+      if (d.sampling.topK !== undefined) expect(samplingParametersFor(d.id), d.id).toContain('top_k');
+    }
+    // Mistral's model card: "a relatively low temperature, such as temperature=0.15".
+    expect(DOCUMENTED_MODELS[MISTRAL]!.sampling).toMatchObject({ temperature: 0.15, source: 'https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503' });
+    // A model outside the catalogue accepts the chat-completions protocol's own fields and has no recommendation.
+    expect(samplingParametersFor('some-undocumented-model')).toEqual(['temperature', 'top_p']);
+    expect(defaultSamplingFor('some-undocumented-model')).toEqual({ temperature: 0 });
+  });
+
+  it("[MODEL-017] a profile without sampling uses the model's recommendation; each field set in configuration replaces it; the call records what it used", async () => {
+    const own = RepoConfig.parse({ ...sampleConfig(), models: { visual: { provider: 'workers-ai', model: MISTRAL } } });
+    expect(resolveProfile(own.models, 'visual', MISTRAL)).toMatchObject({ temperature: 0.15 });
+    expect(resolveProfile(own.models, 'visual', MISTRAL)).not.toHaveProperty('topP');
+    expect(resolveProfile(own.models, 'visual', 'deepseek-flash')).toMatchObject({ temperature: 0 });
+    const set = RepoConfig.parse({ ...sampleConfig(), models: { visual: { provider: 'workers-ai', model: MISTRAL }, profiles: { visual: { temperature: 0, topP: 0.9, topK: 40 } } } });
+    const p = resolveProfile(set.models, 'visual', MISTRAL);
+    expect(p).toMatchObject({ temperature: 0, topP: 0.9, topK: 40 });
+    const bodies: Record<string, unknown>[] = [];
+    const api = fakeApi({ completion: (b) => (bodies.push(b), reply(okJson)) });
+    const r = await call(workersAi(MISTRAL, api), { target: { provider: workersAi(MISTRAL, api), profile: p } });
+    expect(bodies[0]).toMatchObject({ temperature: 0, top_p: 0.9, top_k: 40 });
+    expect(r.io.profile).toMatchObject({ temperature: 0, topP: 0.9, topK: 40 });
+  });
+
+  it('[MODEL-017] top_p and top_k are sent only when set, and a field the model is not recorded to accept is refused before anything is sent', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const api = fakeApi({ completion: (b) => (bodies.push(b), reply(okJson)) });
+    await call(workersAi(MISTRAL, api), { target: { provider: workersAi(MISTRAL, api), profile: profile({ temperature: 0.15 }) } });
+    expect(bodies[0]).toMatchObject({ temperature: 0.15 });
+    expect(bodies[0]).not.toHaveProperty('top_p');
+    expect(bodies[0]).not.toHaveProperty('top_k');
+    expect(samplingFields('deepseek-flash', { temperature: 0.3, topP: 0.8 })).toEqual({ temperature: 0.3, top_p: 0.8 });
+    const before = bodies.length;
+    await expect(call(provider(api, 'deepseek-flash'), { target: { provider: provider(api, 'deepseek-flash'), profile: profile({ topK: 20 }) } })).rejects.toMatchObject({ code: 'invalid_config' });
+    expect(bodies.length).toBe(before);
+  });
+
+  it('[MODEL-017] configuration refuses top_k for a model not recorded to accept it, and values outside the documented ranges', () => {
+    const parse = (models: Record<string, unknown>) => {
+      const r = parseRepoConfig({ ...sampleConfig(), models });
+      return r.ok ? [] : r.issues.map((i) => i.path + ': ' + i.message);
+    };
+    expect(parse({ reasoning: { provider: 'deepseek', model: 'deepseek-flash' }, profiles: { classify: { topK: 20 } } }).join()).toContain('is not documented to accept top_k');
+    expect(parse({ reasoning: { provider: 'deepseek', model: 'deepseek-flash' }, profiles: { classify: { topP: 0.9 } } })).toEqual([]);
+    expect(parse({ visual: { provider: 'workers-ai', model: MISTRAL }, profiles: { visual: { topK: 20, topP: 0.95 } } })).toEqual([]);
+    expect(parse({ visual: { provider: 'workers-ai', model: MISTRAL }, profiles: { visual: { topP: 0 } } })).not.toEqual([]);
+    expect(parse({ visual: { provider: 'workers-ai', model: MISTRAL }, profiles: { visual: { topP: 1.5 } } })).not.toEqual([]);
+    expect(parse({ visual: { provider: 'workers-ai', model: MISTRAL }, profiles: { visual: { topK: 0 } } })).not.toEqual([]);
   });
 });

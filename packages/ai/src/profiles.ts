@@ -1,10 +1,11 @@
-import { DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor, type CallProfileRecord, type CallSite, type ModelRole, type RepoConfig } from '@yomorai/schemas';
+import { defaultSamplingFor, DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor, type CallProfileRecord, type CallSite, type ModelRole, type RepoConfig } from '@yomorai/schemas';
 
 /**
  * Per-call model profiles (MODEL-014) and the default Workers AI models per plan (MODEL-015).
  *
- * Defaults favour speed: the lowest reasoning effort the model documents, temperature 0, and output
- * limits of about 1.5 × the 95th percentile of measured outputs per call site, rounded up to 64 tokens.
+ * Defaults favour speed: the lowest reasoning effort the model documents, the model's recommended sampling
+ * (MODEL-017; temperature 0 where the catalogue records none), and output limits of about 1.5 × the 95th
+ * percentile of measured outputs per call site, rounded up to 64 tokens.
  */
 
 /**
@@ -19,6 +20,13 @@ import { DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor, type Ca
  * is repaired once with double the limit (MODEL-009). Drafting and judging are not measured yet and keep
  * a conservative limit. The intent linker (CLASS-020) is not measured yet: its reply is a short list of
  * links with quotes, so it keeps a small limit.
+ *
+ * Vision was measured again on 2026-12-04 with its new default, `mistral-small-3.1-24b-instruct` (MODEL-015):
+ * 10 visual differences from 4 live reviews, one observation per call as the engine sends them, 5 runs each,
+ * through the engine's own request building and Workers AI adapter: 50 replies, 95th percentile 205 output
+ * tokens (maximum 205, mean 141), so 1.5 × 205 = 308, rounded up to 320. The model does not reason, so the count
+ * is the answer alone. A describer that reasons (a configured `qwen3.8-27b`, say) writes far more: it keeps the
+ * limit measured on 2026-12-01 (`REASONING_VISUAL_OUTPUT_TOKENS`).
  */
 export const MEASURED_OUTPUT_TOKENS: Record<CallSite, { p95: number | null; limit: number }> = {
   intent: { p95: 773, limit: 1216 },
@@ -26,11 +34,27 @@ export const MEASURED_OUTPUT_TOKENS: Record<CallSite, { p95: number | null; limi
   // A repair is a second answer to an intent or classification request: the larger of the two.
   repair: { p95: 2753, limit: 4160 },
   fallback: { p95: 2753, limit: 4160 },
-  visual: { p95: 2495, limit: 3776 },
+  visual: { p95: 205, limit: 320 },
   draft: { p95: null, limit: 2000 },
   judge: { p95: null, limit: 1024 },
   intent_link: { p95: null, limit: 512 },
 };
+
+/**
+ * The vision limit for a describer that reasons: `qwen3.8-27b` at effort `low`, 11 replies on 2026-12-01, 95th
+ * percentile 2,495 output tokens, reasoning included (see above). Used when the model documents a reasoning control
+ * and the effort is not `none`, or when the catalogue does not know the model.
+ */
+export const REASONING_VISUAL_OUTPUT_TOKENS = { p95: 2495, limit: 3776 } as const;
+
+/** The measured output limit of a call site for a model at an effort (MODEL-014). */
+export function measuredLimit(site: CallSite, model: string, effort: string): number {
+  if (site !== 'visual') return MEASURED_OUTPUT_TOKENS[site].limit;
+  const documented = DOCUMENTED_MODELS[model];
+  // A model the catalogue does not know may reason: it gets the larger limit.
+  const reasons = documented ? documented.reasoning !== null && effort !== 'none' : true;
+  return reasons ? REASONING_VISUAL_OUTPUT_TOKENS.limit : MEASURED_OUTPUT_TOKENS.visual.limit;
+}
 
 /** Generous per-call timeouts: a call that hangs is cut off, a slow one is not. */
 const TIMEOUT_MS: Record<CallSite, number> = { intent: 90_000, visual: 120_000, classify: 120_000, draft: 90_000, judge: 120_000, repair: 120_000, fallback: 120_000, intent_link: 60_000 };
@@ -45,11 +69,16 @@ export function resolveProfile(models: RepoConfig['models'], site: CallSite, mod
   const own = models.profiles[site] ?? {};
   const efforts = effortsFor(model);
   const modes = structuredModesFor(model);
+  const sampling = defaultSamplingFor(model);
+  const effort = own.effort ?? efforts[0]!;
   return {
     callSite: site,
-    effort: own.effort ?? efforts[0]!,
-    maxOutputTokens: own.maxOutputTokens ?? role?.maxOutputTokens ?? MEASURED_OUTPUT_TOKENS[site].limit,
-    temperature: own.temperature ?? 0,
+    effort,
+    maxOutputTokens: own.maxOutputTokens ?? role?.maxOutputTokens ?? measuredLimit(site, model, effort),
+    // MODEL-017: each sampling field from the profile, else the model's recommendation; temperature else 0.
+    temperature: own.temperature ?? sampling.temperature,
+    ...((own.topP ?? sampling.topP) === undefined ? {} : { topP: (own.topP ?? sampling.topP)! }),
+    ...((own.topK ?? sampling.topK) === undefined ? {} : { topK: (own.topK ?? sampling.topK)! }),
     structuredOutput: own.structuredOutput ?? (modes.includes('json_schema') ? 'json_schema' : 'json_object'),
     timeoutMs: own.timeoutMs ?? TIMEOUT_MS[site],
     retries: own.retries ?? models.maxRetries,
@@ -68,16 +97,18 @@ const role = (model: string): ModelRole => ({ provider: 'workers-ai', model });
  */
 export const PLAN_DEFAULTS: Record<AccountPlan, { visual: ModelRole; reasoning: ModelRole; linker: ModelRole; judge: { provider: 'workers-ai'; model: string }; confirmedBy: string | null }> = {
   free: {
-    visual: role('@cf/google/gemma-4-26b-a4b-it'),
+    // The same describer on both plans: on the Workers AI free tier, 3.5 s per call at the median against 14.9 s for
+    // qwen3.8-27b (openspec/changes/model-defaults-sampling/design.md).
+    visual: role('@cf/mistralai/mistral-small-3.1-24b-instruct'),
     reasoning: role('@cf/qwen/qwen3.8-27b'),
     // CLASS-020: a fast, cheap model ($0.10 / $0.30 per million tokens, about $0.0004 a call); it only proposes.
     linker: role('@cf/google/gemma-4-26b-a4b-it'),
-    // Temporary: shares the describer's family, so its scores on visual descriptions are advisory (VERIFY-012).
+    // Of neither the classifier's family (qwen) nor the describer's (mistral), so none of its scores is advisory (VERIFY-012).
     judge: { provider: 'workers-ai', model: '@cf/google/gemma-4-26b-a4b-it' },
     confirmedBy: null,
   },
   paid: {
-    visual: role('@cf/qwen/qwen3.8-27b'),
+    visual: role('@cf/mistralai/mistral-small-3.1-24b-instruct'),
     reasoning: role('@cf/zai-org/glm-5.3'),
     linker: role('@cf/google/gemma-4-26b-a4b-it'),
     judge: { provider: 'workers-ai', model: '@cf/deepseek-ai/deepseek-v4.1-flash-1017' },
@@ -123,6 +154,16 @@ export function withPlanDefaults(models: RepoConfig['models'], plan: AccountPlan
 export function documentedFacts(model: string) {
   const d = DOCUMENTED_MODELS[model];
   return d
-    ? { family: d.family, imageInput: d.imageInput, structuredOutput: d.structuredOutput, reasoning: d.reasoning, paidOnly: d.paidOnly, source: d.source, verifiedOn: d.verifiedOn }
-    : { family: modelFamily(model), imageInput: null, structuredOutput: structuredModesFor(model), reasoning: null, paidOnly: false, source: null, verifiedOn: null };
+    ? {
+        family: d.family,
+        imageInput: d.imageInput,
+        structuredOutput: d.structuredOutput,
+        reasoning: d.reasoning,
+        paidOnly: d.paidOnly,
+        source: d.source,
+        verifiedOn: d.verifiedOn,
+        sampling: d.sampling ?? null,
+        price: d.price ?? null,
+      }
+    : { family: modelFamily(model), imageInput: null, structuredOutput: structuredModesFor(model), reasoning: null, paidOnly: false, source: null, verifiedOn: null, sampling: null, price: null };
 }

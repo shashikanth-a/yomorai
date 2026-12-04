@@ -500,12 +500,13 @@ The ledger's hash chain is verified with every spend view; a changed or
 removed entry makes the totals report as unverified.
 
 Costs are integer micro-dollars from a dated, versioned price table
-(`PRICE_TABLE` in `packages/core/src/pricing.ts`, version `2026-12-01.1`),
+(`PRICE_TABLE` in `packages/core/src/pricing.ts`, version `2026-12-04.1`;
+its Workers AI rows come from the model catalogue, `packages/schemas/src/models.ts`),
 rounded up to the next micro-dollar per entry. A model with no price is
 never called: the review fails with `unpriced_operation`. Prices in
 `budgets.prices` replace the entries they name, and the version then says so.
 
-| Item | Price | Source (read 2026-12-01) |
+| Item | Price | Source (read 2026-12-01 unless noted) |
 |---|---|---|
 | Browser time | $0.09 per browser-hour | https://developers.cloudflare.com/browser-run/pricing/ (beyond 10 included hours a month) |
 | Performance runner time | $0.25 per hour | Containers pricing for `standard-3`, rounded up |
@@ -514,6 +515,7 @@ never called: the review fails with `unpriced_operation`. Prices in
 | `@cf/qwen/qwen3.8-27b` | $0.45 / $3.20 (cached input $0.05) | same |
 | `@cf/zai-org/glm-5.3` | $1.40 / $4.40 (cached input $0.26) | same |
 | `@cf/deepseek-ai/deepseek-v4.1-flash-1017` | $0.30 / $1.20 (cached input $0.006) | same |
+| `@cf/mistralai/mistral-small-3.1-24b-instruct` | $0.351 / $0.555 | same, and https://developers.cloudflare.com/workers-ai/models/mistral-small-3.1-24b-instruct/ (read 2026-12-04) |
 | `deepseek-flash` | $0.30 / $1.20 | https://api-docs.deepseek.com/quick_start/pricing |
 | `deepseek-v4-pro` | $1.32 / $3.96 | same |
 | any other model | no price: refused (`unpriced_operation`) | add it under `budgets.prices` |
@@ -540,21 +542,36 @@ plan, set with the Worker variable `YOMORAI_PLAN` (`free` or `paid`; unset:
 no default models, deterministic analysis only). They are to be confirmed or
 replaced by the model bake-off (`verification/evals/bakeoff.ts`); no bake-off
 report has confirmed them yet, because it needs live model credentials. The
-paid plan's defaults (with `gemma-4-26b-a4b-it` as the intent linker) have
-answered in reviews of a live pull request on a Workers Paid deployment
-([Status](status.md#verified-on-cloudflare)). The dashboard sets a
+paid plan's intent, classification and linker defaults have answered in
+reviews of a live pull request on a Workers Paid deployment
+([Status](status.md#verified-on-cloudflare)); the vision default, Mistral
+Small 3.1, has so far been called over Workers AI's REST API only, not in a
+deployed review. The dashboard sets a
 repository's own models, not these defaults.
 
 | Call site | Free plan | Paid plan |
 |---|---|---|
-| Vision | `@cf/google/gemma-4-26b-a4b-it` (thinking off) | `@cf/qwen/qwen3.8-27b` (effort `low`) |
-| Intent and classification | `@cf/qwen/qwen3.8-27b` (effort `low`) | `@cf/zai-org/glm-5.3` (effort `low`) |
-| Judge (evaluations) | `@cf/google/gemma-4-26b-a4b-it` (advisory on visual descriptions) | `@cf/deepseek-ai/deepseek-v4.1-flash-1017` (effort `none`) |
+| Vision | `@cf/mistralai/mistral-small-3.1-24b-instruct` (temperature 0.15) | `@cf/mistralai/mistral-small-3.1-24b-instruct` (temperature 0.15) |
+| Intent and classification | `@cf/qwen/qwen3.8-27b` (effort `low`, temperature 0) | `@cf/zai-org/glm-5.3` (effort `low`, temperature 0) |
+| Intent linker | `@cf/google/gemma-4-26b-a4b-it` (thinking off, temperature 1.0, top-p 0.95, top-k 64) | the same |
+| Judge (evaluations) | `@cf/google/gemma-4-26b-a4b-it` | `@cf/deepseek-ai/deepseek-v4.1-flash-1017` (effort `none`, temperature 0) |
+
+Vision moved from `qwen3.8-27b` (paid) and `gemma-4-26b-a4b-it` (free) to
+Mistral Small 3.1 on 2026-12-04: on 10 real visual differences it answered
+in 3.5 s at the median (Qwen 14.9 s) and 4.9 s at the 95th percentile (Qwen
+43.6 s), every answer valid, at about a third of Qwen's cost per call, and it
+is on the Workers AI free tier. Each model's sampling is its vendor's
+recommendation unless a measurement on Yomorai's own calls chose otherwise;
+`openspec/changes/model-defaults-sampling/design.md` has the numbers. A
+repository overrides any of it per call site with
+`models.profiles.<site>.temperature`, `topP` and `topK`.
 
 Each model's capabilities (image input, structured output, reasoning
-control) were read from its page under
-https://developers.cloudflare.com/workers-ai/models/ on 2026-12-01 and are
-recorded in `packages/schemas/src/models.ts`. `glm-5.3` and
+control, the sampling fields it accepts) were read from its page under
+https://developers.cloudflare.com/workers-ai/models/ on 2026-12-01
+(Mistral Small 3.1 on 2026-12-04, with its structured output and sampling
+fields checked by live calls) and are recorded in
+`packages/schemas/src/models.ts`. `glm-5.3` and
 `deepseek-v4.1-flash-1017` need paid billing. `yomorai doctor` lists the
 profile of every call site, refuses a setting a model does not document,
 and reports a missing price.

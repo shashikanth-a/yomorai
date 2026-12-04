@@ -259,7 +259,14 @@ describe('intent link task', () => {
     expect(MEASURED_OUTPUT_TOKENS.intent_link.limit).toBe(512);
     const none = { retention: 'metadata_only', maxRetries: 1, maxConcurrentCalls: 3, profiles: {}, redaction: { selectors: [], patterns: [] } } as Parameters<typeof withPlanDefaults>[0];
     expect(withPlanDefaults(none, 'free').linker?.model).toBe('@cf/google/gemma-4-26b-a4b-it');
-    expect(resolveProfile(none, 'intent_link', '@cf/google/gemma-4-26b-a4b-it', null)).toMatchObject({ callSite: 'intent_link', maxOutputTokens: 512, effort: 'none', temperature: 0 });
+    expect(resolveProfile(none, 'intent_link', '@cf/google/gemma-4-26b-a4b-it', null)).toMatchObject({
+      callSite: 'intent_link',
+      maxOutputTokens: 512,
+      effort: 'none',
+      temperature: 1,
+      topP: 0.95,
+      topK: 64,
+    });
     expect(resolveProfile({ ...none, profiles: { intent_link: { maxOutputTokens: 256 } } }, 'intent_link', '@cf/google/gemma-4-26b-a4b-it', null).maxOutputTokens).toBe(256);
   });
 

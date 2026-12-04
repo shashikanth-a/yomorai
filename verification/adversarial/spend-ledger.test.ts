@@ -63,6 +63,6 @@ describe('spend ledger and price table (adversarial)', () => {
     // The classification call reported 1,234 input tokens and no output: 431.9 micro-dollars, rounded up.
     const calls = (await engine.store.listSpend({ reviewId: outcome.reviewId })).filter((e) => e.purpose === 'classify');
     expect(calls.length).toBeGreaterThan(0);
-    expect(calls.map((e) => [e.costMicros, e.priceTableVersion])).toEqual(calls.map(() => [432, '2026-12-01.1+config-2026-12-01']));
+    expect(calls.map((e) => [e.costMicros, e.priceTableVersion])).toEqual(calls.map(() => [432, '2026-12-04.1+config-2026-12-01']));
   });
 });

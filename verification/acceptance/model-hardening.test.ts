@@ -320,15 +320,34 @@ describe('model I/O hardening', () => {
     expect(resolveProfile(r.config.models, 'visual', '@cf/google/gemma-4-26b-a4b-it')).toMatchObject({ effort: 'none' });
   });
 
+  it('[MODEL-017] sampling changes what the model is asked with, never how the rules decide: the same proposals give the same findings at any sampling', async () => {
+    const run = async (profile: { temperature: number; topP?: number }) => {
+      const { model } = classifier();
+      const config = configWith({ models: { profiles: { classify: profile } } });
+      const { outcome } = await scriptedReview({ config, models: { reasoning: model } });
+      expect(outcome.status, outcome.reason).toBe('succeeded');
+      const classify = model.requests.filter((r) => !r.system.includes('state what this pull request intends'));
+      return { classify, findings: outcome.report!.findings.map((f) => [f.observation.kind, f.classification, f.severity, f.gate.rules.join()]) };
+    };
+    const cold = await run({ temperature: 0 });
+    const warm = await run({ temperature: 1, topP: 0.9 });
+    expect(cold.classify[0]).toMatchObject({ temperature: 0 });
+    expect(cold.classify[0]!.topP).toBeUndefined();
+    expect(warm.classify[0]).toMatchObject({ temperature: 1, topP: 0.9 });
+    expect(warm.findings).toEqual(cold.findings);
+    expect(cold.findings.length).toBeGreaterThan(0);
+  });
+
   it('[MODEL-015] plan defaults: free and paid models per call site, used only when the repository configures none; no gpt-oss', () => {
     const none = configWith().models;
     expect(withPlanDefaults(none, 'paid')).toMatchObject({
-      visual: { model: '@cf/qwen/qwen3.8-27b' },
+      visual: { model: '@cf/mistralai/mistral-small-3.1-24b-instruct' },
       reasoning: { model: '@cf/zai-org/glm-5.3' },
       judge: { model: '@cf/deepseek-ai/deepseek-v4.1-flash-1017' },
     });
     expect(withPlanDefaults(none, 'free')).toMatchObject({
-      visual: { model: '@cf/google/gemma-4-26b-a4b-it' },
+      // The same describer on both plans: it is on the Workers AI free tier, fast and cheap (MODEL-015).
+      visual: { model: '@cf/mistralai/mistral-small-3.1-24b-instruct' },
       reasoning: { model: '@cf/qwen/qwen3.8-27b' },
       judge: { model: '@cf/google/gemma-4-26b-a4b-it' },
     });
@@ -338,6 +357,13 @@ describe('model I/O hardening', () => {
     expect(withPlanDefaults(own, 'paid')).toEqual({ ...own, linker: { ...PLAN_DEFAULTS.paid.linker, fallback: { provider: 'deepseek', model: 'deepseek-flash' } } });
     expect(withPlanDefaults(none, null)).toBe(none);
     expect(JSON.stringify(PLAN_DEFAULTS)).not.toMatch(/gpt-oss/i);
+    // MODEL-014: the vision limit is measured on the non-reasoning default (p95 205 → 320); a configured describer
+    // that reasons keeps the limit measured on one (p95 2,495 → 3,776), and so does a model the catalogue does not know.
+    const paid = withPlanDefaults(none, 'paid');
+    expect(resolveProfile(paid, 'visual', paid.visual!.model)).toMatchObject({ effort: 'none', maxOutputTokens: 320, temperature: 0.15 });
+    expect(resolveProfile(none, 'visual', '@cf/qwen/qwen3.8-27b').maxOutputTokens).toBe(3776);
+    expect(resolveProfile(none, 'visual', '@cf/google/gemma-4-26b-a4b-it').maxOutputTokens).toBe(320);
+    expect(resolveProfile(none, 'visual', 'some-undocumented-model').maxOutputTokens).toBe(3776);
     // Every default is documented and accepts what its call site needs.
     for (const plan of ['free', 'paid'] as const) expect(issuesOf(withPlanDefaults(none, plan))).toEqual([]);
   });
@@ -348,7 +374,11 @@ describe('model I/O hardening', () => {
     );
     const free = withPlanDefaults(configWith().models, 'free');
     expect(issuesOf(free)).toEqual([]);
-    expect(modelProfileWarnings(free).join()).toContain('advisory only');
+    // The free plan's judge (gemma) is of neither its classifier's family nor its describer's (mistral).
+    expect(modelProfileWarnings(free)).toEqual([]);
+    const gemmaDescriber = { ...free, visual: { provider: 'workers-ai' as const, model: '@cf/google/gemma-4-26b-a4b-it' } };
+    expect(issuesOf(gemmaDescriber)).toEqual([]);
+    expect(modelProfileWarnings(gemmaDescriber).join()).toContain('advisory only');
     expect(issuesOf({ judge: { provider: 'workers-ai', model: '@cf/thinkingmachines/inkling-2-small' } }).join()).toContain('has not been verified');
   });
 });

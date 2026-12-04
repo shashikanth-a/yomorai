@@ -6,6 +6,23 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- **Faster visual descriptions: new default describer on both plans.** Visual differences are now described by
+  `@cf/mistralai/mistral-small-3.1-24b-instruct` (Workers AI, free tier) instead of `@cf/qwen/qwen3.8-27b` (paid) and
+  `@cf/google/gemma-4-26b-a4b-it` (free). On 10 real visual differences it answered in 3.5 s at the median and 4.9 s at
+  the 95th percentile (Qwen: 14.9 s and 43.6 s), every answer valid, at $0.00084 a call (Qwen: $0.0027). Its output
+  limit is 320 tokens, measured from its replies; a configured describer that reasons (such as `qwen3.8-27b`) keeps
+  the 3,776-token limit measured on one. A repository that configured its own vision model keeps it.
+- **Sampling per model.** `models.profiles.<site>` accepts `topP` and `topK` besides `temperature`. A call site
+  without them now uses the model's recommended sampling from Yomorai's model catalogue, else temperature 0 as before:
+  Mistral Small 3.1 temperature 0.15 (its model card), Gemma 4 (the intent linker) temperature 1.0, top-p 0.95, top-k
+  64 (Google's guidance); GLM-5.3 and Qwen 3.8 stay at temperature 0, because their vendors' sampling was no better
+  on Yomorai's own calls (and GLM-5.3's was slower). `top_k` is sent only to models that accept it; setting it for
+  any other model is a configuration error. Sampling changes what a model proposes or describes, never how a
+  difference is classified: the rules still decide that. Each model call records the sampling it used.
+- The built-in price table (version `2026-12-04.1`) adds Mistral Small 3.1 at $0.351 / $0.555 per million input /
+  output tokens; its Workers AI prices now come from the model catalogue, so a model's shown and charged prices
+  cannot differ.
+
 ## [0.0.5]
 
 - A review that reused another review's production capture (production-baseline cache) lists that capture with its

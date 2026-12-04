@@ -1040,7 +1040,7 @@ describe('API contract: spend, settings and memory', () => {
     status: 'ok' as const,
     cached: false,
     costMicros: 770,
-    priceTableVersion: '2026-12-01.1',
+    priceTableVersion: '2026-12-04.1',
     profile: null,
     at: iso(w.clock.now()),
     ...over,
@@ -1064,7 +1064,7 @@ describe('API contract: spend, settings and memory', () => {
     expect(review.totals).toMatchObject({ totalMicros: 820, byCategory: { model: 770, browser: 50 }, byModel: { '@cf/qwen/qwen3.8-27b': 770 } });
     expect(review.modelCalls).toHaveLength(1);
     expect(review.notice).toBe(SPEND_NOTICE);
-    expect(review.priceTable).toEqual({ version: '2026-12-01.1', date: '2026-12-01' });
+    expect(review.priceTable).toEqual({ version: '2026-12-04.1', date: '2026-12-04' });
     const month = iso(w.clock.now()).slice(0, 7);
     const repo = SpendView.parse(await json(await w.call('reader-rae', 'GET', '/api/repos/acme/shop/spend?period=' + month)));
     expect(repo.byMonth).toEqual({ [month]: 820 });

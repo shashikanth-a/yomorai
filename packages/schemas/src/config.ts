@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Id, isOriginPattern, Origin, OriginEntry, originAllowed, originPatternHost, Permission, PROJECT_SCOPED_SUFFIXES, Severity, sharedPatternHost } from './common.ts';
 import { ScenarioStep, ViewportProfile, BUILTIN_VIEWPORTS } from './scenario.ts';
-import { DOCUMENTED_MODELS, effortsFor, modelFamily, structuredModesFor } from './models.ts';
+import { DOCUMENTED_MODELS, effortsFor, modelFamily, samplingParametersFor, structuredModesFor } from './models.ts';
 
 const Glob = z.string().min(1);
 
@@ -250,7 +250,12 @@ export const CallProfileConfig = z.strictObject({
     .regex(/^[a-z]+$/)
     .optional(),
   maxOutputTokens: z.number().int().min(64).max(32000).optional(),
+  /** Default: the model's recommended sampling (MODEL-017), else 0. */
   temperature: z.number().min(0).max(2).optional(),
+  /** MODEL-017: nucleus sampling, sent as `top_p`. Default: the model's recommendation, else not sent. */
+  topP: z.number().gt(0).max(1).optional(),
+  /** MODEL-017: sent as `top_k`, only to a model the catalogue records as accepting it. Default: the model's recommendation, else not sent. */
+  topK: z.number().int().min(1).max(100).optional(),
   timeoutMs: z.number().int().min(1000).max(600_000).optional(),
   /** Attempts after the first for invalid output (MODEL-003) and for an unavailable provider. */
   retries: z.number().int().min(0).max(3).optional(),
@@ -499,6 +504,13 @@ export function modelProfileIssues(models: ModelsInput): { path: (string | numbe
         path: ['models', 'profiles', site, 'effort'],
         message: `model "${target.model}" documents no reasoning effort "${profile.effort}" (accepted: ${effortsFor(target.model).join(', ')})`,
       });
+    }
+    for (const [field, parameter] of [
+      ['topP', 'top_p'],
+      ['topK', 'top_k'],
+    ] as const) {
+      if (profile[field] !== undefined && !samplingParametersFor(target.model).includes(parameter))
+        out.push({ path: ['models', 'profiles', site, field], message: `model "${target.model}" is not documented to accept ${parameter}` });
     }
     if (profile.structuredOutput !== undefined && !structuredModesFor(target.model).includes(profile.structuredOutput)) {
       out.push({ path: ['models', 'profiles', site, 'structuredOutput'], message: `model "${target.model}" documents no structured output "${profile.structuredOutput}"` });

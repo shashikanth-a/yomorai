@@ -108,7 +108,7 @@ describe('the CLI process', () => {
     expect([0, 1], r.stderr).toContain(r.code);
     expect(r.stdout).toMatch(/Cost \(review rev_[^)]*\): \$\d/);
     expect(r.stdout).toMatch(/by category: .*browser \$/);
-    expect(r.stdout).toContain('Price table 2026-12-01.1 (2026-12-01)');
+    expect(r.stdout).toContain('Price table 2026-12-04.1 (2026-12-04)');
     expect(r.stdout).toContain(SPEND_NOTICE);
     const id = /Review (rev_[A-Za-z0-9_-]+)/.exec(r.stdout)![1]!;
     const json = await cliProcess(['spend', id, '--json', '--data-dir', dataDir]);
