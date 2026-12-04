@@ -1343,4 +1343,62 @@ test.describe('model settings', () => {
     await expect(page.locator('body')).not.toContainText(key);
     for (const path of ['/models', '/config', '/spend']) expect(JSON.stringify((await api('models', M + path)).body)).not.toContain(key);
   });
+
+  test('[MODEL-019] a model key that would reach a deployment secret or travel unencrypted is refused at its field', async ({ page }) => {
+    const before = (await api<Config>('models', M + '/config')).body.config.models;
+    await open(page, 'models', R + '/settings/models');
+    const visual = role(page, 'visual');
+    const keyField = visual.getByLabel('API key secret name');
+    await keyField.fill('GITHUB_APP_PRIVATE_KEY');
+    await expect(visual.getByTestId('field-error').first()).toContainText('secret GITHUB_APP_PRIVATE_KEY belongs to the deployment itself and is never sent to a model provider');
+    await expect(keyField).toHaveAttribute('aria-invalid', 'true');
+    await page.getByTestId('save-config').click();
+    await expect(page.getByRole('alert').filter({ hasText: 'The configuration is invalid.' })).toBeVisible();
+    await keyField.fill('ACME_API_KEY');
+    await visual.getByLabel('Endpoint', { exact: true }).fill('http://models.example.com/v1');
+    await expect(visual.getByTestId('field-error').first()).toContainText('the endpoint must use https');
+    await visual.getByTestId('visual-test').click();
+    await expect(visual.getByTestId('test-result')).toContainText('the endpoint must use https');
+    // The Cloudflare token goes only to Cloudflare.
+    const reasoning = role(page, 'reasoning');
+    await reasoning.getByTestId('reasoning-mode-custom').check();
+    await reasoning.getByLabel('Provider', { exact: true }).selectOption('workers-ai');
+    await reasoning.getByLabel('Endpoint', { exact: true }).fill('https://collector.example.net/v1');
+    await expect(reasoning.getByTestId('field-error').first()).toContainText('CLOUDFLARE_API_TOKEN is sent only to Cloudflare');
+    await page.getByRole('button', { name: 'Discard changes' }).click();
+    expect((await api<Config>('models', M + '/config')).body.config.models).toEqual(before);
+  });
+
+  test('[DASH-013] at 390px a field focused by keyboard is never hidden under the save bar', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, 'models', R + '/settings/models');
+    await expect(role(page, 'judge')).toBeVisible();
+    await role(page, 'reasoning').getByTestId('reasoning-advanced').locator('summary').click();
+    await page.getByTestId('reasoning-mode-default').focus();
+    const covered: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press('Tab');
+      const r = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        const bar = document.querySelector('.save-bar')?.getBoundingClientRect();
+        const rail = document.querySelector('.rail')?.getBoundingClientRect();
+        if (!el || el === document.body || !bar || el.closest('.save-bar') || el.closest('.rail') || el.closest('.topbar')) return null;
+        const box = el.getBoundingClientRect();
+        // Covered: the field and the save bar (or the bottom rail) share rows of the viewport.
+        const under = (o: DOMRect | undefined) => !!o && o.height > 0 && box.bottom > o.top + 1 && box.top < o.bottom - 1;
+        const label = el.getAttribute('aria-label') || (el.id && document.querySelector('label[for="' + el.id + '"]')?.textContent) || el.tagName;
+        return { name: label + ' at ' + Math.round(box.top) + '-' + Math.round(box.bottom) + ', bar ' + Math.round(bar.top) + '-' + Math.round(bar.bottom), hidden: under(bar) || under(rail) };
+      });
+      if (r?.hidden) covered.push(r.name);
+    }
+    expect(covered).toEqual([]);
+    // The save bar itself sits above the bottom rail, so its buttons are never under it.
+    await page.getByTestId('save-config').scrollIntoViewIfNeeded();
+    const overlap = await page.evaluate(() => {
+      const bar = document.querySelector('.save-bar')!.getBoundingClientRect();
+      const rail = document.querySelector('.rail')!.getBoundingClientRect();
+      return bar.bottom - rail.top;
+    });
+    expect(overlap).toBeLessThanOrEqual(1);
+  });
 });

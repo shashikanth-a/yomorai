@@ -1,5 +1,5 @@
 import type { FinishReason, ModelCapabilities, ModelContent, ModelProvider, ModelRequest, ModelResponse, SecretStore } from '@yomorai/core';
-import { DOCUMENTED_MODELS, effortsFor, YomoraiError, type ModelRole, type RepoConfig } from '@yomorai/schemas';
+import { DOCUMENTED_MODELS, effortsFor, modelKeyIssue, modelKeyName, YomoraiError, type ModelRole, type RepoConfig } from '@yomorai/schemas';
 
 /**
  * Model adapters (MODEL-001, MODEL-002). All three supported providers speak
@@ -238,7 +238,10 @@ export async function providerForRole(
   role: Pick<ModelRole, 'provider' | 'model' | 'endpoint' | 'apiKeySecret'>,
   env: ProviderEnvironment & { gateway?: RepoConfig['models']['gateway'] },
 ): Promise<ModelProvider> {
-  const keyName = role.apiKeySecret ?? (role.provider === 'deepseek' ? 'DEEPSEEK_API_KEY' : role.provider === 'workers-ai' ? 'CLOUDFLARE_API_TOKEN' : 'MODEL_API_KEY');
+  // MODEL-019: checked again where the key is read, so a configuration that bypassed validation still cannot send it.
+  const refused = modelKeyIssue(role);
+  if (refused) throw new YomoraiError('invalid_config', 'models: ' + refused.message + '.');
+  const keyName = modelKeyName(role);
   const apiKey = await env.secrets.get(keyName);
   if (!apiKey) throw new YomoraiError('invalid_config', 'Secret ' + keyName + ' is not set; it is needed for the ' + role.provider + ' model "' + role.model + '".');
   let baseUrl = role.endpoint;

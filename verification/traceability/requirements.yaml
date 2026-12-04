@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 260
+count: 261
 critical: 88
 requirements:
   - id: AUDIT-001
@@ -3047,6 +3047,30 @@ requirements:
       - "8.3"
       - "8.4"
       - "10.1"
+  - id: MODEL-019
+    title: Model keys go only to model providers
+    capability: model-adapters
+    critical: false
+    statement: A model reference (each role, each fallback, the judge) SHALL NOT name a deployment secret that is not a model key as its `apiKeySecret`; SHALL NOT send `CLOUDFLARE_API_TOKEN` to any host but Cloudflare's API; and SHALL NOT use a plain-HTTP endpoint other than localhost or 127.0.0.1, or one carrying credentials. One rule SHALL be applied by configuration validation, where a provider reads its key, and by the model test, with a message naming the field to correct.
+    spec: openspec/changes/dashboard-model-settings/specs/model-adapters/spec.md
+    acceptance:
+      - A deployment secret as a model key
+      - The Cloudflare token to another host
+      - Plain HTTP
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-019]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-019]"
+    tasks:
+      - "1.5"
+      - "1.6"
+      - "3.3"
   - id: PERF-001
     title: Lighthouse measurement
     capability: performance-analysis

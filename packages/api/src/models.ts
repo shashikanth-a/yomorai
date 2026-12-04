@@ -20,6 +20,7 @@ import {
   effortsFor,
   MODEL_SETTING_ROLES,
   modelFamily,
+  modelKeyIssue,
   structuredModesFor,
   YomoraiError,
   type CatalogueModel,
@@ -182,31 +183,13 @@ export interface ModelCalls {
   settle(installationId: string, opId: string, actualUsd: number): Promise<void>;
 }
 
-/** Secrets of the deployment itself; a test never sends them to a model provider. */
-const DEPLOYMENT_SECRET = /^(GITHUB_|SESSION_|YOMORAI_|SELFTEST_|PERF_RUNNER_|LANGFUSE_|OTEL_|SENTRY_)/;
-const KEY_NAME = (ref: ModelRefView): string => ref.apiKeySecret ?? (ref.provider === 'deepseek' ? 'DEEPSEEK_API_KEY' : ref.provider === 'workers-ai' ? 'CLOUDFLARE_API_TOKEN' : 'MODEL_API_KEY');
-
 /**
- * DASH-014: refuse a test that would send a deployment secret somewhere it does not belong: a secret of the
- * deployment itself, the Cloudflare token to a host that is not Cloudflare's, or a key over plain HTTP to
- * anything but this machine. Returns the problem, or null.
+ * DASH-014, MODEL-019: refuse a test that would send a key where a review would not: the same rule configuration
+ * validation applies (`modelKeyIssue`), and an openai-compatible model needs its endpoint. Returns the problem, or null.
  */
-export function modelTestRefusal(ref: ModelRefView): string | null {
-  const key = KEY_NAME(ref);
-  if (DEPLOYMENT_SECRET.test(key)) return 'Secret ' + key + ' belongs to the deployment itself and is never sent to a model provider.';
-  if (ref.provider === 'openai-compatible' && !ref.endpoint) return 'An openai-compatible model needs an endpoint.';
-  if (!ref.endpoint) return null;
-  let url: URL;
-  try {
-    url = new URL(ref.endpoint);
-  } catch {
-    return 'The endpoint is not a URL.';
-  }
-  const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return 'The endpoint must use HTTPS.';
-  if (url.username || url.password) return 'The endpoint must not carry credentials.';
-  if (key === 'CLOUDFLARE_API_TOKEN' && !/(^|\.)cloudflare\.com$/.test(url.hostname)) return 'CLOUDFLARE_API_TOKEN is sent only to Cloudflare; name another secret for this endpoint.';
-  return null;
+export function modelTestRefusal(ref: ModelRefView): { field: 'apiKeySecret' | 'endpoint'; message: string } | null {
+  if (ref.provider === 'openai-compatible' && !ref.endpoint) return { field: 'endpoint', message: 'an openai-compatible model needs an endpoint' };
+  return modelKeyIssue(ref);
 }
 
 /** A 1 × 1 red PNG. */

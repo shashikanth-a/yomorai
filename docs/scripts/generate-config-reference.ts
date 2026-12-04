@@ -190,21 +190,22 @@ export const DESCRIPTIONS: Record<string, string> = {
     "One model role: `visual` describes visual differences from screenshots; `reasoning` infers intent and proposes classifications; `linker` proposes links from differences still unlinked after the deterministic steps to intent items, each with a verbatim quote that code verifies before the link counts (call site `intent_link`, at most one call per scenario, reserved against `budgets.perReviewUsd`). When `linker` is not configured: on a deployment with a plan (`YOMORAI_PLAN`), it is `@cf/google/gemma-4-26b-a4b-it` on Workers AI, also when `visual` or `reasoning` is configured; without a plan (local reviews), it is the `reasoning` model with its fallback, called with the linker's own profile and priced like any other model.",
   'models.<role>.provider': 'Which adapter talks to the model.',
   'models.<role>.model': "The provider's model identifier. There is no default: `yomorai doctor` checks that it exists.",
-  'models.<role>.endpoint': 'Base URL of the API. Required for `openai-compatible`; optional for the others.',
+  'models.<role>.endpoint':
+    'Base URL of the API. Required for `openai-compatible`; optional for the others. Must use `https` (plain `http` only to `localhost` or `127.0.0.1`) and carry no credentials; with `CLOUDFLARE_API_TOKEN` as the key, only `api.cloudflare.com` or `gateway.ai.cloudflare.com` (MODEL-019).',
   'models.<role>.apiKeySecret':
-    'Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`.',
+    'Name of the secret (or environment variable) that holds the API key. Never the key itself. Defaults by provider: `DEEPSEEK_API_KEY`, `CLOUDFLARE_API_TOKEN`, `MODEL_API_KEY`. May not name a deployment secret that is not a model key (`GITHUB_*`, `SESSION_SECRET`, `YOMORAI_*`, `SETUP_TOKEN`, `SELFTEST_TOKEN`, `LANGFUSE_*`, `OTEL_*`, `PERF_RUNNER_*`): a configuration that does is refused (MODEL-019).',
   'models.<role>.maxOutputTokens': "Upper limit of generated tokens per call of this role; a call profile's limit (`models.profiles`) takes precedence.",
   'models.<role>.fallback':
     "A model used only after this role's model is unavailable through all its attempts. Every finding, intent record and model I/O record it produces names it. For `linker`, a call neither model can answer is an evidence gap.",
   'models.<role>.fallback.provider': 'Which adapter talks to the fallback model.',
   'models.<role>.fallback.model': "The fallback model's identifier. It needs a price (`budgets.prices`) like any other.",
-  'models.<role>.fallback.endpoint': "Base URL of the fallback model's API.",
-  'models.<role>.fallback.apiKeySecret': "Name of the secret holding the fallback model's API key.",
+  'models.<role>.fallback.endpoint': "Base URL of the fallback model's API. Same rules as `models.<role>.endpoint`.",
+  'models.<role>.fallback.apiKeySecret': "Name of the secret holding the fallback model's API key. Same rules as `models.<role>.apiKeySecret`.",
   'models.judge': "The evaluation judge. Its model family must differ from the reasoning model's; when it shares the visual model's family its scores on visual descriptions are advisory.",
   'models.judge.provider': 'Which adapter talks to the judge.',
   'models.judge.model': "The judge's model identifier.",
-  'models.judge.endpoint': "Base URL of the judge's API.",
-  'models.judge.apiKeySecret': "Name of the secret holding the judge's API key.",
+  'models.judge.endpoint': "Base URL of the judge's API. Same rules as `models.<role>.endpoint`.",
+  'models.judge.apiKeySecret': "Name of the secret holding the judge's API key. Same rules as `models.<role>.apiKeySecret`.",
   'models.profiles':
     'How each call site calls its model: `intent`, `visual`, `classify`, `draft`, `judge`, `repair` (retries after invalid output), `fallback` and `intent_link` (the linker; default output limit 512 tokens). Anything left out uses the defaults, which favour speed.',
   'models.profiles.<name>': 'The settings of one call site.',

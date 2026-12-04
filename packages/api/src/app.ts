@@ -1203,7 +1203,7 @@ export function createApi(baseHost: ApiHost, options: ApiOptions = {}): Hono<Var
     const calls = baseHost.modelCalls;
     if (!calls) throw new HttpError(503, 'provider_unavailable', 'This deployment does not call models from the dashboard; use yomorai doctor.');
     const refusal = modelTestRefusal(request.model);
-    if (refusal) throw invalid(refusal, { issues: [{ path: 'model', message: refusal }] });
+    if (refusal) throw invalid('The model cannot be tested: ' + refusal.message + '.', { issues: [{ path: 'model.' + refusal.field, message: refusal.message }] });
     const minute = Math.floor(clock.now() / 60_000);
     const prefix = 'modeltest:' + a.repository + ':';
     let slot = false;
