@@ -144,7 +144,17 @@ export const ResourceEntry = z.strictObject({
   duration: z.number(),
   status: z.number().int().optional(),
 });
-export const ResourceTiming = z.strictObject({ entries: z.array(ResourceEntry) });
+/**
+ * CLASS-009: a style sheet or font from outside the environment's origins, by content. Two captures that loaded one
+ * URL with different content were served different versions of it (a font CDN that varies by region, say).
+ */
+export const ThirdPartyResource = z.strictObject({
+  url: z.string(),
+  kind: z.enum(['stylesheet', 'font']),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type ThirdPartyResource = z.infer<typeof ThirdPartyResource>;
+export const ResourceTiming = z.strictObject({ entries: z.array(ResourceEntry), thirdParty: z.array(ThirdPartyResource).max(50).optional() });
 export type ResourceTiming = z.infer<typeof ResourceTiming>;
 
 export const AxeViolation = z.strictObject({

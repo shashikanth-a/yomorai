@@ -194,7 +194,7 @@ The gate (`decide`) assigns exactly one, checking these rules in order:
 | Order | Condition | Classification |
 |---|---|---|
 | 1 | Evidence is not complete (missing, not comparable, or preview-only) | `inconclusive` |
-| 2 | The observation carries a recorded environmental cause (`masked_dynamic`, `data_only` or `self_variance`) | `environmental_difference` |
+| 2 | The observation carries a recorded environmental cause (`masked_dynamic`, `data_only`, `self_variance` or `third_party_resource`) | `environmental_difference` |
 | 3 | Production is known not to be the pull request's base commit, and the route is not one the change directly affects | `inconclusive` |
 | 4 | The model proposed `intended_change` citing an intent item that is accepted (see below) | `intended_change` |
 | 5 | A deterministic failure was observed (an interaction stopped working, a broken accessible name, a new runtime error, …) | `confirmed_regression` |

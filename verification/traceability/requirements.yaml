@@ -400,10 +400,11 @@ requirements:
     title: Event-driven readiness
     capability: browser-execution
     critical: false
-    statement: Readiness after navigation and after each step SHALL be detected from observable signals (a configured application signal or selector, otherwise network idle from request events) rather than fixed polling windows, SHALL NOT be awaited twice for one navigation, and SHALL fall back to a bounded quiet window (default 150 ms, maximum wait unchanged) only when no signal is observable. The signal used SHALL be recorded in the execution metadata.
+    statement: Readiness after navigation and after each step SHALL be detected from observable signals (an application signal or selector, else network idle from request events, then loaded web fonts and a layout that holds across frames, bounded) rather than fixed polling, awaited once per page, with a bounded quiet window (default 150 ms) only when no signal is observable. A page a step led to (a link, a form, a script) SHALL be awaited like a navigation. The signal used SHALL be recorded.
     spec: openspec/changes/review-speed-and-hardening/specs/browser-execution/spec.md
     acceptance:
       - Application signals readiness
+      - A link that leaves through a transition
       - Chatty page
     methods:
       - acceptance
@@ -417,6 +418,7 @@ requirements:
         ref: "[BROWSER-010]"
     tasks:
       - "2.2"
+      - "10.1"
   - id: BROWSER-011
     title: Browser session resilience
     capability: browser-execution
@@ -647,6 +649,7 @@ requirements:
     tasks:
       - "8.1"
       - "8.2"
+      - "10.2"
   - id: CLI-001
     title: Command set
     capability: cli
@@ -1501,10 +1504,11 @@ requirements:
     title: Environmental differences need a recorded cause
     capability: finding-classification
     critical: false
-    statement: "A difference SHALL be `environmental_difference` only when a deterministic cause is recorded: `masked_dynamic` (masked dynamic region), `data_only` (text differs under identical structure) or `self_variance` (also differs between two runs of one environment). A production deployment that does not match the PR base is not such a cause; it limits affected findings to `inconclusive` (DEPLOY-004)."
+    statement: "A difference SHALL be `environmental_difference` only when a deterministic cause is recorded: `masked_dynamic` (masked dynamic region), `data_only` (text differs under identical structure), `self_variance` (also differs between two runs of one environment) or `third_party_resource` (unexplained pixels where both environments loaded one third-party style sheet or font URL with different content). A production that does not match the PR base is no such cause (DEPLOY-004)."
     spec: openspec/changes/yomorai-v0-0-1/specs/finding-classification/spec.md
     acceptance:
       - Different seeded user name
+      - Font provider serves two versions
       - Model suggests environmental without cause
     methods:
       - acceptance
@@ -1521,6 +1525,7 @@ requirements:
         where: verification/model-based/
         ref: "[CLASS-009]"
     tasks:
+      - "10.2"
       - "14.1"
   - id: CLASS-010
     title: Same-environment noise baseline
@@ -1537,6 +1542,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[CLASS-010]"
     tasks:
+      - "10.2"
       - "13.1"
       - "14.1"
   - id: CLASS-011
