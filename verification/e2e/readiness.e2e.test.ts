@@ -2,13 +2,14 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SequentialIds, type BrowserProvider } from '@yomorai/core';
-import { persistExecution } from '@yomorai/browser';
+import { pageCall, persistExecution, settleRender } from '@yomorai/browser';
 import { createRedactor } from '@yomorai/security';
 import { MemoryBlobStore } from '@yomorai/storage';
 import type { EvidenceItem } from '@yomorai/schemas';
 import { pageOf } from '@yomorai/analysis-dom';
 import { thirdPartyDiffers } from '@yomorai/analysis-visual';
 import { localChromiumProvider } from '../../packages/adapters-node/src/browser.ts';
+import { chromium, type Browser } from 'playwright';
 import { analysis, request, scenario, serveVariant, type SampleServer } from './sample.ts';
 
 /**
@@ -27,8 +28,18 @@ const PAGES: Record<string, string> = {
   </script>`,
   // Never stops talking to the server.
   '/chatty': `<h1>chatty</h1><script>setInterval(() => fetch('/hold?ms=60'), 40);</script>`,
-  // Styled by a font provider on another origin (CDN_PAGE below), as a page using a hosted font service is.
+  // Styled by a font provider on another site (CDN_PAGE below), as a page using a hosted font service is.
   '/hosted-font': `<link rel="stylesheet" href="{CDN}/css2?family=Display&key=k-123"><h1>hosted font</h1>`,
+  // Styled from the shop's own CDN, a host of the same site that is not among the environment's origins.
+  '/own-cdn': `<link rel="stylesheet" href="{OWN_CDN}/css2?family=Display"><h1>own CDN</h1>`,
+  // Readiness reads the application's flag; the page counts the reads. A click rewrites the history entry's state
+  // and hash, as a router that records UI state does, or (`?page=2`) moves to another page of results.
+  '/replace': `<h1>replace</h1><button id="same">Remember</button><button id="next">Next page</button><p id="reads">0</p><script>
+    let reads = 0;
+    Object.defineProperty(window, '__APP_READY__', { configurable: true, get() { document.getElementById('reads').textContent = String(++reads); return true; } });
+    document.getElementById('same').addEventListener('click', () => { history.replaceState({ at: Date.now() }, '', location.href); history.replaceState(null, '', '#remembered'); });
+    document.getElementById('next').addEventListener('click', () => history.pushState(null, '', '?page=2'));
+  </script>`,
 };
 
 let server: Server;
@@ -44,14 +55,20 @@ beforeAll(async () => {
     if (url.pathname === '/hold') return void setTimeout(() => res.writeHead(200, { 'content-type': 'text/plain' }).end('ok'), Number(url.searchParams.get('ms') ?? 0));
     const page = PAGES[url.pathname];
     if (!page) return void res.writeHead(404).end();
-    res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>t</title><body>' + page.replace('{CDN}', cdnUrl) + '</body>');
+    res
+      .writeHead(200, { 'content-type': 'text/html' })
+      .end('<!doctype html><title>t</title><body>' + page.replace('{CDN}', cdnUrl).replace('{OWN_CDN}', 'http://cdn.shop.localhost:' + new URL(cdnUrl).port) + '</body>');
   });
-  cdn = createServer((_req, res) => {
+  cdn = createServer((req, res) => {
+    if (!req.url?.startsWith('/css2')) return void res.writeHead(404).end();
     const version = ++cdnServed;
-    res.writeHead(200, { 'content-type': 'text/css', 'access-control-allow-origin': '*' }).end('/* v' + version + ' */ h1 { letter-spacing: ' + version / 100 + 'px; }');
+    res
+      .writeHead(200, { 'content-type': 'text/css', 'access-control-allow-origin': '*' })
+      .end('/* v' + version + ' */ @font-face { font-family: "Display"; src: local("Arial"); font-weight: ' + (300 + version) + '; }');
   });
   await new Promise<void>((resolve) => cdn.listen(0, '127.0.0.1', resolve));
-  cdnUrl = 'http://127.0.0.1:' + (cdn.address() as AddressInfo).port;
+  // Another site than the pages' (127.0.0.1): `localhost` is its own registrable name.
+  cdnUrl = 'http://localhost:' + (cdn.address() as AddressInfo).port;
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   site = { url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port } as SampleServer;
   browser = localChromiumProvider();
@@ -110,13 +127,90 @@ describe('third-party style sheets', () => {
     const first = await hosted.execute(visit('/hosted-font'));
     const second = await hosted.execute(visit('/hosted-font'));
     const [a, b] = [first.resources.thirdParty ?? [], second.resources.thirdParty ?? []];
-    expect(a.map((r) => [r.url, r.kind])).toEqual([[cdnUrl + '/css2?family=Display&key=k-123', 'stylesheet']]);
+    // A style sheet of font faces only, recorded with the family it serves.
+    expect(a.map((r) => [r.url, r.kind, r.families])).toEqual([[cdnUrl + '/css2?family=Display&key=k-123', 'stylesheet', ['display']]]);
     expect(b[0]!.sha256).not.toBe(a[0]!.sha256);
     // Named by host and path only: the query can carry a key.
-    expect(thirdPartyDiffers(a, b)).toEqual([new URL(cdnUrl).host + '/css2']);
+    expect(thirdPartyDiffers(a, b)).toEqual([{ resource: new URL(cdnUrl).host + '/css2', kind: 'stylesheet', families: ['display'] }]);
     // The page's own origin is not third party, and one version served twice is no difference.
     expect(thirdPartyDiffers(a, a)).toEqual([]);
     expect((await browser.execute(visit('/idle'))).resources.thirdParty).toBeUndefined();
+  });
+
+  it("[CLASS-009] a file from the shop's own site is never third party, even from a host not among its origins", async () => {
+    const shop = { url: 'http://shop.localhost:' + new URL(site.url).port } as SampleServer;
+    const before = cdnServed;
+    const r = await hosted.execute(request(shop, 'preview', scenario('own-cdn', '/own-cdn', [])));
+    expect(r.steps.completed).toBe(true);
+    // The style sheet was loaded, from cdn.shop.localhost, and not recorded: it is the shop's to change.
+    expect(cdnServed).toBeGreaterThan(before);
+    expect(r.resources.thirdParty).toBeUndefined();
+    expect(r.resources.thirdPartyDropped).toBeUndefined();
+  });
+});
+
+describe('motion and history that do not hold a capture back', () => {
+  let chromiumBrowser: Browser;
+  beforeAll(async () => {
+    chromiumBrowser = await chromium.launch();
+  });
+  afterAll(async () => {
+    await chromiumBrowser?.close();
+  });
+  const settle = async (html: string, maxMs: number) => {
+    const page = await chromiumBrowser.newPage();
+    try {
+      await page.setContent('<!doctype html><body style="margin:0">' + html + '</body>');
+      return (await page.evaluate(pageCall(settleRender, maxMs))) as Awaited<ReturnType<typeof settleRender>>;
+    } finally {
+      await page.close();
+    }
+  };
+
+  it('[BROWSER-010] a spinner driven by script forever is seen to cycle and settles well before the bound', async () => {
+    const spinner = `<h1>Loading reviews</h1><div id="s" style="width:40px;height:40px;background:#333"></div><script>
+      const s = document.getElementById('s');
+      const turn = (t) => { s.style.transform = 'rotate(' + ((t * 0.36) % 360) + 'deg)'; requestAnimationFrame(turn); };
+      requestAnimationFrame(turn);
+    </script>`;
+    expect(await settle(spinner, 5000)).toBe('perpetual');
+  });
+
+  it('[BROWSER-010] an infinite Web Animation is left out of the layout, which then holds', async () => {
+    const pulse = `<h1>Sale</h1><div id="p" style="width:40px;height:40px;background:#c00"></div><script>
+      document.getElementById('p').animate([{ transform: 'translateX(0)' }, { transform: 'translateX(200px)' }], { duration: 900, iterations: Infinity });
+    </script>`;
+    expect(await settle(pulse, 5000)).toBe('held');
+  });
+
+  it('[BROWSER-010] a finite scripted entrance is still awaited to its end', async () => {
+    const entrance = `<div id="e" style="width:40px;height:40px;background:#2f5d50"></div><script>
+      const e = document.getElementById('e'); const start = performance.now();
+      const step = (t) => { const p = Math.min(1, (t - start) / 500); e.style.marginLeft = Math.round(240 * p) + 'px'; if (p < 1) requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+    </script>`;
+    const page = await chromiumBrowser.newPage();
+    try {
+      await page.setContent('<!doctype html><body style="margin:0">' + entrance + '</body>');
+      expect(await page.evaluate(pageCall(settleRender, 5000))).toBe('held');
+      expect(await page.evaluate(() => document.getElementById('e')!.style.marginLeft)).toBe('240px');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('[BROWSER-010] a history entry rewritten in place (state or hash) is the same page: readiness is not awaited again', async () => {
+    const readsAfter = async (steps: Parameters<typeof scenario>[2]) => {
+      const r = await browser.execute(visit('/replace', {}, { scenario: scenario('replace', '/replace', steps) }));
+      expect(r.steps.completed).toBe(true);
+      return Number(r.checkpoints.at(-1)!.dom!.nodes.find((n) => n.attrs.id === 'reads')!.text);
+    };
+    const click = (name: string) => ({ action: 'click' as const, target: { role: 'button', name, exact: true } });
+    const loaded = await readsAfter([]);
+    expect(loaded).toBeGreaterThan(0);
+    expect(await readsAfter([click('Remember'), click('Remember'), click('Remember')])).toBe(loaded);
+    // A step that moves to another URL (another query) shows another page, which is awaited before its capture.
+    expect(await readsAfter([click('Next page')])).toBeGreaterThan(loaded);
   });
 });
 

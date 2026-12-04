@@ -15,7 +15,7 @@ import {
 import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes, pageOf, placeObservation } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
-import { collectMasks, compareVisual, compareVisualWith, thirdPartyDiffers, type CompareVisualInput } from '@yomorai/analysis-visual';
+import { collectMasks, compareVisual, compareVisualWith, thirdPartyDiffers, type CompareVisualInput, type ThirdPartyDifference } from '@yomorai/analysis-visual';
 import { createEvidenceSink, persistExecution } from '@yomorai/browser';
 import {
   affectsVerdict,
@@ -998,6 +998,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     ignored: { key: string; message: string; rule: string; count: number }[];
     masked: ReviewReport['maskedRegions'];
     diffMasks: Record<string, string>;
+    /** CLASS-009: what the evidence says about third-party files, for the report's notes. */
+    notes?: string[];
   }
   const comparisons = new Map<string, Promise<ScenarioComparison>>();
   function compared(run: ScenarioRuns, d: DeploymentsResult): Promise<ScenarioComparison> {
@@ -1047,6 +1049,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     const timing = (ref: RunRef) => () => jsonOf(ref.index[final(ref) + ':resource_timing'], (v) => ResourceTiming.parse(v)).catch(() => null);
     const [prodTiming, prevTiming] = production && common.length && wants('visual') ? await readAll([timing(production), timing(preview)]) : [null, null];
     const vendor = thirdPartyDiffers(prodTiming?.thirdParty ?? [], prevTiming?.thirdParty ?? []);
+    const notes = thirdPartyNotes(vendor, { production: prodTiming, preview: prevTiming });
     for (const cp of common) {
       const id = (kind: string) => prefix + '-' + cp + '-' + kind;
       // Everything this checkpoint's analyses read, read at once.
@@ -1216,7 +1219,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         observations[i] = { ...o, severityHint: 'info', deterministicFailure: false, summary: 'After the failed interaction: ' + o.summary, facts: { ...o.facts, consequenceOf: failure.kind } };
       }
     }
-    return { observations, gaps, ignored: [...ignored.values()], masked, diffMasks };
+    return { observations, gaps, ignored: [...ignored.values()], masked, diffMasks, ...(notes.length ? { notes } : {}) };
   }
 
   /**
@@ -1713,6 +1716,8 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
     findings: Finding[];
     unassessed: number;
     notes: (string | null)[];
+    /** CLASS-009: notes on the evidence that do not make the review partial. */
+    evidenceNotes?: string[];
     testCandidates: number;
     /** CLASS-020: every link a model proposed, with whether code verified it. */
     linkProposals?: IntentLinkProposalRecord[];
@@ -1747,6 +1752,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           (limited.size ? 'Limited to the load scenario: ' + [...limited].map(([route, why]) => route + ' (' + why + ')').join('; ') + '.' : 'No route was limited.'),
       );
     }
+    out.push(...(r.evidenceNotes ?? []));
     if (vision && vision !== 'pending' && vision.note) out.push(vision.note);
     return out;
   }
@@ -2291,6 +2297,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       ignored: ReviewReport['ignoredRuntimeEvents'];
       masked: ReviewReport['maskedRegions'];
       diffMasks: Record<string, string>;
+      notes?: string[];
     }>(host, reviewId, 'compare', async () => {
       const results = await together(Promise.all(runs.map((run) => compared(run, d))));
       const observations = results.flatMap((r) => r.observations);
@@ -2306,6 +2313,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
         ignored: [...ignored.values()],
         masked: dedupeMasked(results.flatMap((r) => r.masked)),
         diffMasks: Object.assign({}, ...results.map((r) => r.diffMasks)) as Record<string, string>,
+        notes: [...new Set(results.flatMap((r) => r.notes ?? []))],
       };
     });
     if (s6.status !== 'succeeded') return finish(s6);
@@ -2437,6 +2445,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
       gaps: [...s6.value.gaps, ...(s9.value.gaps ?? [])],
       ignored: s6.value.ignored,
       masked: s6.value.masked,
+      evidenceNotes: s6.value.notes ?? [],
       findings,
       unassessed: s9.value.unassessed,
       linkProposals: s9.value.linkProposals ?? [],
@@ -2580,6 +2589,25 @@ function dedupeGaps(gaps: EvidenceGap[]): EvidenceGap[] {
     const k = [g.kind, g.environment, g.scenarioId, g.checkpoint].join('|');
     return seen.has(k) ? false : Boolean(seen.add(k));
   });
+}
+
+/**
+ * CLASS-009: what the report says about third-party files: each served in two versions, and what it may account
+ * for (text in the fonts it serves, or nothing), and those an environment could not record by content.
+ */
+function thirdPartyNotes(vendor: readonly ThirdPartyDifference[], timing: Record<'production' | 'preview', ResourceTiming | null>): string[] {
+  const out = vendor.map((v) =>
+    v.families.length
+      ? `Production and preview were served different versions of ${v.resource}, a third-party file serving the font ${v.families.join(', ')}; pixel differences on text set in it, and nothing else, are put down to it (cause third_party_resource).`
+      : `Production and preview were served different versions of ${v.resource}, a third-party ${v.kind === 'font' ? 'font no recorded font style sheet names' : 'style sheet that is not font faces only'}; no difference is put down to it.`,
+  );
+  for (const env of ['production', 'preview'] as const) {
+    const d = timing[env]?.thirdPartyDropped;
+    if (!d || d.unreadable + d.overLimit === 0) continue;
+    const parts = [d.unreadable ? d.unreadable + ' could not be read' : '', d.overLimit ? d.overLimit + ' were past the first 50 by URL' : ''].filter(Boolean);
+    out.push(`${d.unreadable + d.overLimit} third-party style sheet(s) or font(s) in ${env} were not recorded by content (${parts.join(', ')}); no difference is put down to them.`);
+  }
+  return out;
 }
 
 function dedupeMasked(masked: ReviewReport['maskedRegions']): ReviewReport['maskedRegions'] {

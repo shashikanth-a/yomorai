@@ -301,9 +301,12 @@ export function collectResources(): { url: string; type: string; transferSize: n
 /**
  * BROWSER-010: waits (at most `maxMs`) for the document's web fonts, then for a layout that holds for two
  * consecutive animation frames: the boxes of the page's elements, its size and its element count. A scripted
- * entrance or a late insertion moves them; a page that keeps moving is captured when the time is up.
+ * entrance or a late insertion moves them. Motion that never ends does not hold the capture to the bound:
+ * elements an infinite animation (Web Animations, or CSS) runs on are left out of the layout, and a page whose
+ * layout returns to a state it already passed through since it last grew or shrank is cycling (a spinner, a pulse
+ * driven by script) and is settled. A page that keeps moving otherwise is captured when the time is up.
  */
-export async function settleRender(maxMs: number): Promise<boolean> {
+export async function settleRender(maxMs: number): Promise<'held' | 'perpetual' | 'timeout'> {
   const deadline = performance.now() + maxMs;
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
   // A frame, or 50 ms where frames are not produced (a page in the background).
@@ -317,27 +320,50 @@ export async function settleRender(maxMs: number): Promise<boolean> {
   } catch {
     // A document without a font set is ready as far as fonts go.
   }
-  const signature = (): string => {
+  /** Elements an infinite animation runs on: their boxes never hold, and nothing else depends on them settling. */
+  const endless = (): Element[] => {
+    const out: Element[] = [];
+    try {
+      for (const a of document.getAnimations ? document.getAnimations() : []) {
+        const effect = a.effect as KeyframeEffect | null;
+        if (a.playState === 'running' && effect?.target && effect.getComputedTiming().iterations === Infinity) out.push(effect.target);
+      }
+    } catch {
+      // No animation list: every element counts.
+    }
+    return out;
+  };
+  const signature = (): { layout: string; shape: string } => {
     const root = document.documentElement;
+    const skip = endless();
     const all = document.body ? document.body.getElementsByTagName('*') : [];
     let h = (root.scrollWidth * 31 + root.scrollHeight) | 0;
     for (let i = 0; i < Math.min(all.length, 3000); i++) {
-      const r = all[i]!.getBoundingClientRect();
+      const el = all[i]!;
+      if (skip.length && skip.some((s) => s === el || s.contains(el))) continue;
+      const r = el.getBoundingClientRect();
       h = (h * 31 + Math.round(r.x) * 7 + Math.round(r.y) * 13 + Math.round(r.width) * 17 + Math.round(r.height)) | 0;
     }
-    return h + ':' + all.length;
+    return { layout: h + ':' + all.length, shape: root.scrollWidth + 'x' + root.scrollHeight + ':' + all.length };
   };
   let last = signature();
+  /** Layouts passed through since the page last changed size or element count. */
+  let seen = new Set<string>([last.layout]);
   let held = 0;
   while (performance.now() < deadline) {
     await frame();
     const next = signature();
-    if (next !== last) {
-      last = next;
-      held = 0;
-    } else if (++held >= 2) return true;
+    if (next.layout === last.layout) {
+      if (++held >= 2) return 'held';
+      continue;
+    }
+    held = 0;
+    if (next.shape !== last.shape) seen = new Set();
+    else if (seen.has(next.layout) && seen.size >= 3) return 'perpetual';
+    seen.add(next.layout);
+    last = next;
   }
-  return false;
+  return 'timeout';
 }
 
 /** Signs that a login needs a human (AUTH-003). Detection only; nothing is solved or bypassed. */
