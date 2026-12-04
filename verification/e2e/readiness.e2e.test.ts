@@ -176,6 +176,27 @@ describe('motion and history that do not hold a capture back', () => {
     expect(await settle(spinner, 5000)).toBe('perpetual');
   });
 
+  it('[BROWSER-010] on a busy page whose frames come late, a moving element is not taken as held before it stops', async () => {
+    // Frames arrive 120 ms apart, later than the 50 ms timer: samples between frames must not count as a held layout.
+    const page = await chromiumBrowser.newPage();
+    try {
+      await page.setContent(`<!doctype html><body style="margin:0"><div id="m" style="position:absolute;left:0;width:40px;height:40px;background:#333"></div><script>
+        const raf = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = (cb) => setTimeout(() => raf(cb), 120);
+        const m = document.getElementById('m');
+        const t0 = performance.now();
+        const step = () => { const x = Math.min(300, (performance.now() - t0) * 0.5); m.style.left = x + 'px'; if (x < 300) requestAnimationFrame(step); };
+        requestAnimationFrame(step);
+      </script></body>`);
+      const status = await page.evaluate(pageCall(settleRender, 5000));
+      const left = await page.evaluate(() => document.getElementById('m')!.style.left);
+      expect(status).toBe('held');
+      expect(left).toBe('300px');
+    } finally {
+      await page.close();
+    }
+  });
+
   it('[BROWSER-010] an infinite Web Animation is left out of the layout, which then holds', async () => {
     const pulse = `<h1>Sale</h1><div id="p" style="width:40px;height:40px;background:#c00"></div><script>
       document.getElementById('p').animate([{ transform: 'translateX(0)' }, { transform: 'translateX(200px)' }], { duration: 900, iterations: Infinity });

@@ -6,6 +6,9 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- A page counts as settled only when its layout held across frames it actually painted. On a busy machine the 50 ms
+  fallback timer could fire twice before the next frame, so a moving element was taken as settled and captured mid-move.
+  A page that paints no frames at all (in the background) is still sampled by the timer (BROWSER-010).
 - The classification gate accepts a model's intent reference only for a difference the cited item covers: the element
   is within the components the author or the diff gave the item (any element for a design-token or global-style item;
   aliases such as `btn` and `nav`, BEM blocks and CSS-modules names count, Tailwind utilities do not), and for a colour,
