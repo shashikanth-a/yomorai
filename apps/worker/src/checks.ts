@@ -266,7 +266,8 @@ export async function publishConfigCheck(github: GitHubPort, input: { repository
     externalId: CONFIG_CHECK_ID,
     status: 'completed',
     conclusion: 'failure',
-    title: 'Configuration cannot verify the preview',
+    // DEPLOY-008's preview issues keep their title; others (MODEL-015 profiles, MODEL-019 keys) get a general one.
+    title: input.issues.every((i) => i.path.startsWith('environments.')) ? 'Configuration cannot verify the preview' : 'Configuration cannot run on this deployment',
     summary:
       'Yomorai did not start a review of this commit: the configuration on the default branch cannot be run by this deployment.\n\n' +
       lines.join('\n') +

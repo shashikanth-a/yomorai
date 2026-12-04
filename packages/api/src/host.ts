@@ -11,6 +11,7 @@ import type {
   ReviewDetail,
   ReviewEvent,
   StartReviewRequest,
+  DeploymentKeyPolicy,
   StartReviewResponse,
   TestExportRequest,
   TestExportResponse,
@@ -142,6 +143,11 @@ export interface ApiHost {
    * (`YOMORAI_PLAN`); absent or null where no plan applies (local reviews).
    */
   modelPlan?(): 'free' | 'paid' | null;
+  /**
+   * MODEL-019: where this deployment's model keys may go (`deploymentKeyPolicy` of its variables), applied when a
+   * configuration is validated or saved. Absent or null on a local run, whose keys are the user's own.
+   */
+  modelKeyPolicy?(): DeploymentKeyPolicy | null;
   /** DASH-014: calls a model with this deployment's own keys and ledger, for the dashboard's model test. Absent: no tests. */
   modelCalls?: ModelCalls;
   /** Details of a pending human login (AUTH-002). */

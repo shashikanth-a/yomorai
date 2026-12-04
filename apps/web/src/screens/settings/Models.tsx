@@ -1,8 +1,8 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import type { CatalogueModel, EffectiveModelRole, ModelSettingRole, ModelSettingsResponse, ModelTestResponse, ResolvedProfileView } from '@yomorai/schemas/light';
-import { isApiFailure, repoPath, sendJson } from '../../api/client.ts';
-import { useModelSettings } from '../../api/queries.ts';
+import type { CatalogueModel, EffectiveModelRole, ModelSettingRole, ModelSettingsResponse, ResolvedProfileView } from '@yomorai/schemas/light';
+import { isApiFailure } from '../../api/client.ts';
+import { testModel, useModelSettings } from '../../api/queries.ts';
 import { ErrorPanel, SkeletonRows } from '../../components/ui.tsx';
 import { NumberField, SelectField, TextField, errorsAt, useForm } from './fields.tsx';
 
@@ -484,7 +484,7 @@ function TestButton({ role, s, repository, target }: { role: ModelSettingRole; s
         ...(target!.apiKeySecret ? { apiKeySecret: target!.apiKeySecret } : {}),
       };
       const price = prices?.models[model.model];
-      return sendJson<ModelTestResponse>('POST', repoPath(repository) + '/models/test', { role, model, ...(price ? { price } : {}) });
+      return testModel(repository, { role, model, ...(price ? { price } : {}) });
     },
   });
   const ready = Boolean(target?.model);

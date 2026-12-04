@@ -1,6 +1,7 @@
 import { reviewEvents, ReviewEventHub, startReviewResponse, type ApiHost, type CoordinatorFacade, type Identity, type ModelCalls, type ScopeUsage } from '@yomorai/api';
 import { iso, randomIds, type BlobStore, type Clock, type GitHubPort, type MetadataStore, type PullRequestSnapshot } from '@yomorai/core';
 import {
+  deploymentKeyPolicy,
   hostedConfigIssues,
   YomoraiError,
   permissionAtLeast,
@@ -266,6 +267,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
     hosted: true,
     // MODEL-015, DASH-013: the plan whose defaults apply to a repository that configures no models.
     modelPlan: () => planOf(p.settings),
+    modelKeyPolicy: () => deploymentKeyPolicy(p.settings),
     ...(p.modelCalls ? { modelCalls: p.modelCalls } : {}),
     store,
     blobs: p.blobs,
@@ -426,6 +428,7 @@ export function createWorkerHost(p: WorkerHostParts): ApiHost {
           logger: p.logger,
           dashboardUrl: p.dashboardUrl,
           plan: planOf(p.settings),
+          keyPolicy: deploymentKeyPolicy(p.settings),
           suggestions,
           agent: p.agent,
           startPrecapture: async (input) => {

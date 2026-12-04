@@ -558,4 +558,27 @@ describe('a configuration the deployment cannot run', () => {
     expect(blind.github.checkRuns.filter((c) => c.headSha === sha(2) && c.conclusion === 'failure')).toHaveLength(1);
     expect(await blind.core.listReviews()).toEqual([]);
   });
+
+  it('[MODEL-019] a configuration that sends a model key where the deployment does not allow gets a failing check naming the field and the fix', async () => {
+    const models = CONFIG + 'models:\n  reasoning: { provider: openai-compatible, model: acme/reasoner, endpoint: "https://models.example.com/v1" }\n';
+    const refused = await world(SECRET, models);
+    refused.ctx.keyPolicy = { cloudflareAccountId: null, endpoints: [], keyNames: [] };
+    refused.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), updatedAtMs: updated + 500 });
+    const opened = await refused.signed('pull_request', prBody('opened', 1), 'delivery-keys-1');
+    expect(opened.body).toMatchObject({ ok: true, outcome: 'invalid_config', reason: 'models.reasoning.endpoint' });
+    const check = refused.github.checkRuns.find((c) => c.headSha === sha(1))!;
+    expect(check).toMatchObject({ status: 'completed', conclusion: 'failure' });
+    expect(check.summary).toContain('models.reasoning.endpoint');
+    expect(check.title).toBe('Configuration cannot run on this deployment');
+    expect(check.summary.replace(/\\/g, '')).toContain('add it to the deployment variable MODEL_ENDPOINTS');
+    expect(refused.workflows).toEqual([]);
+
+    // Once the operator lists the endpoint, the same configuration is accepted.
+    const allowed = await world(SECRET, models);
+    allowed.ctx.keyPolicy = { cloudflareAccountId: null, endpoints: ['https://models.example.com/v1'], keyNames: [] };
+    allowed.github.setPullRequest({ repository: REPO, number: 7, headSha: sha(1), baseSha: sha(0), updatedAtMs: updated + 1500 });
+    const ok = await allowed.signed('pull_request', prBody('opened', 1), 'delivery-keys-2');
+    expect(ok.body).not.toMatchObject({ outcome: 'invalid_config' });
+    expect(allowed.github.checkRuns.filter((c) => c.conclusion === 'failure')).toEqual([]);
+  });
 });

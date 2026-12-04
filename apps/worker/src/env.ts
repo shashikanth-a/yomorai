@@ -23,6 +23,10 @@ export interface Env {
   DASHBOARD_URL?: string;
   CORS_ORIGINS?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
+  /** MODEL-019: endpoints (URL prefixes, comma-separated) a model key other than the Cloudflare and DeepSeek ones may be sent to. */
+  MODEL_ENDPOINTS?: string;
+  /** MODEL-019: names of secrets beyond the defaults that hold model keys (comma-separated); no other name resolves as a key. */
+  MODEL_KEY_NAMES?: string;
   PERF_RUNNER_URL?: string;
   LANGFUSE_BASE_URL?: string;
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?: string;

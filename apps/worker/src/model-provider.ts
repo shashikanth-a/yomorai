@@ -1,8 +1,8 @@
 import { providerForRole } from '@yomorai/ai';
-import { envSecretStore, workersAiProvider, type WorkersAiBindingLike } from '@yomorai/adapters-cloudflare';
+import { envSecretStore, modelKeyStore, workersAiProvider, type WorkersAiBindingLike } from '@yomorai/adapters-cloudflare';
 import type { ModelCalls } from '@yomorai/api';
 import type { ModelProvider, SecretStore } from '@yomorai/core';
-import { modelKeyIssue, modelKeyName, YomoraiError, type ModelRole, type RepoConfig } from '@yomorai/schemas';
+import { deploymentKeyPolicy, modelKeyIssue, modelKeyName, modelKeyNames, YomoraiError, type DeploymentKeyPolicy, type ModelRole, type RepoConfig } from '@yomorai/schemas';
 
 /** What the deployment needs to build a model provider: its secrets, its account and its Workers AI binding. */
 export interface DeploymentModelEnv {
@@ -12,23 +12,38 @@ export interface DeploymentModelEnv {
   cloudflareAccountId?: string | undefined;
   /** The Worker's `AI` binding, used for a Workers AI model when no API token is set. */
   ai?: WorkersAiBindingLike | null | undefined;
+  /**
+   * MODEL-019: where the deployment's model keys may go (`deploymentKeyPolicy` of its variables). Default: only the
+   * default key names, to their providers' default endpoints and this account.
+   */
+  policy?: DeploymentKeyPolicy | undefined;
+}
+
+/** MODEL-019: the policy a deployment applies: its own, else the strictest (no extra key names or endpoints). */
+const policyOf = (env: Pick<DeploymentModelEnv, 'policy' | 'cloudflareAccountId'>): DeploymentKeyPolicy =>
+  env.policy ?? { cloudflareAccountId: env.cloudflareAccountId ?? null, endpoints: [], keyNames: [] };
+
+/** MODEL-019: what the deployment's policy refuses about this reference, or null; the same check a provider build makes. */
+export function deploymentKeyIssue(role: Ref, env: Pick<DeploymentModelEnv, 'policy' | 'cloudflareAccountId'>, gateway?: RepoConfig['models']['gateway']) {
+  return modelKeyIssue(role, { policy: policyOf(env), gatewayId: gateway?.id ?? null });
 }
 
 type Ref = Pick<ModelRole, 'provider' | 'model' | 'endpoint' | 'apiKeySecret'>;
 
 /**
  * MODEL-001, DASH-014: the one way a deployment builds a model provider, for a review and for the dashboard's model
- * test alike. A key MODEL-019 refuses is refused here, before anything else. Otherwise the provider speaks REST with
+ * test alike. A key MODEL-019 refuses (with the deployment's policy) is refused here, before anything else, and the
+ * provider reads its key from a store that resolves only the deployment's model key names. Otherwise the provider speaks REST with
  * the role's key (`CLOUDFLARE_API_TOKEN` for Workers AI, so through `models.gateway` when one is configured); a
  * Workers AI model with no endpoint whose REST provider cannot be built (no token, no account id) uses the Worker's
  * binding instead. Any other failure is thrown.
  */
 export async function deploymentModelProvider(role: Ref, env: DeploymentModelEnv, gateway?: RepoConfig['models']['gateway']): Promise<ModelProvider> {
-  const refused = modelKeyIssue(role);
+  const refused = deploymentKeyIssue(role, env, gateway);
   if (refused) throw new YomoraiError('invalid_config', 'models: ' + refused.message + '.');
   try {
     return await providerForRole(role, {
-      secrets: env.secrets,
+      secrets: modelKeyStore(env.secrets, modelKeyNames(policyOf(env))),
       fetch: env.fetch,
       ...(env.cloudflareAccountId ? { cloudflareAccountId: env.cloudflareAccountId } : {}),
       ...(gateway ? { gateway } : {}),
@@ -74,8 +89,11 @@ export interface ModelTestEnv {
  */
 export function modelCallsOf(env: ModelTestEnv, settings: Record<string, string | undefined>, fetcher: typeof fetch = (input, init) => fetch(input, init)): ModelCalls {
   const ledger = (installationId: string) => env.LEDGER.get(env.LEDGER.idFromName(installationId));
+  const policy = deploymentKeyPolicy(settings);
   return {
-    provider: (ref, gateway) => deploymentModelProvider(ref, { secrets: envSecretStore(env), fetch: fetcher, cloudflareAccountId: settings.CLOUDFLARE_ACCOUNT_ID, ai: env.AI ?? null }, gateway),
+    refusal: (ref, gateway) => deploymentKeyIssue(ref, { policy }, gateway),
+    provider: (ref, gateway) =>
+      deploymentModelProvider(ref, { secrets: envSecretStore(env), fetch: fetcher, cloudflareAccountId: settings.CLOUDFLARE_ACCOUNT_ID, ai: env.AI ?? null, policy }, gateway),
     reserve: async (installationId, input) => (await ledger(installationId).reserve(input)) as Awaited<ReturnType<ModelCalls['reserve']>>,
     settle: async (installationId, opId, usd) => void (await ledger(installationId).settle(opId, usd)),
   };

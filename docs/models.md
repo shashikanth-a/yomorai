@@ -197,6 +197,43 @@ The same rule is applied when the configuration is validated, again where
 the key is read for a review, and by the dashboard's Test button. A refused
 Workers AI reference is not quietly sent through the binding instead.
 
+**On a deployment, an allowlist.** One Worker's keys serve every repository
+it reviews, so a maintainer of one repository must not be able to send them
+anywhere. On the deployment these also hold, when a configuration is
+validated or saved in the dashboard, checked on a pull request (a failing
+check names the field) and prepared for a review, and again where a review or
+the Test button builds a provider (the message names the field and what to
+change):
+
+- Only model key names resolve: `DEEPSEEK_API_KEY`, `MODEL_API_KEY`,
+  `CLOUDFLARE_API_TOKEN` and the names the operator lists in the Worker
+  variable `MODEL_KEY_NAMES` (for example `OPENROUTER_API_KEY`). Any other
+  name is refused at `apiKeySecret`, and the provider's secret store does not
+  resolve it.
+- `CLOUDFLARE_API_TOKEN` goes only to the deployment's own account
+  (`CLOUDFLARE_ACCOUNT_ID`): Workers AI's REST API, or the `workers-ai` route
+  of the gateway named in `models.gateway.id`. Leave `endpoint` empty to use
+  them. Another account, another gateway, or another provider behind the
+  gateway is refused.
+- `DEEPSEEK_API_KEY` goes only to `https://api.deepseek.com`.
+- Every other key goes only to its provider's default endpoint or to an
+  endpoint the operator lists in `MODEL_ENDPOINTS` (URL prefixes,
+  comma-separated, for example `https://openrouter.ai/api/v1`). With
+  `MODEL_ENDPOINTS` unset, an `openai-compatible` model is refused with a
+  message saying which endpoint to add.
+
+Locally (CLI, MCP server, `yomorai serve`) the keys are your own environment's,
+so only the rules above the allowlist apply.
+
+**The Test button's own limits (DASH-014).** A test is refused, before any
+call, when its endpoint is or resolves to a loopback, private, shared,
+link-local or unique-local address; `yomorai serve` listening on loopback
+allows them, so a model on `localhost` can be tested. At most 6 tests a
+minute per repository, 10 per person and 20 per installation. A price
+entered for the test only prices a model the table does not; it never
+lowers a listed price, and the ledger entry marks it
+(`+test-request-price`).
+
 ## Locally: CLI, MCP server and GitHub Action local mode
 
 Local reviews have **no default models**: no plan applies. Name the models in
@@ -650,7 +687,7 @@ and caches identical requests (default one hour).
 | Symptom | Cause | What to do |
 |---|---|---|
 | The review fails with `unpriced_operation`; `doctor` fails `price:<role>`; the dashboard shows "no price" | The model is not in the price table, so it is never called | Add it under `budgets.prices.models` (or the price fields of a custom model in the dashboard) |
-| `invalid_config` naming `models.<role>.apiKeySecret` or `models.<role>.endpoint` | MODEL-019: a deployment secret as the key, `CLOUDFLARE_API_TOKEN` to a host other than Cloudflare's API, plain `http` beyond `localhost`, or credentials in the URL | Store the key under a name of its own and name it in `apiKeySecret`; use `https` |
+| `invalid_config` naming `models.<role>.apiKeySecret` or `models.<role>.endpoint` | MODEL-019: a deployment secret as the key, `CLOUDFLARE_API_TOKEN` to a host other than Cloudflare's API, plain `http` beyond `localhost`, or credentials in the URL; on a deployment also a key name not in `MODEL_KEY_NAMES`, an endpoint not in `MODEL_ENDPOINTS`, or the Cloudflare token outside the deployment's own account and gateway | Store the key under a name of its own and name it in `apiKeySecret`; use `https`; on a deployment, have the operator add the name to `MODEL_KEY_NAMES` and the endpoint to `MODEL_ENDPOINTS` |
 | `invalid_config` at `models.profiles.<site>`, ending "(the free plan’s default model for this call site)" | A per-call setting the plan's default model does not document, such as `effort: high` for the Free plan's `qwen3.8-27b` | Use a value the message lists, or configure the role's model yourself |
 | `invalid_config`: "Secret … is not set" | The key's secret or environment variable is missing | `wrangler secret put <NAME>` on a deployment; export it locally |
 | HTTP 400 with error 8007 ("Failed to compile json grammar") | The provider's grammar engine refused a reply schema | Upgrade to 0.0.6 or later; for a model outside the catalogue, set the call site's `structuredOutput: json_object` |

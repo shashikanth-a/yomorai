@@ -1345,6 +1345,16 @@ test.describe('model settings', () => {
     for (const path of ['/models', '/config', '/spend']) expect(JSON.stringify((await api('models', M + path)).body)).not.toContain(key);
   });
 
+  test('[DASH-014] a test answer the dashboard cannot read is shown as an error, never as a result', async ({ page }) => {
+    // A well-formed status with a body that is not a ModelTestResponse: the typed boundary refuses it.
+    await page.route('**/models/test', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, latencyMs: 'fast' }) }));
+    await open(page, 'models', R + '/settings/models');
+    const reasoning = role(page, 'reasoning');
+    await reasoning.getByTestId('reasoning-test').click();
+    await expect(reasoning.getByTestId('test-result')).toContainText('cannot read');
+    await expect(reasoning.getByTestId('test-result')).not.toContainText('Answered');
+  });
+
   test('[MODEL-019] a model key that would reach a deployment secret or travel unencrypted is refused at its field', async ({ page }) => {
     const before = (await api<Config>('models', M + '/config')).body.config.models;
     await open(page, 'models', R + '/settings/models');

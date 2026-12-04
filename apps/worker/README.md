@@ -43,7 +43,9 @@ Set in `wrangler.jsonc` under `vars`. None of them is secret.
 |---|---|
 | `DASHBOARD_URL` | Public URL of this deployment. Used for links in check runs and comments. Empty: the origin the Worker was reached at (the GitHub webhook delivery, or the dashboard request that approved the review), for example `https://yomorai.<account>.workers.dev`. Set it to pin one origin when the Worker answers on several. |
 | `CORS_ORIGINS` | Comma-separated origins allowed to call the API from another origin. Empty means same-origin only. |
-| `CLOUDFLARE_ACCOUNT_ID` | Needed only when a `workers-ai` model is reached over REST with `CLOUDFLARE_API_TOKEN`. |
+| `CLOUDFLARE_ACCOUNT_ID` | Needed only when a `workers-ai` model is reached over REST with `CLOUDFLARE_API_TOKEN`. It is also the only account the token is sent to (MODEL-019). |
+| `MODEL_ENDPOINTS` | Endpoints (URL prefixes, comma-separated) a model key may be sent to besides its provider's default, for example `https://openrouter.ai/api/v1`. Never extends `CLOUDFLARE_API_TOKEN` or `DEEPSEEK_API_KEY`. Empty: an `openai-compatible` model is refused until its endpoint is listed ([models](../../docs/models.md#where-keys-go)). |
+| `MODEL_KEY_NAMES` | Secret names beyond `DEEPSEEK_API_KEY`, `MODEL_API_KEY` and `CLOUDFLARE_API_TOKEN` that hold model keys (comma-separated), for a configuration's `apiKeySecret`. No other name resolves as a model key; a deployment secret never does. |
 | `PERF_RUNNER_URL` | Base URL of a performance runner hosted elsewhere. Empty means the container is used. |
 | `LANGFUSE_BASE_URL` | Langfuse host, for example `https://us.cloud.langfuse.com`. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full OTLP/HTTP traces URL of any OpenTelemetry backend. |
