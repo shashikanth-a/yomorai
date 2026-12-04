@@ -61,6 +61,7 @@ with the GitHub side included:
 | GitHub's **Re-run** and `/yomorai review` | each starts a new review of the head commit |
 | Workers AI models `@cf/zai-org/glm-5.3`, `@cf/qwen/qwen3.8-27b`, `@cf/google/gemma-4-26b-a4b-it` | answered in reviews; their refusals handled without failing the review (MODEL-016) |
 | Review time | about 70 s for a four-page site (about 3.5 minutes before this release's speed work) |
+| Cost per review (spend ledger) | $0.018–0.029 across the last ten reviews, about 70% of it the classification model; $0.14 before this release's fixes, when twelve false differences each went to that model |
 
 ### Operator self-test (2026-12-01, release 0.0.1)
 
@@ -83,8 +84,10 @@ binding.
 | Workers AI default models (`glm-5.3`, `qwen3.8-27b`, `deepseek-v4.1-flash-1017`, `gemma-4-26b-a4b-it`) | every documented reasoning effort accepted, `json_schema` valid on the first try, a 32-token limit honoured; image input accepted except by `glm-5.3` |
 | CPU | at most 17 s per Workflow invocation (one or more steps), against the 300 s limit |
 
-Measured times on 2026-12-01, before the 0.0.4 speed work (seconds; the
-targets are 20–40 s fresh and about 15 s for a re-push, and were **not** met):
+Measured times on 2026-12-01 on the sample application, before the 0.0.4 speed
+and accuracy work (seconds; the targets are 20–40 s fresh and about 15 s for a
+re-push, and were **not** met). Its costs are not today's: for a live pull
+request after 0.0.4, see [On a live pull request](#on-a-live-pull-request-release-004).
 
 | Review | Wall time | Browser batches | Vision | Classification | Cost (estimate) |
 |---|---|---|---|---|---|
