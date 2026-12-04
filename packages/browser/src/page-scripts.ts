@@ -315,12 +315,13 @@ export async function settleRender(maxMs: number): Promise<'held' | 'perpetual' 
   const frame = () =>
     new Promise<boolean>((resolve) => {
       let done = false;
-      requestAnimationFrame(() => {
-        if (!done) ((done = true), resolve(true));
-      });
-      setTimeout(() => {
-        if (!done) ((done = true), resolve(false));
-      }, 250);
+      const finish = (painted: boolean) => {
+        if (done) return;
+        done = true;
+        resolve(painted);
+      };
+      requestAnimationFrame(() => finish(true));
+      setTimeout(() => finish(false), 250);
     });
   try {
     if (document.fonts) await Promise.race([document.fonts.ready, wait(maxMs)]);
