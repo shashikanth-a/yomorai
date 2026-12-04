@@ -226,6 +226,8 @@ export const ErrorCode = z.enum([
   'image_not_redactable',
   /** CLASS-014: a deterministic failure cannot be remembered as accepted. */
   'deterministic_failure_not_acceptable',
+  /** DASH-014: too many requests of a rate-limited kind (HTTP 429); try again after the window. */
+  'rate_limited',
   'internal',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;

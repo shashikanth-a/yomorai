@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 258
+count: 260
 critical: 88
 requirements:
   - id: AUDIT-001
@@ -3706,6 +3706,59 @@ requirements:
       - "1.3"
       - "2.2"
       - "2.4"
+  - id: DASH-013
+    title: Models in effect and the model catalogue
+    capability: review-dashboard
+    critical: false
+    statement: "The dashboard SHALL show, per role (reasoning, visual, linker, judge), the model a review would use and its source: configured, plan default, derived from the reasoning model, or none. It SHALL offer the documented models with their capabilities and price where known, or a custom model with its price. Enabling a role SHALL NOT set an output limit; profiles SHALL offer only documented efforts. The data SHALL reach the dashboard through the API as a typed response."
+    spec: openspec/changes/dashboard-model-settings/specs/review-dashboard/spec.md
+    acceptance:
+      - Plan defaults shown
+      - Catalogue model chosen
+      - Custom model without a price
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DASH-013]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[DASH-013]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "2.1"
+      - "2.2"
+      - "3.1"
+      - "3.2"
+  - id: DASH-014
+    title: Test a model from the dashboard
+    capability: review-dashboard
+    critical: false
+    statement: A maintainer SHALL be able to send one tiny request to a chosen model with the deployment's own keys and see whether it answered, its latency and a stable error code. The test SHALL be closed to API tokens, limited to 6 a minute per repository, priced, reserved against the repository and installation budgets before the call and recorded in the spend ledger like any model call. The answer SHALL never contain a key, a secret value or the provider's error text.
+    spec: openspec/changes/dashboard-model-settings/specs/review-dashboard/spec.md
+    acceptance:
+      - A model answers
+      - A model fails
+      - Too many tests
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[DASH-014]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[DASH-014]"
+    tasks:
+      - "1.1"
+      - "1.3"
+      - "2.1"
+      - "3.1"
+      - "3.2"
   - id: LIFE-001
     title: Review is bound to an immutable target
     capability: review-lifecycle

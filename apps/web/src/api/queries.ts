@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import type { AuditVerifyResponse, SpendView } from '@yomorai/schemas/light';
+import type { AuditVerifyResponse, ModelSettingsResponse, SpendView } from '@yomorai/schemas/light';
 import type {
   ApiTokenView,
   AuditRecord,
@@ -44,6 +44,7 @@ export const keys = {
   spend: (r: string, period: string, scope: SpendScope) => ['spend', r, period, scope] as const,
   repoSettings: (r: string) => ['repo-settings', r] as const,
   memory: (r: string) => ['memory', r] as const,
+  models: (r: string) => ['models', r] as const,
 };
 
 export type SpendScope = 'repository' | 'installation';
@@ -99,6 +100,9 @@ export const useSpend = (r: string, period: string, scope: SpendScope): UseQuery
   useQuery({ queryKey: keys.spend(r, period, scope), queryFn: ({ signal }) => fetchSpend(r, period, scope, signal) });
 export const useRepoSettings = (r: string): UseQueryResult<RepoSettings> =>
   useQuery({ queryKey: keys.repoSettings(r), queryFn: ({ signal }) => getJson<RepoSettings>(repoPath(r) + '/settings', signal) });
+/** DASH-013: the models in effect and the catalogue, read through their schema. */
+export const fetchModelSettings = async (r: string, signal?: AbortSignal): Promise<ModelSettingsResponse> => getParsed((await schemas()).ModelSettingsResponse, repoPath(r) + '/models', signal);
+export const useModelSettings = (r: string): UseQueryResult<ModelSettingsResponse> => useQuery({ queryKey: keys.models(r), queryFn: ({ signal }) => fetchModelSettings(r, signal) });
 export const useMemory = (r: string): UseQueryResult<MemoryResponse> => useQuery({ queryKey: keys.memory(r), queryFn: ({ signal }) => getJson<MemoryResponse>(repoPath(r) + '/memory', signal) });
 
 /** Evidence bytes are immutable for a given id, so they are fetched once. A failure (integrity, expiry) is not retried. */

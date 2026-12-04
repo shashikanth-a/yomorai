@@ -215,54 +215,6 @@ export function Analysis() {
   );
 }
 
-function ModelRole({ role }: { role: 'visual' | 'reasoning' }) {
-  const f = useForm();
-  const on = f.get('models.' + role) !== undefined;
-  return (
-    <fieldset>
-      <legend>{role} model</legend>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={on}
-          disabled={f.readOnly}
-          onChange={(e) => f.set('models.' + role, e.target.checked ? { provider: 'workers-ai', model: '', maxOutputTokens: 2000 } : undefined)}
-        />
-        <span>Use a {role} model</span>
-      </label>
-      {on ? (
-        <div className="form-grid">
-          <SelectField path={'models.' + role + '.provider'} label="Provider" options={['workers-ai', 'deepseek', 'openai-compatible']} />
-          <TextField path={'models.' + role + '.model'} label="Model" mono hint="Availability is verified at review time." />
-          <TextField path={'models.' + role + '.endpoint'} label="Endpoint" mono />
-          <TextField path={'models.' + role + '.apiKeySecret'} label="API key secret name" mono hint="The name of a deployment secret, never the key." placeholder="DEEPSEEK_API_KEY" />
-          <NumberField path={'models.' + role + '.maxOutputTokens'} label="Max output tokens" step="1" min={64} max={32000} />
-        </div>
-      ) : (
-        <p className="small muted">
-          Not configured. {role === 'reasoning' ? 'Findings are classified by deterministic rules alone and nothing is called intended.' : 'Visual differences are not described in words.'}
-        </p>
-      )}
-    </fieldset>
-  );
-}
-
-export function Models() {
-  return (
-    <>
-      <ModelRole role="reasoning" />
-      <ModelRole role="visual" />
-      <fieldset>
-        <legend>Model data</legend>
-        <div className="form-grid">
-          <SelectField path="models.retention" label="Keep model inputs and outputs" options={['full', 'metadata_only', 'none']} />
-          <NumberField path="models.maxRetries" label="Retries" step="1" min={0} max={3} />
-        </div>
-      </fieldset>
-    </>
-  );
-}
-
 export function Retention() {
   return (
     <fieldset>

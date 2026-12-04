@@ -16,6 +16,7 @@ import type {
   TestExportResponse,
 } from '@yomorai/schemas';
 import type { Logger } from '@yomorai/telemetry';
+import type { ModelCalls } from './models.ts';
 
 /**
  * Everything the HTTP API needs from the process that hosts it. The
@@ -136,6 +137,13 @@ export interface ApiHost {
    * order given, null where none was recorded. One call per page of reviews (DASH-011); at most 100 reviews.
    */
   reviewSources?(reviews: readonly Review[]): Promise<(LocalSource | null)[]>;
+  /**
+   * MODEL-015, DASH-013: the plan whose default models apply to a repository that configures none
+   * (`YOMORAI_PLAN`); absent or null where no plan applies (local reviews).
+   */
+  modelPlan?(): 'free' | 'paid' | null;
+  /** DASH-014: calls a model with this deployment's own keys and ledger, for the dashboard's model test. Absent: no tests. */
+  modelCalls?: ModelCalls;
   /** Details of a pending human login (AUTH-002). */
   humanAuth?(repository: string, reviewId: string): Promise<ReviewDetail['humanAuth']>;
   /**

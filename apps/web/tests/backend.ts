@@ -16,7 +16,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { Finding, PullRequestInfo, RepoConfigInput, SpendEntryInput } from '@yomorai/schemas';
-import type { BrowserProvider } from '@yomorai/core';
+import type { BrowserProvider, ModelProvider } from '@yomorai/core';
+import { YomoraiError } from '@yomorai/schemas';
 import { localChromiumProvider } from '../../../packages/adapters-node/src/browser.ts';
 import { createLocalEngine, type LocalEngine } from '../../../packages/adapters-node/src/local.ts';
 import { startLocalServer, type LocalServer } from '../../../packages/adapters-node/src/server.ts';
@@ -39,7 +40,7 @@ export interface BackendManifest {
   control: string;
   /** What was seeded beyond the reviews themselves (CLASS-014 memory, BUDGET-008 spend). */
   seeded: Seeded;
-  backends: Record<'functional' | 'a11y' | 'visual' | 'tests' | 'empty' | 'live' | 'local' | 'reused', BackendInfo>;
+  backends: Record<'functional' | 'a11y' | 'visual' | 'tests' | 'empty' | 'live' | 'local' | 'reused' | 'models', BackendInfo>;
 }
 
 interface Running {
@@ -165,6 +166,42 @@ async function local(): Promise<Running> {
   };
 }
 
+/** DASH-013, DASH-014: the value of the one model key the models backend holds; no response may contain it. */
+const MODEL_KEY = 'sk-test-yomorai-model-key-0123456789abcdef';
+
+/**
+ * DASH-013, DASH-014: a configured repository with no models on a deployment with the `paid` plan. Model tests
+ * reach a scripted provider: a model whose id contains `broken` answers 401 (with the key in the provider's
+ * error text, which must never reach a response); any other answers `{"ok": true}`.
+ */
+async function models(): Promise<Running> {
+  const repository = 'larkspur/shop';
+  const engine = await createLocalEngine({
+    repository,
+    configVersion: 'test',
+    actor: 'local:reviewer',
+    config: sampleConfig({ production: 'http://127.0.0.1:9', preview: 'http://127.0.0.1:9' }),
+    secrets: { get: async (name) => (name === 'ACME_API_KEY' ? MODEL_KEY : null) },
+  });
+  const server = await startLocalServer({
+    engine,
+    staticDir,
+    port: 0,
+    plan: 'paid',
+    modelProvider: async (ref): Promise<ModelProvider> => ({
+      provider: ref.provider,
+      model: ref.model,
+      probe: async () => ({ reachable: true, modelFound: true, imageInput: true, jsonOutput: true, detail: '' }),
+      complete: async () => {
+        await new Promise((r) => setTimeout(r, 20));
+        if (ref.model.includes('broken')) throw new YomoraiError('model_unavailable', 'HTTP 401 from the provider: invalid key ' + MODEL_KEY);
+        return { text: '{"ok": true}', model: ref.model, usage: { inputTokens: 42, outputTokens: 7 }, finishReason: 'stop' };
+      },
+    }),
+  });
+  return { info: { url: server.url, token: server.token, repository, reviewId: null, prNumber: null }, engine, server, close: async () => void (await Promise.all([server.close(), engine.close()])) };
+}
+
 /** A repository with no reviews yet, able to run one when asked through the API. */
 async function live(variant: string, route: string): Promise<Running> {
   const repository = 'larkspur/shop';
@@ -244,6 +281,8 @@ export interface Seeded {
   liveMatch: { entryId: string; createdBy: string; findingKind: string; summaryIncludes: string };
   /** Spend of another repository in the visual backend's installation, and of the repository in the previous month. */
   spend: { otherRepository: string; otherMicros: number; previousMonth: string; previousMonthMicros: number };
+  /** DASH-014: the model key the models backend holds; it must appear in no response. */
+  modelKey: string;
 }
 
 const DAY_MS = 86_400_000;
@@ -360,7 +399,7 @@ type BlobMap = Map<string, { bytes: Uint8Array; contentType: string }>;
 const blobsOf = (engine: LocalEngine): BlobMap => (engine.deps.blobs as unknown as { objects: BlobMap }).objects;
 
 async function main(): Promise<void> {
-  const [functional, a11y, visual, tests, none, running, named, reused] = await Promise.all([
+  const [functional, a11y, visual, tests, none, running, named, reused, modelSettings] = await Promise.all([
     reviewed('functional-regression', '/products'),
     reviewed('a11y-regression', '/products'),
     reviewed('visual-regression', '/checkout'),
@@ -370,10 +409,11 @@ async function main(): Promise<void> {
     live('visual-regression', '/checkout'),
     local(),
     reusedBaseline('functional-regression', '/products'),
+    models(),
   ]);
   await lowerBudget(a11y);
-  const seeded: Seeded = { ...(await seedMemory(visual, running)), spend: await seedSpend(visual) };
-  const all = { functional, a11y, visual, tests, empty: none, live: running, local: named, reused };
+  const seeded: Seeded = { ...(await seedMemory(visual, running)), spend: await seedSpend(visual), modelKey: MODEL_KEY };
+  const all = { functional, a11y, visual, tests, empty: none, live: running, local: named, reused, models: modelSettings };
   const saved = new Map<string, Uint8Array>();
 
   // Test control: corrupt or restore the stored bytes of one evidence item (STORE-002).
@@ -428,7 +468,17 @@ async function main(): Promise<void> {
   const manifest: BackendManifest = {
     control: 'http://127.0.0.1:' + (control.address() as AddressInfo).port,
     seeded,
-    backends: { functional: functional.info, a11y: a11y.info, visual: visual.info, tests: tests.info, empty: none.info, live: running.info, local: named.info, reused: reused.info },
+    backends: {
+      functional: functional.info,
+      a11y: a11y.info,
+      visual: visual.info,
+      tests: tests.info,
+      empty: none.info,
+      live: running.info,
+      local: named.info,
+      reused: reused.info,
+      models: modelSettings.info,
+    },
   };
   process.stdout.write(JSON.stringify(manifest) + '\n');
 
