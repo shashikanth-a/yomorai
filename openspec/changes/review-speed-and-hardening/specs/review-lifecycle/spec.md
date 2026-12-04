@@ -17,6 +17,10 @@ ID LIFE-013. On Cloudflare engine stages SHALL run in named Workflow steps; cons
 - **WHEN** the preview deployment is not yet ready
 - **THEN** the Workflow sleeps durably between checks and holds no step open while waiting
 
+#### Scenario: Intent step
+- **WHEN** the intent model call's step starts for a review that was cancelled, or its own work keeps failing
+- **THEN** a cancelled review makes no model call; a failing step is retried once after 2 seconds and then left to the intent stage, which makes the call itself, so planning never waits on a stage step's backoff
+
 #### Scenario: Step state in one read
 - **WHEN** a step resumes the review after seven recorded stages
 - **THEN** their results are read in one query, and each stage it starts takes one coordinator call for the checkpoint and the start
@@ -31,6 +35,10 @@ ID LIFE-014. Permanent failures (invalid configuration, missing authorization, s
 #### Scenario: Retried batch
 - **WHEN** a classification batch step is retried after a crash
 - **THEN** its budget reservation and model I/O record use the same operation key as the first attempt
+
+#### Scenario: Model calls finishing in another order
+- **WHEN** a review's classification batches and linker calls answer in a different order than in another run of it
+- **THEN** their model I/O records are stored under the same evidence ids, derived from the stage attempt and the call
 
 ### Requirement: Verdict first, descriptions once
 ID LIFE-015 (critical). The verdict (check-run conclusion, every finding's classification and severity) SHALL be published without waiting for visual descriptions (VISUAL-008). Afterwards the PR comment MAY be edited at most once to add them, only while the review is running, its head SHA is still the PR's current head and it is authorized (LIFE-007). The edit SHALL carry the authorized verdict's conclusion, the coordinator SHALL refuse any other, and the check run SHALL NOT be edited.

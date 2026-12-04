@@ -31,6 +31,7 @@ export const MODEL: Record<string, { model: string; module: string; checks: stri
   'BUDGET-002': { model: 'budget', module: 'Budget', checks: ['NoOpWithoutReservation', 'WithinBudget'] },
   'BUDGET-003': { model: 'budget', module: 'Budget', checks: ['WithinBudget', 'IdleHoldsNothing', 'ReservationsEventuallySettle'] },
   'BUDGET-005': { model: 'budget', module: 'Budget', checks: ['WithinBudget'] },
+  'MODEL-007': { model: 'budget', module: 'ModelCalls', checks: ['ClassifyBeforeLinks', 'BoundRespected', 'EveryCallDecided'] },
   'BUDGET-011': { model: 'budget', module: 'Sessions', checks: ['NoDoubleMetering', 'SettledWithEntry', 'EveryAcquiredClosedAndMetered'] },
   'BUDGET-012': { model: 'budget', module: 'Sessions', checks: ['NoDoubleMetering', 'NoUnsettledAfterClose', 'MeteredUnderReservation'] },
   'BROWSER-018': { model: 'budget', module: 'Sessions', checks: ['NoOfferAfterDrain', 'NoReuseAcrossReviews', 'ForgottenNotOpen', 'EveryAcquiredClosedAndMetered'] },
@@ -52,7 +53,7 @@ export const MODEL: Record<string, { model: string; module: string; checks: stri
   'CLASS-017': { model: 'classification', module: 'IntentLink', checks: ['IntendedHasLink', 'NoLinkForFailure'] },
   'CLASS-018': { model: 'classification', module: 'IntentLink', checks: ['ConsequenceNeedsIntendedCause', 'IntendedHasLink'] },
   'CLASS-019': { model: 'classification', module: 'IntentLink', checks: ['DriftNotBlamed', 'MissingEvidenceNotNegative'] },
-  'CLASS-020': { model: 'classification', module: 'IntentLink', checks: ['ModelLinkVerified', 'CallNeedsBudget', 'AtMostOneCall', 'ProposalsOnlyForOpen', 'SkippedCallIsGap'] },
+  'CLASS-020': { model: 'classification', module: 'IntentLink', checks: ['ModelLinkVerified', 'CallNeedsBudget', 'AtMostOneCall', 'ProposalsOnlyForOpen', 'SkippedCallIsGap', 'WithdrawnIsGap'] },
   'CLASS-021': { model: 'classification', module: 'IntentLink', checks: ['AggregateNeedsIntendedElements', 'ConsequenceNotFromModelLink', 'IntendedHasLink'] },
   'STORE-006': { model: 'cache', module: 'Cache', checks: ['NoStaleReuse', 'OnlyCompleteVerifiedReuse'] },
 };

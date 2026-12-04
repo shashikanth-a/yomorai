@@ -11,7 +11,7 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 - `MC.cfg` — the protocol as specified. Must pass.
 - `MC_<name>.cfg` (optional, not `MC_bug…`) — further properties checked on another instance of the model. Must pass. `isolation/MC_live.cfg` checks the liveness property on two contexts: checking it on `MC.cfg`'s four took eight minutes, the invariants alone take seconds.
 - `MC_bug.cfg` — the same model with `Bug = TRUE`, which removes the protocol's safeguard. Must produce a counterexample. This shows the invariants can actually fail.
-- `<Module>_MC.cfg`, `<Module>_MC_bug*.cfg` — the same for a second module in the folder (`classification/IntentLink.tla`), listed in the runner as `classification:IntentLink`.
+- `<Module>_MC.cfg`, `<Module>_MC_bug*.cfg` — the same for a further module in the folder (`classification/IntentLink.tla`, `budget/Sessions.tla`, `budget/ModelCalls.tla`), listed in the runner as `classification:IntentLink`.
 - `MC_bug_<name>.cfg` (optional, any number) — the same model with one further safeguard removed, each reproducing one specific defect. Every one must produce a counterexample.
 
 **What these models establish, and what they do not.** They show that the *design* of each protocol keeps its invariants over every reachable state within the stated bounds. They say nothing by themselves about the TypeScript implementation. Implementation conformance is separate evidence: property-based tests that drive the real code with generated event sequences and compare it with a transcription of each model's `Next` relation (VERIFY-004).
@@ -33,11 +33,12 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 | execution (`MC_bug_tests_first.cfg`) | — | — | `TestsAfterVerdict` violated |
 | execution (`MC_bug_tests_fail.cfg`) | — | — | `VerdictStands` violated |
 | budget | pass | 23,900 | `WithinBudget` violated |
-| budget, `Sessions` (`Sessions_MC.cfg`) | pass | 23,266 | `NoDoubleMetering` violated (`Sessions_MC_bug.cfg`) |
+| budget, `Sessions` (`Sessions_MC.cfg`) | pass | 35,386 | `NoDoubleMetering` violated (`Sessions_MC_bug.cfg`) |
 | budget, `Sessions` (`Sessions_MC_bug_offer.cfg`) | — | — | `NoOfferAfterDrain` violated |
 | budget, `Sessions` (`Sessions_MC_bug_prune.cfg`) | — | — | `NoUnsettledAfterClose` violated |
 | budget, `Sessions` (`Sessions_MC_bug_ticket.cfg`) | — | — | `MeteredUnderReservation` violated |
 | budget, `Sessions` (`Sessions_MC_bug_drop.cfg`) | — | — | `ForgottenNotOpen` violated |
+| budget, `ModelCalls` (`ModelCalls_MC.cfg`) | pass | 375 | `ClassifyBeforeLinks` violated (`ModelCalls_MC_bug.cfg`) |
 | isolation | pass | 868,608 | `ContextDestroyedOnEnd` violated |
 | classification | pass | 944,640 | `IncomparableNoPerfVerdict` violated |
 | classification (`MC_bug_confidence.cfg`) | — | — | `DeterministicSeverityKept` violated |
@@ -45,12 +46,13 @@ The script downloads `tla2tools.jar` v1.7.4, the latest stable release (checksum
 | classification (`MC_bug_quote.cfg`) | — | — | `IntendedNeedsGroundedScopedItem` violated |
 | classification (`MC_bug_invariant.cfg`) | — | — | `InvariantRespected` violated |
 | classification (`MC_bug_severity.cfg`) | — | — | `SeverityNotRaisedByModel` violated |
-| classification, `IntentLink` (`IntentLink_MC.cfg`) | pass | 507,648 | `ModelLinkVerified` violated (`IntentLink_MC_bug.cfg`) |
+| classification, `IntentLink` (`IntentLink_MC.cfg`) | pass | 1,015,296 | `ModelLinkVerified` violated (`IntentLink_MC_bug.cfg`) |
 | classification, `IntentLink` (`IntentLink_MC_bug_consequence.cfg`) | — | — | `ConsequenceNeedsIntendedCause` violated |
 | classification, `IntentLink` (`IntentLink_MC_bug_failure.cfg`) | — | — | `NoLinkForFailure` violated |
 | classification, `IntentLink` (`IntentLink_MC_bug_budget.cfg`) | — | — | `CallNeedsBudget` violated |
 | classification, `IntentLink` (`IntentLink_MC_bug_drift.cfg`) | — | — | `DriftNotBlamed` violated |
 | classification, `IntentLink` (`IntentLink_MC_bug_aggregate.cfg`) | — | — | `AggregateNeedsIntendedElements` violated |
+| classification, `IntentLink` (`IntentLink_MC_bug_relink.cfg`) | — | — | `AtMostOneCall` violated |
 | cache | pass | 7,251,120 | `NoStaleReuse` violated |
 
 ## approval/Approval.tla
@@ -94,17 +96,29 @@ Requirements: BUDGET-002, BUDGET-003, BUDGET-005.
 - **Abstraction limits:** one budget scope (the real system checks per-review, per-repository and per-installation scopes together); integer costs; no calendar-month rollover.
 - **Bug variant:** reservation succeeds without checking the limit.
 
+## budget/ModelCalls.tla
+
+Requirements: BUDGET-002, BUDGET-003, MODEL-007, CLASS-020. The classification stage's model calls against one budget: classification batches, at most `Bound` in flight, and the optional linker calls, each of which may start as soon as a batch has answered. Each call is one operation of `Budget.tla`.
+
+- **State:** per batch `bst` (waiting, running, refused, done), per link `lst` (idle, ready, running, refused, done), `held` (reserved per call), `committed`; histories `linkEver` (a link has reserved) and `late` (a batch reserved, or was refused, after that).
+- **Actions:** `StartBatch(b)` (a lane is free; reserved, or refused when it does not fit), `EndBatch(b)` (settled at 0..`Cost`), `Ready(l)` (its scenario's classification is in: any batch has answered), `StartLink(l)` (only once every batch has reserved; reserved, or refused: an evidence gap), `EndLink(l)`.
+- **Invariants:** `WithinBudget`, `BoundRespected`, `ClassifyBeforeLinks` (no batch reserves, or is refused, after a link has reserved: a link never takes budget a batch then cannot get, whichever model answers first).
+- **Liveness:** `EveryCallDecided` (every batch, and every link that became ready, is made or refused).
+- **Bounds:** 3 batches, bound 1 (so a scenario is ready before the last batch starts), 2 links, limit 3, cost 2.
+- **Abstraction limits:** a batch's first reservation; a repair or fallback attempt of a batch reserves again after it settled, and is not ordered before links (`ClassifyBeforeLinks` covers each batch's first call); which scenario a batch completes is abstracted to "any batch answered".
+- **Bug variant:** `ModelCalls_MC_bug.cfg`: a link reserves as soon as its scenario is classified (`ClassifyBeforeLinks`).
+
 ## budget/Sessions.tla
 
 Requirements: BROWSER-018, BROWSER-019, BUDGET-011, BUDGET-012. A Browser Run session from the reservation made before it is acquired to its metering when it is closed; the reservation itself is one more operation of `Budget.tla`.
 
 - **State:** per session `owner`, `st` (unused, reserved, held, free, dropped, forgotten), `alive` (open at Browser Run, billed), `draining`, `closed`, `ticket` (none, kept in the agent, in an isolate's memory, lost), `metered`, `res` (the reservation: none, open, settled), `entries` (ledger entries of its operation); per closer `saw` (only for the check-then-append defect); per review `review` (running, ended, terminated); histories `acq`, `takenDrained`, `crossTaken`; `crashes`.
-- **Actions:** `Reserve(r, s)`, `Acquire(s)` (registered under its ticket; drained at once if its review has ended), `Give`, `Take(r, s)`, `Drop` (never offered again, possibly still open), `Expire` (the keep-alive closes a session nobody holds), `End(r)` (ended through a closing step or the agent, or terminated with none), `Drain(r)`, `Sweep(s)` (a record of an ended review no closer came back for), `SweepTicket(s)` (a reservation no session took, settled at nothing), `Close`, `Check`/`Append(c, s)` (the entry, once per operation in one transaction), `Settle`, `Forget`, `Crash` (an isolate evicted or a closer crashed; each closing step is separate, so every point of a closer can be interrupted and retried, and two closers interleave).
+- **Actions:** `Reserve(r, s)`, `Acquire(s)` (registered under its ticket; drained at once if its review has ended), `Give`, `Take(r, s)`, `Drop` (never offered again, possibly still open), `Expire` (the keep-alive closes a session nobody holds), `End(r)` (ended through a closing step or the agent, or terminated with none), `Release(r)` (the release step, while the review still runs beside the comparison, classification and publication: the sessions acquired so far are drained; one acquired later, for test candidates' self-checks, is drained when the review ends), `Drain(r)`, `Sweep(s)` (a record of an ended review no closer came back for), `SweepTicket(s)` (a reservation no session took, settled at nothing), `Close`, `Check`/`Append(c, s)` (the entry, once per operation in one transaction), `Settle`, `Forget`, `Crash` (an isolate evicted or a closer crashed; each closing step is separate, so every point of a closer can be interrupted and retried, and two closers interleave).
 - **Invariants:** `NoDoubleMetering`, `SettledWithEntry`, `NoUnsettledAfterClose` (a forgotten record's reservation is settled with its one entry), `MeteredUnderReservation`, `NoOfferAfterDrain`, `NoReuseAcrossReviews`, `ForgottenNotOpen`.
 - **Liveness:** `EveryAcquiredClosedAndMetered` — every session of a review that ended is eventually closed or expired, and its reservation settled (weak fairness on the closing actions, the sweep and expiry).
 - **Bounds:** 2 reviews, 2 sessions, 2 concurrent closers, 1 crash.
 - **Assumptions:** acquisition and registration are one step (a session acquired by an isolate evicted before it registers is not known to the agent, and is bounded by its keep-alive, BROWSER-019); a session idle past its keep-alive has been closed by the service.
-- **Abstraction limits:** time and amounts are not modelled (`sessionEnd` and the price are in the conformance test); one ledger scope.
+- **Abstraction limits:** time and amounts are not modelled (`sessionEnd` and the price are in the conformance test); one ledger scope. Readers of the spend (the report's spend view, read while the release step may still be settling) take no part in the protocol: they read the entries appended so far, a prefix of what `NoDoubleMetering` bounds, so a report built before the release step has finished shows the browser time metered by then, and the review's spend view (BUDGET-008) has all of it once the step has ended.
 - **Bug variants:** `Sessions_MC_bug.cfg`: the entry is appended after a separate check (violates `NoDoubleMetering`). `Sessions_MC_bug_offer.cfg`: a drained session is offered again (`NoOfferAfterDrain`). `Sessions_MC_bug_prune.cfg`: the sweep deletes stale records unmetered (`NoUnsettledAfterClose`). `Sessions_MC_bug_ticket.cfg`: the ticket lives in the reserving isolate's memory (`MeteredUnderReservation`). `Sessions_MC_bug_drop.cfg`: a dropped session is taken as ended and not closed (`ForgottenNotOpen`).
 - **Conformance:** `verification/model-based/sessions.conformance.test.ts` drives `BrowserSlots` and `closeSessions` with generated sequences of these actions and checks the invariants and the liveness property on them; it also detects the check-then-append and dropped-as-ended defects.
 
@@ -147,11 +161,11 @@ own configurations (`IntentLink_MC.cfg`, `IntentLink_MC_bug*.cfg`): the links ar
 classifier's confidence and severity that `Classification.tla` explores, and checking both in one model
 multiplied its 944,640 states by about 250.
 
-- **State:** two differences of one scenario, a `cause` (an added element) and a `moved` difference derived from it (`derivedKind`: a layout shift, or an aggregate DOM count of elements removed and added, CLASS-021), each with `complete`, `detFail`, `textLink` (its text is verbatim in an admissible item's author text) and `touched` (a changed file reaches it or an intent item names it); `unknownProd` (production's commit is unknown), `follows` (the moved element contains or follows the cause), `heightMatch` (the displacement equals the cause's height within 2 px), `covered` (every element the count counts is recorded and is the cause or lies inside it), `budget` (the review budget covers one linker call); `phase`, `calls`, `gap`; what the model proposed for each difference (`proposal`: `none`, `bad_quote`, `bad_element`, `verified`); the decided `label` and the `via` (`text`, `consequence`, `aggregate`, `model`) that made it intended.
-- **Actions:** `Link` (one call about the open differences, only within budget, the model free to propose anything for each of them; otherwise a gap), `Decide` (the cause, then the moved element with the cause's label).
-- **Invariants:** `ModelLinkVerified` (a model proposal alone never decides), `IntendedHasLink`, `ConsequenceNeedsIntendedCause`, `AggregateNeedsIntendedElements` (CLASS-021), `ConsequenceNotFromModelLink` (neither a consequence nor an aggregate is seeded by a model link), `NoLinkForFailure`, `CallNeedsBudget`, `AtMostOneCall`, `ProposalsOnlyForOpen`, `SkippedCallIsGap`, `DriftNotBlamed`, `MissingEvidenceNotNegative`.
+- **State:** two differences of one scenario, a `cause` (an added element) and a `moved` difference derived from it (`derivedKind`: a layout shift, or an aggregate DOM count of elements removed and added, CLASS-021), each with `complete`, `detFail`, `textLink` (its text is verbatim in an admissible item's author text) and `touched` (a changed file reaches it or an intent item names it); `unknownProd` (production's commit is unknown), `follows` (the moved element contains or follows the cause), `heightMatch` (the displacement equals the cause's height within 2 px), `covered` (every element the count counts is recorded and is the cause or lies inside it), `budget` (the review budget covers one linker call), `withdrawn` (the classification the call was chosen on was withdrawn after it: the classifier turned out unavailable); `phase`, `calls`, `gap`; what the model proposed for each difference (`proposal`: `none`, `bad_quote`, `bad_element`, `verified`); the decided `label` and the `via` (`text`, `consequence`, `aggregate`, `model`) that made it intended.
+- **Actions:** `Link` (one call about the open differences, only within budget, the model free to propose anything for each of them; otherwise a gap; when the classification it was chosen on is `withdrawn` after the call, the differences it was not about are a gap, not a second call), `Decide` (the cause, then the moved element with the cause's label).
+- **Invariants:** `ModelLinkVerified` (a model proposal alone never decides), `IntendedHasLink`, `ConsequenceNeedsIntendedCause`, `AggregateNeedsIntendedElements` (CLASS-021), `ConsequenceNotFromModelLink` (neither a consequence nor an aggregate is seeded by a model link), `NoLinkForFailure`, `CallNeedsBudget`, `AtMostOneCall`, `ProposalsOnlyForOpen`, `SkippedCallIsGap`, `WithdrawnIsGap`, `DriftNotBlamed`, `MissingEvidenceNotNegative`.
 - **Action property:** `LabelIsFinal`.
-- **Bounds:** every combination of the facts × every proposal for the open differences (507,648 distinct states).
+- **Bounds:** every combination of the facts × every proposal for the open differences (1,015,296 distinct states).
 - **Assumptions:** whether a text or a quote occurs verbatim, whether an element contains or follows another and whether a displacement matches a height are computed deterministically before the gate runs; the classifier answers "unintended" for every difference (the worst case for drift).
 - **Abstraction limits:** two differences of one scenario (scenarios are independent, one call each); the classifier's own intent citation is left to `Classification.tla`; a layout shift's or a count's text link cannot be realised in code, nor can a count be production drift or be relevant to an item (it is about no element), and the geometry facts do not apply to a count, so the conformance test (`verification/model-based/intent-link.conformance.test.ts`) enumerates every other state, driving `linkAndDecide` with the real `decide`.
 - **Bug variants:**
@@ -161,6 +175,7 @@ multiplied its 944,640 states by about 250.
   - `IntentLink_MC_bug_budget.cfg` (`BugBudget`): the linker is called when the budget cannot cover it. Counterexample: `CallNeedsBudget`.
   - `IntentLink_MC_bug_drift.cfg` (`BugDrift`): drift is ignored, so an untouched element is blamed on the pull request. Counterexample: `DriftNotBlamed`.
   - `IntentLink_MC_bug_aggregate.cfg` (`BugAggregate`): a DOM count next to an intended element is its aggregate, whatever elements it counts. Counterexample: `AggregateNeedsIntendedElements`.
+  - `IntentLink_MC_bug_relink.cfg` (`BugRelink`): a scenario whose classification was withdrawn after its call is linked again in a second call. Counterexample: `AtMostOneCall`.
 
 ## cache/Cache.tla
 

@@ -15,6 +15,13 @@
 (* concurrently and may crash and be retried at any point: each closes,    *)
 (* appends the session's ledger entry and settles its reservation as       *)
 (* separate steps, and the records are forgotten only after that.          *)
+(* The release step runs while its review is still running (beside the    *)
+(* comparison, classification and publication, which need no browser):    *)
+(* it drains the sessions acquired so far; a session acquired after it     *)
+(* (test candidates' self-checks) is drained when the review ends.         *)
+(* Readers of the review's spend (the report's spend view) only read the   *)
+(* ledger entries appended so far: they take no part in the protocol, and *)
+(* what they see is a prefix of the entries NoDoubleMetering bounds.       *)
 (*                                                                         *)
 (* Bug flags, each removing one safeguard:                                 *)
 (*   BugAppend  the entry is appended after a separate check (list, then   *)
@@ -125,6 +132,13 @@ Drain(r) == /\ review[r] = "ended"
             /\ draining' = [s \in Sessions |-> draining[s] \/ (owner[s] = r /\ Acquired(s) /\ st[s] # "forgotten")]
             /\ UNCHANGED <<owner, st, alive, closed, ticket, metered, res, entries, saw, review, takenDrained, crossTaken, crashes, acq>>
 
+\* The release step, once the review's batches have run: every session acquired so far is drained while the review
+\* still runs. Sessions acquired after it are drained when the review ends.
+Release(r) == /\ review[r] = "running"
+              /\ \E s \in Sessions : owner[s] = r /\ Acquired(s) /\ st[s] # "forgotten" /\ ~draining[s]
+              /\ draining' = [s \in Sessions |-> draining[s] \/ (owner[s] = r /\ Acquired(s) /\ st[s] # "forgotten")]
+              /\ UNCHANGED <<owner, st, alive, closed, ticket, metered, res, entries, saw, review, takenDrained, crossTaken, crashes, acq>>
+
 \* A record of an ended review with no closer: drained (BugPrune: deleted with nothing closed or metered).
 Sweep(s) == /\ owner[s] # None
             /\ review[owner[s]] # "running"
@@ -189,7 +203,7 @@ Crash == /\ crashes < MaxCrash
          /\ UNCHANGED <<owner, st, alive, draining, closed, metered, res, entries, review, takenDrained, crossTaken, acq>>
 
 Next == \/ \E r \in Reviews, s \in Sessions : Reserve(r, s) \/ Take(r, s)
-        \/ \E r \in Reviews : End(r) \/ Drain(r)
+        \/ \E r \in Reviews : End(r) \/ Drain(r) \/ Release(r)
         \/ \E s \in Sessions : Acquire(s) \/ Give(s) \/ Drop(s) \/ Expire(s) \/ Sweep(s) \/ SweepTicket(s)
                                \/ Close(s) \/ Settle(s) \/ Forget(s)
         \/ \E c \in Closers, s \in Sessions : Check(c, s) \/ Append(c, s)

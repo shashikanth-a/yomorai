@@ -28,8 +28,10 @@ import type { Logger } from '@yomorai/telemetry';
  *   while waiting. The readiness deadline is fixed by the first probe, a step result, so it is the same on
  *   every replay of the Workflow; later probes are given it.
  * - MODEL-007: intent inference needs only the pull request, so its model call runs in a step of its own,
- *   `intent:infer`, from the start, beside the deployment probes and discovery. Intent analysis and scenario
- *   planning then share one step, `stage:plan_scenarios`, which waits for both and returns the plan.
+ *   `intent:infer`, from the start, beside the deployment probes and discovery, once the coordinator says the review
+ *   goes on. It is retried once, two seconds later; a failure after that is left to the intent stage, which makes the
+ *   call itself. Intent analysis and scenario planning then share one step, `stage:plan_scenarios`, which waits for
+ *   both and returns the plan.
  * - Once every batch has run, `browsers:release` closes the review's browser sessions (BROWSER-018): warm
  *   reuse is between the review's own batches and waves, never across reviews. It runs beside the stages
  *   that follow, which need no browser; the steps that may open a browser again (test candidates' self-checks)
@@ -142,6 +144,12 @@ const BATCH_RETRIES: StepConfig['retries'] = { limit: 3, delay: '15 seconds', ba
  */
 export const STAGE_STEPS: StageName[][] = [['execute_preview', 'execute_production', 'compare'], ['measure_performance'], ['describe_visual'], ['classify', 'report', 'publish'], ['generate_tests']];
 const VISION_RETRIES: StepConfig['retries'] = STAGE_RETRIES;
+/**
+ * MODEL-007: the intent step is an optimisation that planning waits for, never a stage of its own: one quick retry,
+ * then its failure is left to the intent stage, which makes the call itself. Its timeout bounds the wait at one model
+ * call's budget (MAX_CALL_MS, fallback included) and a retry, not a stage's.
+ */
+export const INTENT_STEP_CONFIG: StepConfig = { retries: { limit: 1, delay: '2 seconds', backoff: 'constant' }, timeout: '10 minutes' };
 const RELEASE_CONFIG: StepConfig = { retries: { limit: 2, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' };
 
 export const chunk = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
@@ -191,7 +199,7 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
 
   // MODEL-007: the intent model call needs only the pull request; it runs beside the probes and discovery. A failure
   // past its retries is not the review's: the intent stage then makes the call itself.
-  const intent = r.runIntent ? step.do('intent:infer', { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runIntent!()).catch(() => null) : null;
+  const intent = r.runIntent ? step.do('intent:infer', INTENT_STEP_CONFIG, () => r.runIntent!()).catch(() => null) : null;
   // Deployments: poll with durable sleep until ready or the readiness deadline; then the stage decides. The deadline
   // comes from the first probe's recorded result, so a replay after a sleep does not move it.
   let deadlineMs: number | undefined;

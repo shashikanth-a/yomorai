@@ -23,6 +23,10 @@
 (* With production's commit unknown, a difference nothing                  *)
 (* in the pull request reaches or names is inconclusive (drift).           *)
 (* The gate then decides the cause, and the moved element after it.        *)
+(* A scenario is linked as soon as its classification is in; when that    *)
+(* classification is withdrawn afterwards (the classifier turned out      *)
+(* unavailable), differences the one call was not about may be open: they *)
+(* are an evidence gap, never asked about in a second call.               *)
 (*                                                                         *)
 (* All combinations of facts are explored through the initial states.      *)
 (*                                                                         *)
@@ -40,10 +44,12 @@
 (*  BugSeed        a model link seeds a consequence (CLASS-018).           *)
 (*  BugAggregate   a DOM count next to an intended element is its          *)
 (*                 aggregate, whatever elements it counts (CLASS-021).     *)
+(*  BugRelink      a scenario whose classification was withdrawn after its *)
+(*                 call is linked again in a second call (CLASS-020).      *)
 (***************************************************************************)
 EXTENDS Naturals
 
-CONSTANTS Bug, BugConsequence, BugFailure, BugBudget, BugDrift, BugInjection, BugSeed, BugAggregate
+CONSTANTS Bug, BugConsequence, BugFailure, BugBudget, BugDrift, BugInjection, BugSeed, BugAggregate, BugRelink
 
 D == {"cause", "moved"}
 Proposals == {"none", "bad_quote", "bad_element", "verified"}
@@ -64,6 +70,7 @@ VARIABLES complete,   \* [D -> BOOLEAN] comparable evidence in both environments
           budget,     \* the review budget covers one linker call
           fork,       \* the pull request's head is in a fork
           relevant,   \* [D -> BOOLEAN] the item a proposal cites shares a content word with the element
+          withdrawn,  \* the classification the call was chosen on was withdrawn after it (model_unavailable)
           phase,      \* "link", "decide", "done"
           calls,      \* linker calls made
           gap,        \* an evidence gap records a skipped linker call
@@ -71,7 +78,7 @@ VARIABLES complete,   \* [D -> BOOLEAN] comparable evidence in both environments
           label,      \* [D -> Labels \cup {"none"}]
           via         \* [D -> Vias] the link that made it intended
 
-vars == <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, derivedKind, covered, budget, fork, relevant, phase, calls, gap, proposal, label, via>>
+vars == <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, derivedKind, covered, budget, fork, relevant, withdrawn, phase, calls, gap, proposal, label, via>>
 
 Init == /\ complete \in [D -> BOOLEAN]
         /\ detFail \in [D -> BOOLEAN]
@@ -85,6 +92,7 @@ Init == /\ complete \in [D -> BOOLEAN]
         /\ budget \in BOOLEAN
         /\ fork \in BOOLEAN
         /\ relevant \in [D -> BOOLEAN]
+        /\ withdrawn \in BOOLEAN
         /\ phase = "link"
         /\ calls = 0
         /\ gap = FALSE
@@ -119,20 +127,22 @@ Open(d) == complete[d] /\ ~detFail[d] /\ ~DetLinked(d)
 \* CLASS-019: production may have drifted, and nothing in the pull request reaches or names the element.
 Drift(d) == ~BugDrift /\ unknownProd /\ ~touched[d] /\ ~detFail[d]
 
-\* One call for the scenario's open differences, only within budget; otherwise a gap.
+\* One call for the scenario's open differences, only within budget; otherwise a gap. When the classification it was
+\* chosen on is withdrawn after the call, the scenario is linked again on the same answer, and what it was not about
+\* is a gap (BugRelink: a second call is made instead).
 Link == /\ phase = "link"
         /\ IF \E d \in D : Open(d)
            THEN IF budget \/ BugBudget
-                THEN /\ calls' = calls + 1
+                THEN /\ calls' = IF withdrawn /\ BugRelink THEN calls + 2 ELSE calls + 1
                      /\ \E p \in [D -> Proposals] :
                           /\ \A d \in D : ~Open(d) => p[d] = "none"
                           /\ proposal' = p
-                     /\ UNCHANGED gap
+                     /\ gap' = (withdrawn /\ ~BugRelink)
                 ELSE /\ gap' = TRUE
                      /\ UNCHANGED <<calls, proposal>>
            ELSE UNCHANGED <<calls, gap, proposal>>
         /\ phase' = "decide"
-        /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, derivedKind, covered, budget, fork, relevant, label, via>>
+        /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, derivedKind, covered, budget, fork, relevant, withdrawn, label, via>>
 
 \* The link of a difference, by preference: text, then consequence or aggregate, then a verified model proposal.
 ViaOf(d, causeIntended) ==
@@ -163,7 +173,7 @@ Decide == /\ phase = "decide"
              IN /\ via' = [via EXCEPT !["cause"] = vc, !["moved"] = vm]
                 /\ label' = [label EXCEPT !["cause"] = lc, !["moved"] = lm]
           /\ phase' = "done"
-          /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, derivedKind, covered, budget, fork, relevant, calls, gap, proposal>>
+          /\ UNCHANGED <<complete, detFail, textLink, touched, unknownProd, follows, heightMatch, derivedKind, covered, budget, fork, relevant, withdrawn, calls, gap, proposal>>
 
 Next == Link \/ Decide
 
@@ -171,7 +181,7 @@ Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 TypeOK == /\ phase \in {"link", "decide", "done"}
-          /\ calls \in 0..1
+          /\ calls \in 0..2
           /\ proposal \in [D -> Proposals]
           /\ label \in [D -> Labels \cup {"none"}]
           /\ via \in [D -> Vias]
@@ -203,6 +213,9 @@ NoLinkForFailure == \A d \in D : detFail[d] => label[d] # "intended_change"
 CallNeedsBudget == calls > 0 => budget
 AtMostOneCall == calls <= 1
 ProposalsOnlyForOpen == \A d \in D : proposal[d] # "none" => Open(d)
+
+\* CLASS-020: differences a scenario's one call was not about, after its classification was withdrawn, are a gap.
+WithdrawnIsGap == (phase # "link" /\ withdrawn /\ calls > 0) => gap
 
 \* CLASS-020: a call the budget could not cover is recorded as an evidence gap.
 SkippedCallIsGap == (phase # "link" /\ ~budget /\ \E d \in D : Open(d)) => gap

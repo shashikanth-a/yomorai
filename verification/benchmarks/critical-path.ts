@@ -13,6 +13,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { SequentialIds, type ModelProvider, type ModelRequest } from '@yomorai/core';
+import { YomoraiError } from '@yomorai/schemas';
 import { runReview, type EngineDeps } from '@yomorai/engine';
 import type { ReviewInput } from '@yomorai/engine';
 import type { PullRequestInfo, Scenario, StageName } from '@yomorai/schemas';
@@ -83,6 +84,25 @@ export interface ReplayOptions {
   intentReply?: string;
   /** Leave the intent call to the intent stage, as a host without an intent step does. */
   noIntentStep?: boolean;
+  /** The bound on model calls in flight at once (`models.maxConcurrentCalls`, MODEL-007). */
+  maxConcurrentCalls?: number;
+  /** Wraps the budget ledger (a tighter budget, a record of the reservations). */
+  ledger?: (ledger: EngineDeps['ledger']) => EngineDeps['ledger'];
+  /**
+   * Test candidates another step records while classification runs (as `generate_tests` of a retried or concurrent
+   * run would): the count is stored when the first classification batch answers.
+   */
+  testsDuringClassify?: number;
+  /** The review is cancelled before the Workflow starts. */
+  cancelled?: boolean;
+  /** The intent step's own work fails every time (a storage error, not the model's answer). */
+  intentStepFails?: boolean;
+  /** Preview also adds a paragraph with this text on /search (a second difference in its scenarios). */
+  secondDifference?: string;
+  /** The intent model states this change (scoped to /search's DOM), and the classifier cites it as intended. */
+  statedChange?: string;
+  /** Classification calls about more differences than this find the model unavailable (MODEL-016). */
+  classifyUnavailableAbove?: number;
 }
 
 export interface ReplayResult {
@@ -93,10 +113,18 @@ export interface ReplayResult {
   /** When each step started and ended, relative to the start. */
   steps: { name: string; startMs: number; endMs: number }[];
   /** What was published, in order: the verdict's conclusion and findings, for identical results across versions. */
-  published: { kind: string; conclusion: string; partialReasons: string[]; findings: { id: string; classification: string; severity: string; rules: string[] }[] }[];
+  published: {
+    kind: string;
+    conclusion: string;
+    partialReasons: string[];
+    testCandidates: number;
+    findings: { id: string; classification: string; severity: string; rules: string[] }[];
+  }[];
   status: string;
   /** Model calls made, by task. */
   modelCalls: { intent: number; classify: number; link: number };
+  /** The stored model I/O records: their evidence ids, with the task each was for, in id order (LIFE-014). */
+  modelIo: { id: string; checkpoint: string }[];
 }
 
 export const ROUTES = ['/', '/products', '/cart', '/checkout', '/account', '/search', '/help'];
@@ -116,8 +144,11 @@ function scriptedModel(vt: VirtualTime, t: ReplayTimings, o: ReplayOptions, star
       if (request.system.includes('state what this pull request intends')) {
         calls.intent++;
         await vt.delay(t.intentMs);
+        const items = o.statedChange
+          ? [{ kind: 'expected_visual_change', statement: o.statedChange + '.', basis: 'description', quote: o.statedChange, routes: ['/search'], components: [], categories: ['dom'] }]
+          : [];
         return {
-          text: o.intentReply ?? JSON.stringify({ summary: 'Adds a sale button.', items: [], uncertainty: { level: 'low', reasons: [] } }),
+          text: o.intentReply ?? JSON.stringify({ summary: 'Adds a sale button.', items, uncertainty: { level: 'low', reasons: [] } }),
           model: 'scripted-reasoner',
           usage: { inputTokens: 900, outputTokens: 300 },
         };
@@ -134,15 +165,26 @@ function scriptedModel(vt: VirtualTime, t: ReplayTimings, o: ReplayOptions, star
       calls.classify++;
       const ids = [...text(request).matchAll(/"id": "(O-\d+)"/g)].map((m) => m[1]!);
       await vt.delay(t.classifyMs + t.classifyPerObservationMs * ids.length);
+      if (o.classifyUnavailableAbove !== undefined && ids.length > o.classifyUnavailableAbove) throw new YomoraiError('model_unavailable', 'The classifier did not answer.');
       o.onClassified?.(ids.length, vt.now - start);
+      // The stated change's item, and the second difference (the added paragraph's structure change), which the
+      // classifier says it intends.
+      const itemId = o.statedChange
+        ? ([
+            ...text(request)
+              .slice(0, text(request).indexOf(o.statedChange))
+              .matchAll(/"id": "(I-\d+)"/g),
+          ].at(-1)?.[1] ?? null)
+        : null;
+      const cited = new Set(o.secondDifference ? [...text(request).matchAll(/"id": "(O-\d+)",\n\s*"category": "[a-z]+",\n\s*"kind": "structure_change"/g)].map((m) => m[1]!) : []);
       return {
         text: JSON.stringify({
           proposals: ids.map((id) => ({
             observationId: id,
-            classification: 'unintended_change',
+            classification: itemId && cited.has(id) ? 'intended_change' : 'unintended_change',
             severity: 'medium',
             confidence: 0.8,
-            intentRef: null,
+            intentRef: itemId && cited.has(id) ? itemId : null,
             explanation: 'Not described.',
             recommendedAction: 'Check it.',
             evidenceRefs: [],
@@ -204,9 +246,26 @@ export async function replayReview(t: ReplayTimings, o: ReplayOptions = {}): Pro
     const config = configWith({
       routes: { framework: 'none', discover: [], include: ROUTES.map((path) => ({ path, critical: true })) },
       defaultViewports: ['desktop-1440', 'mobile-390'],
+      ...(o.maxConcurrentCalls ? { models: { maxConcurrentCalls: o.maxConcurrentCalls } } : {}),
     });
     const modelCalls = { intent: 0, classify: 0, link: 0 };
-    const model = scriptedModel(vt, t, o, start, modelCalls);
+    let reviewOf = '';
+    let recordTests: (() => Promise<void>) | null = null;
+    const model = scriptedModel(
+      vt,
+      t,
+      {
+        ...o,
+        onClassified: (n, at) => {
+          o.onClassified?.(n, at);
+          const record = recordTests;
+          recordTests = null;
+          if (record) void record();
+        },
+      },
+      start,
+      modelCalls,
+    );
     const changed = new Set(o.changedRoutes ?? ['/']);
     const engine = await createLocalEngine({
       repository: 'acme/shop',
@@ -218,6 +277,12 @@ export async function replayReview(t: ReplayTimings, o: ReplayOptions = {}): Pro
           await vt.delay(t.executionMs);
           // An unchanged route's preview is the production page.
           const r = await browser.execute(changed.has(req.scenario.route) ? req : { ...req, environment: 'production' });
+          if (o.secondDifference && req.environment === 'preview' && req.scenario.route === '/search') {
+            const [c] = r.checkpoints;
+            const nodes = c!.dom!.nodes;
+            const p = { ...nodes[1]!, id: 9, text: o.secondDifference, attrs: { class: 'sale-end' }, path: 'html>p:9', box: { x: 0, y: 400, width: 300, height: 30 } };
+            return { ...r, environment: req.environment, checkpoints: [{ ...c!, dom: { ...c!.dom!, nodes: [...nodes, p] } }] };
+          }
           return { ...r, environment: req.environment };
         },
       },
@@ -233,6 +298,7 @@ export async function replayReview(t: ReplayTimings, o: ReplayOptions = {}): Pro
           kind,
           conclusion: p.report.conclusion,
           partialReasons: p.report.partialReasons,
+          testCandidates: p.report.testCandidates ?? 0,
           findings: p.report.findings.map((f) => ({ id: f.id, classification: f.classification, severity: f.severity, rules: [...f.gate.rules] })),
         });
       },
@@ -262,6 +328,12 @@ export async function replayReview(t: ReplayTimings, o: ReplayOptions = {}): Pro
       engine.coordinator.approve({ prNumber: pr.number, sha: pr.headSha, actor: 'local:test', permission: 'admin', channel: 'cli' });
     engine.coordinator.startExecution(created.reviewId);
     const r = engine.coordinator.getReview(created.reviewId)!;
+    reviewOf = r.id;
+    if (o.cancelled) engine.coordinator.cancel({ reviewId: r.id, reason: 'pull_request_closed', actor: { type: 'system', id: 'test' } });
+    if (o.testsDuringClassify !== undefined) {
+      const count = o.testsDuringClassify;
+      recordTests = () => engine.deps.store.put(reviewOf, 'generate_tests', { count });
+    }
     const input: ReviewInput = {
       reviewId: r.id,
       traceId: r.traceId,
@@ -281,7 +353,7 @@ export async function replayReview(t: ReplayTimings, o: ReplayOptions = {}): Pro
       ...raw,
       store: delayed(raw.store, vt, t.callMs, count),
       blobs: delayed(raw.blobs, vt, t.callMs, count),
-      ledger: delayed(raw.ledger, vt, t.callMs, count),
+      ledger: delayed(o.ledger ? o.ledger(raw.ledger) : raw.ledger, vt, t.callMs, count),
       coordinator: delayed(raw.coordinator, vt, t.callMs, count),
       publish: async (p) => {
         count();
@@ -292,20 +364,44 @@ export async function replayReview(t: ReplayTimings, o: ReplayOptions = {}): Pro
     };
     const run = (opts: Parameters<typeof runReview>[2]) => runReview(deps, input, opts);
     const steps: ReplayResult['steps'] = [];
+    // Each step is retried as Workflows retries it: up to `limit` more times, waiting `delay` (doubled each time when
+    // exponential) between attempts.
+    const delayMs = (delay: string) => {
+      const [n, unit] = delay.split(' ');
+      return Number(n) * (unit!.startsWith('second') ? 1000 : unit!.startsWith('minute') ? 60_000 : 1);
+    };
     const runtime: StepRuntime = {
-      do: async (name, _config, work) => {
+      do: async (name, config, work) => {
         const startMs = vt.now - start;
         await vt.delay(t.stepMs);
-        const out = await stepOf.run(name, work);
-        steps.push({ name, startMs, endMs: vt.now - start });
-        return out;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const out = await stepOf.run(name, work);
+            steps.push({ name, startMs, endMs: vt.now - start });
+            return out;
+          } catch (error) {
+            if (attempt >= config.retries.limit) {
+              steps.push({ name, startMs, endMs: vt.now - start });
+              throw error;
+            }
+            const base = delayMs(config.retries.delay);
+            await vt.delay(config.retries.backoff === 'exponential' ? base * 2 ** attempt : config.retries.backoff === 'linear' ? base * (attempt + 1) : base);
+          }
+        }
       },
       sleep: (_name, ms) => vt.delay(ms),
     };
     const reviewSteps: ReviewSteps = {
       probeDeployments: async () => (await vt.delay(t.callMs), { ready: true }),
       runUntil: async (stage: StageName) => run({ until: stage }),
-      ...(o.noIntentStep ? {} : { runIntent: async () => run({ intent: true }) }),
+      ...(o.noIntentStep
+        ? {}
+        : {
+            runIntent: async () => {
+              if (o.intentStepFails) throw new Error('storage unavailable');
+              return run({ intent: true });
+            },
+          }),
       runPerformance: async () => run({ performance: true }),
       runVision: async () => run({ vision: true }),
       planned: async () => {
@@ -323,7 +419,11 @@ export async function replayReview(t: ReplayTimings, o: ReplayOptions = {}): Pro
       releaseBrowsers: async () => vt.delay(t.releaseMs),
     };
     const outcome = await vt.run(() => runReviewSteps(runtime, reviewSteps));
+    const modelIo = (await raw.store.listEvidence(r.id))
+      .filter((e) => e.kind === 'model_io')
+      .map((e) => ({ id: e.id, checkpoint: e.metadata.checkpoint }))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     await engine.close();
-    return { verdictMs: (verdictAt ?? Number.NaN) - start, callsByStep, steps, published, status: outcome.status, modelCalls };
+    return { verdictMs: (verdictAt ?? Number.NaN) - start, callsByStep, steps, published, status: outcome.status, modelCalls, modelIo };
   });
 }

@@ -17,6 +17,14 @@ ID MODEL-007. Independent model calls of a review (classification batches, the v
 - **WHEN** one classification batch has answered for every difference of a scenario and another batch is still running
 - **THEN** that scenario's linker call starts, and the findings are the same as when every batch answers at once
 
+#### Scenario: Linking under a tight budget
+- **WHEN** a scenario is ready to link while a classification batch has not yet reserved its call, and the budget left covers that batch but not both calls
+- **THEN** the linker call reserves only after every batch has reserved, the batch is made, and the linker call is refused and recorded as an evidence gap, whichever model answers first
+
+#### Scenario: Classification unavailable after early linking
+- **WHEN** a scenario was linked on one batch's answer and another batch then finds the model unavailable, so that no classification counts and a difference of that scenario the call was not about becomes open
+- **THEN** no second linker call is made for that scenario: its one call's answer is used again, and the difference it was not about is recorded as an evidence gap
+
 ### Requirement: Screenshots redacted before vision calls
 ID MODEL-008 (critical). Before any image is sent to a model, regions covered by configured masks and secret selectors, and regions of text nodes in which the redactor finds a secret or configured sensitive pattern, SHALL be filled with an opaque colour in the image itself; an image whose sensitive regions cannot be determined SHALL NOT be sent, and the call SHALL be skipped with reason `image_not_redactable`.
 

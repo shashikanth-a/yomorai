@@ -72,7 +72,7 @@ if ! { [ -f "$JAR" ] && verify "$JAR"; }; then
   mv "$tmp" "$JAR"
 fi
 
-MODELS="${TLC_MODELS:-approval:Approval execution:Execution budget:Budget budget:Sessions isolation:Isolation classification:Classification classification:IntentLink cache:Cache}"
+MODELS="${TLC_MODELS:-approval:Approval execution:Execution budget:Budget budget:Sessions budget:ModelCalls isolation:Isolation classification:Classification classification:IntentLink cache:Cache}"
 
 # Every run, in report order: "<index> <dir> <module> <cfg>".
 jobs=""

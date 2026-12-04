@@ -1823,13 +1823,14 @@ requirements:
         ref: "[CLASS-020]"
       - kind: model
         where: formal/classification/IntentLink.tla
-        ref: ModelLinkVerified, CallNeedsBudget, AtMostOneCall, ProposalsOnlyForOpen, SkippedCallIsGap
+        ref: ModelLinkVerified, CallNeedsBudget, AtMostOneCall, ProposalsOnlyForOpen, SkippedCallIsGap, WithdrawnIsGap
       - kind: property
         where: verification/model-based/
         ref: "[CLASS-020]"
     tasks:
       - "7.2"
       - "9.6"
+      - "9.7"
   - id: CLASS-021
     title: DOM counts made of intended elements
     capability: finding-classification
@@ -2922,9 +2923,13 @@ requirements:
       - Seven classification batches
       - Intent while the deployments are polled
       - Linking while classification runs
+      - Linking under a tight budget
+      - Classification unavailable after early linking
     methods:
       - acceptance
       - integration
+      - model
+      - property
     artifacts:
       - kind: acceptance
         where: packages/**, apps/**, verification/acceptance/**
@@ -2932,9 +2937,16 @@ requirements:
       - kind: integration
         where: verification/contracts/, verification/conformance/
         ref: "[MODEL-007]"
+      - kind: model
+        where: formal/budget/ModelCalls.tla
+        ref: ClassifyBeforeLinks, BoundRespected, EveryCallDecided
+      - kind: property
+        where: verification/model-based/
+        ref: "[MODEL-007]"
     tasks:
       - "2.6"
       - "9.6"
+      - "9.7"
   - id: MODEL-008
     title: Screenshots redacted before vision calls
     capability: model-adapters
@@ -4269,6 +4281,7 @@ requirements:
       - Eviction during production execution
       - Eviction inside a shared step
       - Deployment not ready
+      - Intent step
       - Step state in one read
     methods:
       - acceptance
@@ -4280,6 +4293,7 @@ requirements:
       - "3.1"
       - "3.11"
       - "9.6"
+      - "9.7"
       - "10.1"
       - "11.1"
       - "11.2"
@@ -4295,6 +4309,7 @@ requirements:
     acceptance:
       - Invalid configuration
       - Retried batch
+      - Model calls finishing in another order
     methods:
       - acceptance
     artifacts:
@@ -4303,6 +4318,7 @@ requirements:
         ref: "[LIFE-014]"
     tasks:
       - "3.2"
+      - "9.7"
       - "17.1"
   - id: LIFE-015
     title: Verdict first, descriptions once
@@ -5453,6 +5469,7 @@ requirements:
         where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
         ref: "[TESTGEN-005]"
     tasks:
+      - "9.7"
       - "12.1"
       - "12.2"
       - "12.3"
@@ -5501,6 +5518,7 @@ requirements:
         ref: must be killed
     tasks:
       - "7.1"
+      - "9.7"
   - id: BUDGET-003
     title: Reconciliation
     capability: usage-budget
