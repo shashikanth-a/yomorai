@@ -20,6 +20,7 @@
       "kinds": [
         "layout_shift"
       ],
+      "summaryIncludes": "Order summary",
       "route": "/checkout",
       "classification": "unintended_change"
     },

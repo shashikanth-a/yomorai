@@ -116,6 +116,11 @@ export function addedRuns(patch: string): string[] {
   return runs;
 }
 
+/** The author's blocks as a reader sees them, not normalised: the title, each visible block of the description, each label. */
+export function authorTextBlocks(pr: Pick<PullRequestText, 'title' | 'body' | 'labels'>): string[] {
+  return [pr.title, ...descriptionBlocks(pr.body), ...(pr.labels ?? [])].filter((t) => t.trim() !== '');
+}
+
 /** Every block of the pull request a quote may come from, normalised, with its origin. */
 export function quoteBlocks(pr: PullRequestText): { origin: QuoteOrigin; text: string }[] {
   const author = [pr.title, ...descriptionBlocks(pr.body), ...(pr.labels ?? [])];

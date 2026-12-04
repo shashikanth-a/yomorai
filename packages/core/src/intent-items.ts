@@ -1,5 +1,5 @@
 import type { IntentRecord, Observation } from '@yomorai/schemas';
-import { MIN_MODEL_QUOTE_CHARS, quoteLength, quoteOrigin, type PullRequestText, type QuoteOrigin } from './quote.ts';
+import { authorTextBlocks, MIN_MODEL_QUOTE_CHARS, normaliseQuoteText, quoteLength, quoteOrigin, type PullRequestText, type QuoteOrigin } from './quote.ts';
 
 /**
  * Facts about intent items that both the classification gate (CLASS-013, CLASS-016) and the intent links
@@ -79,4 +79,102 @@ export function elementWords(o: Pick<Observation, 'selector' | 'component'>): Se
     if (tag && !GENERIC_TAGS.has(tag.toLowerCase())) out.add(tag.toLowerCase());
   }
   return out;
+}
+
+/* ------------------------------------------------------------- CLASS-023 */
+
+/**
+ * CLASS-023: the property class a difference changes, when it is one an intent item has to state: the four
+ * style properties the visual analysis compares (colour, spacing, border radius, typography) and any change to
+ * accessibility semantics. Null for every other kind (an element added or removed, a layout shift, a text or
+ * pixel change), which the item's route, category and element targets alone decide.
+ */
+export type PropertyClass = 'colour' | 'spacing' | 'shape' | 'typography' | 'accessibility';
+
+const KIND_CLASS: Readonly<Record<string, PropertyClass>> = {
+  colour_change: 'colour',
+  spacing_change: 'spacing',
+  border_radius_change: 'shape',
+  typography_change: 'typography',
+};
+
+export function propertyClass(o: Pick<Observation, 'kind' | 'category'>): PropertyClass | null {
+  return KIND_CLASS[o.kind] ?? (o.category === 'accessibility' ? 'accessibility' : null);
+}
+
+/** CLASS-023: the words that state each property class. Fixed, so the same text always states the same classes. */
+const PROPERTY_WORDS: Readonly<Record<PropertyClass, ReadonlySet<string>>> = {
+  colour: new Set(
+    'color colors colour colours colored coloured recolor recolour palette hue hues tint tints shade shades contrast background backgrounds foreground theme themes rgb rgba hsl hsla oklch'.split(' '),
+  ),
+  spacing: new Set('spacing padding paddings margin margins space spaces gap gaps gutter gutters whitespace indent indentation inset'.split(' ')),
+  shape: new Set('radius radii rounded round rounder pill pills corner corners circular'.split(' ')),
+  typography: new Set('font fonts typeface typefaces typography typographic bold italic weight serif kerning'.split(' ')),
+  accessibility: new Set(
+    'aria accessible accessibility a11y screen reader screenreader label labels labelled labeled role roles alt focus focusable keyboard tabindex landmark landmarks heading headings contrast wcag'.split(
+      ' ',
+    ),
+  ),
+};
+
+/** Words that make a block deny or withdraw what it mentions ("No colour changes"), so it states no class. */
+const NEGATION = new Set(['no', 'not', 'never', 'without', 'nothing', 'unchanged', 'none']);
+
+/** Lower-case words of a text, camelCase and kebab-case split. */
+const plainWords = (text: string): string[] =>
+  text
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+
+/** The property classes a block of the author's text states; a negating block states none. */
+export function statedClasses(text: string): Set<PropertyClass> {
+  const ws = plainWords(text);
+  const out = new Set<PropertyClass>();
+  if (ws.some((w) => NEGATION.has(w)) || /n['\u2019]t\b/i.test(text)) return out;
+  for (const [cls, vocabulary] of Object.entries(PROPERTY_WORDS) as [PropertyClass, ReadonlySet<string>][]) if (ws.some((w) => vocabulary.has(w))) out.add(cls);
+  // A colour literal (#6b6058) states a colour as plainly as the word does.
+  if (/(^|[^\w&])#[0-9a-f]{3}([0-9a-f]{3})?([0-9a-f]{2})?\b/i.test(text)) out.add('colour');
+  return out;
+}
+
+/**
+ * CLASS-023: the property classes the author's own words state for an item. An item grounded in the author's
+ * text (title, description, labels) states what the author's blocks holding its quote state: the sentence or
+ * list item the author wrote, not the model's paraphrase in a statement. An item grounded only in the diff
+ * states what the diff does, which shows a cause, not an intent: it states a class only when some block of
+ * the author's text does.
+ */
+export function authorStatedClasses(item: IntentItem, origin: QuoteOrigin, pr: PullRequestText): Set<PropertyClass> {
+  const quote = normaliseQuoteText(item.quote ?? '');
+  const blocks = authorTextBlocks(pr).filter((b) => origin === 'diff' || (quote !== '' && normaliseQuoteText(b).includes(quote)));
+  const out = new Set<PropertyClass>();
+  for (const block of blocks) for (const c of statedClasses(block)) out.add(c);
+  return out;
+}
+
+/** CLASS-023: the words of a component name, camelCase split (`FiltersDialog` -> filters, dialog). */
+export const componentWords = (name: string): string[] => words(name.replace(/([a-z0-9])([A-Z])/g, '$1 $2'));
+
+/** A page's own name for an element (id, test id, class), unless generated (a digit or a CSS-modules `__` part). */
+const ownName = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' && !/\d/.test(v) && !v.includes('__') ? v : null);
+
+/**
+ * CLASS-023: whether the observed element is within the item's stated targets: the item names no component
+ * (it speaks for the whole of its routes), or a component of the item shares a word with the element's
+ * identity: its recorded component, test id, id or tag (see `elementWords`), or the id, test id or class
+ * names the page gives it (`facts.elementNames`, recorded from the DOM). An element code cannot identify is
+ * within no named target.
+ */
+export function elementWithinTargets(item: IntentItem, o: Pick<Observation, 'selector' | 'component' | 'facts'>): boolean {
+  if (item.components.length === 0) return true;
+  const element = elementWords(o);
+  const names = (o.facts as Record<string, unknown>)['elementNames'];
+  if (names && typeof names === 'object') {
+    const n = names as Record<string, unknown>;
+    const own = [n['id'], n['testId'], ...(Array.isArray(n['classes']) ? n['classes'] : [])].map(ownName);
+    for (const name of own) if (name !== null) for (const w of componentWords(name)) element.add(w);
+  }
+  return item.components.some((c) => componentWords(c).some((w) => element.has(w)));
 }

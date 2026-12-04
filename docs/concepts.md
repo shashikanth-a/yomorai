@@ -228,6 +228,32 @@ An intent item is accepted for an observation only when every one of these holds
   element (the element's test id, id or tag), and its quote is the author's
   own words (title, description or labels), not only code of the diff. An
   invariant naming the route always wins.
+- it **covers this difference**, as code can check it, not only its route
+  and category (CLASS-023):
+  - the observed element is within the item's targets
+    (`intent_ref_element_not_covered`): the item names no component, or one
+    of its components shares a word with the element's identity (its
+    recorded component, the selector's test id, id or tag, or the id, test id
+    and class names the page gives it). An element that cannot be identified
+    is within no named component;
+  - for a style-property difference (colour, spacing, border radius,
+    typography) or any accessibility difference, the author's own words state
+    that property class (`intent_ref_property_not_stated:<class>`). The words
+    come from the description block, title or label holding the item's
+    quote; for an item that quotes only the diff (a changed file path), from
+    anything the author wrote. The diff shows what the change causes, not
+    what the author meant. A block that denies a change ("No colour changes")
+    states nothing, and a model's paraphrase never counts. A layout shift,
+    a size change, an added or removed element or a text change has no
+    property class: any of them can cause it, so the checks above decide it.
+
+  Example: a pull request titled "Use icon for dialog close button", whose
+  description lists `src/styles/tokens.css` as a "token touch-up", lightens
+  the muted text colour on every page. A model citing the design-token item
+  derived from the diff, the title, or the dialog icon item to call the
+  colour change of the brand subtitle intended is refused: the subtitle is
+  none of the token item's components, and nothing the author wrote mentions
+  a colour. The finding stays `unintended_change`.
 
 Consequences:
 

@@ -39,7 +39,7 @@ export interface CapturedVariant {
   observations: unknown[];
   evidenceIds: string[];
   baseline: string;
-  expected: { findings: { category: string; kinds?: string[]; kind?: string; route: string; classification: string }[] };
+  expected: { findings: { category: string; kinds?: string[]; kind?: string; route: string; classification: string; summaryIncludes?: string }[] };
   calls: CapturedCall[];
 }
 

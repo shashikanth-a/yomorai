@@ -395,6 +395,10 @@ export interface ClassificationFacts {
   inv: InvariantFact;
   /** The item names a component matching the observed element. */
   element: boolean;
+  /** CLASS-023: the observed element is within the item's targets, or it names none. Implied by `element`. */
+  inTargets: boolean;
+  /** CLASS-023: not a style or accessibility difference, or the author's words state its property class. */
+  propStated: boolean;
   envCause: boolean;
   hint: 'medium' | 'high';
 }
@@ -418,9 +422,12 @@ export const quoteGrounded = (f: ClassificationFacts): boolean => f.quote === 'd
 /** The model's `NotContradicted` (CLASS-013 specificity). */
 const notContradicted = (f: ClassificationFacts): boolean => f.inv === 'none' || f.inv === 'ungrounded' || (f.inv === 'broad' && f.itemScope === 'explicit' && f.quote === 'author' && f.element);
 
-/** The model's `IntentAccepted` (CLASS-013, INTENT-007). */
+/** The model's `Covers` (CLASS-023). */
+const covers = (f: ClassificationFacts): boolean => f.inTargets && f.propStated;
+
+/** The model's `IntentAccepted` (CLASS-013, CLASS-023, INTENT-007). */
 const intentAccepted = (f: ClassificationFacts, proposal: Label): boolean =>
-  proposal === 'intended_change' && quoteGrounded(f) && (f.itemScope === 'explicit' || (f.itemScope === 'partial' && !f.detFail)) && notContradicted(f);
+  proposal === 'intended_change' && quoteGrounded(f) && (f.itemScope === 'explicit' || (f.itemScope === 'partial' && !f.detFail)) && notContradicted(f) && covers(f);
 
 /** The model's `Decide` operator. */
 export function classificationDecide(f: ClassificationFacts, proposal: Label): Label {
@@ -452,6 +459,7 @@ export const classificationInvariants: Record<string, (f: ClassificationFacts, o
   IntendedNeedsIntentRef: (f, { label: l }) => l !== 'intended_change' || (f.complete && f.itemScope !== 'none'),
   IntendedNeedsGroundedScopedItem: (f, { label: l }) => l !== 'intended_change' || (quoteGrounded(f) && (f.itemScope === 'partial' || f.itemScope === 'explicit')),
   InvariantRespected: (f, { label: l }) => l !== 'intended_change' || notContradicted(f),
+  IntendedNeedsVerifiedCoverage: (f, { label: l }) => l !== 'intended_change' || covers(f),
   SeverityNotRaisedByModel: (f, o) => o.severity !== 'high' || f.hint === 'high',
   FailureIntendedOnlyByExplicitItem: (f, { label: l }) => !(l === 'intended_change' && f.detFail) || f.itemScope === 'explicit',
   DeterministicSeverityKept: (f, o) => !(o.label === 'confirmed_regression' && f.hint === 'high') || o.severity === 'high',

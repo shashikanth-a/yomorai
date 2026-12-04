@@ -11,7 +11,7 @@ import {
   type Severity,
   type VisualDescription,
 } from '@yomorai/schemas';
-import { elementWords, groundedOrigin, invariantEffective, routeBroad, UNCHANGED_KINDS, words } from './intent-items.ts';
+import { authorStatedClasses, elementWithinTargets, elementWords, groundedOrigin, invariantEffective, propertyClass, routeBroad, UNCHANGED_KINDS, words } from './intent-items.ts';
 import { PRODUCTION_DRIFT_ACTION, PRODUCTION_UNKNOWN_ACTION, productionDrift, type VerifiedLink } from './intent-link.ts';
 import { type PullRequestText, type QuoteOrigin } from './quote.ts';
 
@@ -35,7 +35,9 @@ export { elementWords } from './intent-items.ts';
  * severity through CLASS-005 (CLASS-012). An intent item justifies a change
  * only when it is scoped, quoted verbatim from the pull request, and, for a
  * deterministic failure, names the failure's category and route (CLASS-013,
- * INTENT-007).
+ * INTENT-007), and when it covers this very difference: the observed element
+ * is within its targets and the author's words state the property class a
+ * style or accessibility difference changes (CLASS-023).
  */
 
 export interface GateInput {
@@ -175,6 +177,12 @@ function acceptedIntentRef(proposal: ClassificationProposal, o: Observation, int
       !overridesInvariant(item, origin, i, o, intent),
   );
   if (contradicted) return { ok: false, rule: 'intent_ref_contradicted_by_invariant' };
+  // CLASS-023: the item must cover THIS difference, as code can check it, not only its route and category.
+  // The observed element is within the item's targets (or the item names none) ...
+  if (!elementWithinTargets(item, o)) return { ok: false, rule: 'intent_ref_element_not_covered' };
+  // ... and a changed style property or accessibility semantics is one the author's own words state.
+  const cls = propertyClass(o);
+  if (cls !== null && (pr === null || !authorStatedClasses(item, origin, pr).has(cls))) return { ok: false, rule: 'intent_ref_property_not_stated:' + cls };
   return { ok: true, id: item.id };
 }
 

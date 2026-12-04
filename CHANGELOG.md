@@ -6,6 +6,14 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- The classification gate accepts a model's intent reference only for a difference the cited item covers: the element
+  is within the item's components (or it names none), and for a colour, spacing, border-radius, typography or
+  accessibility difference the author's own words state that property class. A classification benchmark of the replay
+  set found every model calling the a11y-regression variant's undescribed muted-text colour change on `/products`
+  ("token touch-up") intended, and the gate accepting it, because it checked only the item's route, category, quote
+  and invariants. Refusals are recorded as `intent_ref_element_not_covered` and `intent_ref_property_not_stated`
+  (CLASS-023). The replay labels tell the footer's described shift from the order summary's undescribed one on
+  `/checkout`: an expected entry may name `summaryIncludes` (VERIFY-011).
 - On Cloudflare, a review's Workflow instance and batch runners, and any repository agent or installation ledger
   created from now on, are created with a location hint: `YOMORAI_LOCATION_HINT`, or else the region D1 reports
   serving from. A live review's steps took 230 to 270 ms per D1, R2 and Durable Object call against 0.1 ms of SQL,

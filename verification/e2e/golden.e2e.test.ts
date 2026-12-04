@@ -19,7 +19,7 @@ import { reviewVariant, type VariantReview } from './review.ts';
 
 interface Expected {
   routes: string[] | null;
-  findings: { category: string; kinds: string[]; route: string; classification: string }[];
+  findings: { category: string; kinds: string[]; route: string; classification: string; summaryIncludes?: string }[];
   conclusion: string[];
   axeRules?: string[];
   noOtherRegressionsAtOrAbove: Severity;
@@ -57,7 +57,14 @@ function check(report: ReviewReport, expected: Expected) {
   const describeFinding = (f: Finding) => [f.category, f.observation.kind, f.route, f.classification, f.severity].join(' | ');
   const all = report.findings.map(describeFinding).join('\n');
   for (const e of expected.findings) {
-    const hit = report.findings.some((f) => f.category === e.category && e.kinds.includes(f.observation.kind) && f.route === e.route && f.classification === e.classification);
+    const hit = report.findings.some(
+      (f) =>
+        f.category === e.category &&
+        e.kinds.includes(f.observation.kind) &&
+        f.route === e.route &&
+        f.classification === e.classification &&
+        (e.summaryIncludes === undefined || f.observation.summary.includes(e.summaryIncludes)),
+    );
     expect(hit, 'missing ' + JSON.stringify(e) + '\nfound:\n' + all).toBe(true);
   }
   // Nothing else is reported as a regression or unintended change at this level.

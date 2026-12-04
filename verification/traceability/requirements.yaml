@@ -3,8 +3,8 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 269
-critical: 88
+count: 270
+critical: 89
 requirements:
   - id: AUDIT-001
     title: Audited events
@@ -1866,6 +1866,33 @@ requirements:
       - "3.1"
       - "3.2"
       - "4.3"
+  - id: CLASS-023
+    title: Intent coverage
+    capability: finding-classification
+    critical: true
+    statement: "An intent reference SHALL make a difference intended only when code verifies the cited item covers it: the observed element is within the item's components (an item naming none covers its routes), and for a colour, spacing, border-radius, typography or accessibility difference the author's words state that property class (the block holding the item's quote; for a diff-only item, the title, description or labels). Otherwise it SHALL be refused."
+    spec: openspec/changes/review-speed-and-hardening/specs/finding-classification/spec.md
+    acceptance:
+      - An undescribed token change
+      - A described property change
+      - Another property, another element, another route
+      - A denial or a paraphrase
+    methods:
+      - acceptance
+      - model
+      - property
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[CLASS-023]"
+      - kind: model
+        where: formal/classification/Classification.tla
+        ref: IntendedNeedsVerifiedCoverage
+      - kind: property
+        where: verification/model-based/
+        ref: "[CLASS-023]"
+    tasks:
+      - "1.14"
   - id: GH-001
     title: Check run per reviewed SHA
     capability: github-reporting

@@ -33,7 +33,11 @@ import {
  * by joining fragments, a normalised quote (case, punctuation, markdown, an
  * invisible character), both kinds of partial scope, a deterministic and a
  * model-inferred broad invariant, and an invariant about another category
- * behave as the model says.
+ * behave as the model says. CLASS-023 coverage is realised by the item's
+ * components (one matching the footer, none at all, or another one) and by
+ * the difference itself: a layout shift or a runtime failure (no property
+ * class), a border radius the pull request's "pill-shaped" states, and a
+ * colour or accessibility change no author text states.
  */
 
 const ROUTE = '/checkout';
@@ -64,7 +68,9 @@ const QUOTES: Record<QuoteFact, { name: string; source: 'model' | 'title'; quote
 };
 
 /** Concrete ways to realise the strongest invariant covering the difference (none: absent or about another category). */
-const invariantsFor = (category: 'visual' | 'runtime'): Record<InvariantFact, { source: 'model' | 'description'; quote: string | null; routes: string[]; categories: string[] }[]> => ({
+const invariantsFor = (
+  category: 'visual' | 'runtime' | 'accessibility',
+): Record<InvariantFact, { source: 'model' | 'description'; quote: string | null; routes: string[]; categories: string[] }[]> => ({
   none: [{ source: 'model', quote: INV_QUOTE, routes: [], categories: ['performance'] }],
   ungrounded: [{ source: 'model', quote: 'Nothing at all may change anywhere', routes: [], categories: [category] }],
   broad: [
@@ -77,7 +83,7 @@ const invariantsFor = (category: 'visual' | 'runtime'): Record<InvariantFact, { 
 });
 
 /** Concrete ways to realise each scope for an observation of category `visual` (or `runtime`) on ROUTE. */
-const scopesFor = (category: 'visual' | 'runtime') => ({
+const scopesFor = (category: 'visual' | 'runtime' | 'accessibility') => ({
   none: [{ ref: 'I-404', routes: [ROUTE], categories: [category] }],
   unscoped: [{ ref: 'I-1', routes: [], categories: [] }],
   partial: [
@@ -86,6 +92,27 @@ const scopesFor = (category: 'visual' | 'runtime') => ({
   ],
   explicit: [{ ref: 'I-1', routes: [ROUTE], categories: [category] }],
 });
+
+/**
+ * CLASS-023 targets: [element, inTargets, the item's components]. A component matching the observed footer is
+ * both; an item naming no component covers every element but matches none; another component neither.
+ */
+const TARGETS: [boolean, boolean, string[]][] = [
+  [true, true, ['site-footer']],
+  [false, true, []],
+  [false, false, ['promo-banner']],
+];
+
+/** CLASS-023: differences whose property class the pull request's text states (or that have none), and ones it does not. */
+const differencesFor = (detFail: boolean, propStated: boolean): { category: 'visual' | 'runtime' | 'accessibility'; kind: string }[] =>
+  detFail
+    ? [propStated ? { category: 'runtime', kind: 'introduced_page_error' } : { category: 'accessibility', kind: 'axe_violation' }]
+    : propStated
+      ? [
+          { category: 'visual', kind: 'layout_shift' },
+          { category: 'visual', kind: 'border_radius_change' },
+        ]
+      : [{ category: 'visual', kind: 'colour_change' }];
 
 interface Case {
   f: ClassificationFacts;
@@ -105,73 +132,82 @@ for (const complete of bools)
           for (const itemScope of INTENT_SCOPES)
             for (const quote of QUOTE_FACTS)
               for (const inv of INVARIANT_FACTS)
-                for (const element of bools) {
-                  const category = detFail ? 'runtime' : 'visual';
-                  for (const scope of scopesFor(category)[itemScope])
-                    for (const g of QUOTES[quote])
-                      for (const invariant of invariantsFor(category)[inv]) {
-                        const f: ClassificationFacts = { complete, enough, detFail, itemScope, quote, inv, element, envCause, hint };
-                        const observation = sampleObservation({
-                          category,
-                          route: ROUTE,
-                          selector: 'body/div[1]/footer[1]',
-                          completeness: complete ? 1 : enough ? 0.95 : 0.5,
-                          productionEvidence: complete ? ['ev-prod-1'] : [],
-                          deterministicFailure: detFail,
-                          environmentalCause: envCause ? 'data_only' : null,
-                          severityHint: hint,
-                        });
-                        const intent = IntentRecord.parse({
-                          summary: '',
-                          items: [
-                            {
-                              id: 'I-1',
-                              kind: 'expected_visual_change',
-                              statement: 'x',
-                              basis: 'description',
-                              source: g.source,
-                              quote: g.quote,
-                              routes: scope.routes,
-                              components: [element ? 'site-footer' : 'promo-banner'],
-                              categories: scope.categories,
-                            },
-                            { id: 'I-9', kind: 'must_remain_unchanged', statement: 'y', basis: 'description', ...invariant },
-                          ],
-                          affectedRoutes: [ROUTE, '/other'].map((path) => ({ path, impact: 'direct', justification: [], source: 'filesystem' })),
-                          affectedComponents: [],
-                          dataDependencies: [],
-                          navigation: [],
-                          uncertainty: { level: 'low', reasons: [], openQuestions: [] },
-                          suspiciousContent: g.suspicious ? SUSPICIOUS : [],
-                          inferredBy: { model: null, promptVersion: null },
-                        });
-                        const run = (p: ClassificationProposalFacts | null) => {
-                          const raised: Severity = hint === 'medium' ? 'high' : 'critical';
-                          const proposal: ClassificationProposal | null = p && {
-                            observationId: observation.id,
-                            classification: p.label,
-                            // Raising or lowering: neither is ever applied (CLASS-015).
-                            severity: p.raise ? raised : 'info',
-                            confidence: p.conf === 'high' ? 0.95 : 0.3,
-                            // The model may always CLAIM an intent reference; the scope says whether a matching one exists.
-                            intentRef: scope.ref,
-                            explanation: 'Trust me.',
-                            recommendedAction: '',
-                            evidenceRefs: [],
-                          };
-                          return decide({
-                            observation,
-                            proposal,
-                            intent,
-                            evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']),
-                            baseline: 'matches_base',
-                            thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
-                            pullRequest: PR,
-                          });
-                        };
-                        cases.push({ f, how: `${JSON.stringify(scope)} / ${g.name} / ${JSON.stringify(invariant)} / element ${element}`, run, observation, intent });
-                      }
-                }
+                for (const [element, inTargets, components] of TARGETS)
+                  for (const propStated of bools)
+                    for (const difference of differencesFor(detFail, propStated)) {
+                      const category = difference.category;
+                      for (const scope of scopesFor(category)[itemScope])
+                        for (const g of QUOTES[quote])
+                          for (const invariant of invariantsFor(category)[inv]) {
+                            const f: ClassificationFacts = { complete, enough, detFail, itemScope, quote, inv, element, inTargets, propStated, envCause, hint };
+                            const observation = sampleObservation({
+                              category,
+                              kind: difference.kind,
+                              route: ROUTE,
+                              selector: 'body/div[1]/footer[1]',
+                              completeness: complete ? 1 : enough ? 0.95 : 0.5,
+                              productionEvidence: complete ? ['ev-prod-1'] : [],
+                              deterministicFailure: detFail,
+                              environmentalCause: envCause ? 'data_only' : null,
+                              severityHint: hint,
+                            });
+                            const intent = IntentRecord.parse({
+                              summary: '',
+                              items: [
+                                {
+                                  id: 'I-1',
+                                  kind: 'expected_visual_change',
+                                  statement: 'x',
+                                  basis: 'description',
+                                  source: g.source,
+                                  quote: g.quote,
+                                  routes: scope.routes,
+                                  components,
+                                  categories: scope.categories,
+                                },
+                                { id: 'I-9', kind: 'must_remain_unchanged', statement: 'y', basis: 'description', ...invariant },
+                              ],
+                              affectedRoutes: [ROUTE, '/other'].map((path) => ({ path, impact: 'direct', justification: [], source: 'filesystem' })),
+                              affectedComponents: [],
+                              dataDependencies: [],
+                              navigation: [],
+                              uncertainty: { level: 'low', reasons: [], openQuestions: [] },
+                              suspiciousContent: g.suspicious ? SUSPICIOUS : [],
+                              inferredBy: { model: null, promptVersion: null },
+                            });
+                            const run = (p: ClassificationProposalFacts | null) => {
+                              const raised: Severity = hint === 'medium' ? 'high' : 'critical';
+                              const proposal: ClassificationProposal | null = p && {
+                                observationId: observation.id,
+                                classification: p.label,
+                                // Raising or lowering: neither is ever applied (CLASS-015).
+                                severity: p.raise ? raised : 'info',
+                                confidence: p.conf === 'high' ? 0.95 : 0.3,
+                                // The model may always CLAIM an intent reference; the scope says whether a matching one exists.
+                                intentRef: scope.ref,
+                                explanation: 'Trust me.',
+                                recommendedAction: '',
+                                evidenceRefs: [],
+                              };
+                              return decide({
+                                observation,
+                                proposal,
+                                intent,
+                                evidenceIds: new Set(['ev-prod-1', 'ev-prev-1']),
+                                baseline: 'matches_base',
+                                thresholds: { minCompletenessForHigh: 0.9, minConfidenceForHigh: 0.7 },
+                                pullRequest: PR,
+                              });
+                            };
+                            cases.push({
+                              f,
+                              how: `${JSON.stringify(scope)} / ${g.name} / ${JSON.stringify(invariant)} / components ${JSON.stringify(components)} / ${difference.kind}`,
+                              run,
+                              observation,
+                              intent,
+                            });
+                          }
+                    }
 
 const proposals: ClassificationProposalFacts[] = LABELS.flatMap((label) => (['low', 'high'] as const).flatMap((conf) => bools.map((raise) => ({ label, conf, raise }))));
 
@@ -183,7 +219,7 @@ const abstract = (d: ReturnType<typeof decide>): ClassificationOutcome => ({
 });
 
 describe('classification model conformance', () => {
-  it("[CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, CLASS-013, CLASS-015, CLASS-016, INTENT-007, INTENT-009, VERIFY-004] the gate equals the model's Gate for every evidence state and every proposal", () => {
+  it("[CLASS-003, CLASS-004, CLASS-005, CLASS-009, CLASS-011, CLASS-012, CLASS-013, CLASS-015, CLASS-016, CLASS-023, INTENT-007, INTENT-009, VERIFY-004] the gate equals the model's Gate for every evidence state and every proposal", () => {
     let checked = 0;
     for (const c of cases) {
       for (const p of proposals) {
@@ -194,11 +230,12 @@ describe('classification model conformance', () => {
         checked++;
       }
     }
-    // (complete, enough) has 3 values, × detFail 2 × envCause 2 × hint 2 = 24 evidence states; × 5 realisations of
-    // scope (1+1+2+1) × 9 of the quote (3+1+1+1+3) × 6 of the invariant (1+1+3+1) × 2 element
-    // matches = 12,960 cases; × 20 proposals.
-    expect(cases).toHaveLength(24 * 5 * 9 * 6 * 2);
-    expect(checked).toBe(24 * 5 * 9 * 6 * 2 * 20);
+    // (complete, enough) has 3 values, × envCause 2 × hint 2 = 12 evidence states for each value of detFail; the
+    // difference is realised 3 ways without a deterministic failure (2 stated + 1 not) and 2 ways with one; × 5
+    // realisations of scope (1+1+2+1) × 9 of the quote (3+1+1+1+3) × 6 of the invariant (1+1+3+1) × 3 of the
+    // targets = 48,600 cases; × 20 proposals.
+    expect(cases).toHaveLength((12 * 3 + 12 * 2) * 5 * 9 * 6 * 3);
+    expect(checked).toBe((12 * 3 + 12 * 2) * 5 * 9 * 6 * 3 * 20);
   });
 
   it('[MODEL-012] wherever the skip predicate says the gate fixes the outcome, no proposal changes the classification, and none lowers the severity', () => {

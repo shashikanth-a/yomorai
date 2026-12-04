@@ -30,6 +30,7 @@ In priority order:
    - Every intent item records its source and a verbatim supporting quote from the pull request, and the gate checks that the quote is there.
    - An item naming neither a route nor a category justifies nothing.
    - A deterministic failure can be `intended_change` only through an item naming its category and its route.
+   - An item justifies only a difference it covers: the element is within its components, and the author's words state the changed property class of a style or accessibility difference.
    - The formal classification model, the conformance tests and the documentation are extended to cover all of this.
 2. **Speed (local and Cloudflare):**
    - A bounded pool of isolated executions, with production and preview running concurrently.
@@ -99,7 +100,7 @@ None. Every requirement extends a capability defined by `yomorai-v0-0-1`. That c
 
 ### Modified Capabilities
 
-- `finding-classification`: deterministic confidence for deterministic outcomes (CLASS-012); scoped, grounded intent references (CLASS-013); repository memory created by maintainers (CLASS-014).
+- `finding-classification`: deterministic confidence for deterministic outcomes (CLASS-012); scoped, grounded intent references (CLASS-013) that cover the difference they justify (CLASS-023); repository memory created by maintainers (CLASS-014).
 - `intent-analysis`: intent item provenance and verbatim quote (INTENT-007).
 - `browser-execution`: execution pool (BROWSER-009), event-driven readiness (BROWSER-010), browser session resilience (BROWSER-011), per-repository browser limit (BROWSER-012), lighter second production pass (BROWSER-013).
 - `scenario-planning`: diff-scoped planning (SCEN-010).

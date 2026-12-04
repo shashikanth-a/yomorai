@@ -497,6 +497,8 @@ const RULE_WORDS: Record<string, string> = {
   intent_ref_contradicted_by_invariant: 'the description says this part must stay the same',
   intent_ref_not_explicit_for_failure: 'a failure counts as intended only when the description says so explicitly',
   intent_ref_model_item_with_suspicious_content: 'the intent it relies on came from suspicious text in the pull request',
+  intent_ref_element_not_covered: 'the description is about other parts of the page',
+  intent_ref_property_not_stated: "the description doesn't say this property changes",
   baseline_mismatch: 'production may be older than the base',
   environmental_without_cause: 'no environmental cause was found',
   regression_without_deterministic_failure: 'nothing failed outright',
@@ -557,7 +559,7 @@ function disagreementSentence(f: Finding): string {
   const proposed = f.gate.proposed;
   if (!proposed || proposed === f.classification) return '';
   // Rule names stay in the technical details; the reader gets the reason in words, when there is one.
-  const reasons = [...new Set(f.gate.rules.map((r) => RULE_WORDS[r]).filter((r): r is string => Boolean(r)))];
+  const reasons = [...new Set(f.gate.rules.map((r) => RULE_WORDS[r] ?? RULE_WORDS[r.split(':')[0]!]).filter((r): r is string => Boolean(r)))];
   const why = reasons.length ? ': ' + andList(reasons) : '';
   return proposed === 'intended_change'
     ? `The AI thinks this matches the pull request's intent, but Yomorai couldn't confirm it${why}.`

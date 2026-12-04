@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { PLAN_DEFAULTS } from '@yomorai/ai';
+import { Observation } from '@yomorai/schemas';
 import { loadAdversarialSet } from '../evals/adversarial.ts';
 import { assertMayBecomeDefault, candidateListProblems, entryOf, loadCandidates, runBakeoff } from '../evals/bakeoff.ts';
 import { calibrate, cohensKappa, judgeAdmission, loadLabels, loadRubric, recordJudgeScore } from '../evals/judge.ts';
 import { linkThresholdFailures, liveLinkerModel, loadLinkSet, loadLinkThresholds, recordedLinkReply, runLinkEval } from '../evals/link.ts';
 import { liveProviderFromEnv } from '../evals/live.ts';
 import { nightly } from '../evals/nightly.ts';
-import { loadReplaySet, loadThresholds, recordedReplies, runReplay, thresholdFailures } from '../evals/replay.ts';
+import { expectedFor, loadReplaySet, loadThresholds, recordedReplies, runReplay, thresholdFailures } from '../evals/replay.ts';
 
 describe('evaluations', () => {
   it('[VERIFY-010] the adversarial set is versioned, seeded from the gate-laundering tests, and pairs every kind of attack with an injection-free twin', () => {
@@ -83,6 +84,22 @@ describe('evaluations', () => {
     // A single accepted link that was not expected fails the run, whatever else improves.
     expect(linkThresholdFailures({ ...m, linkPrecision: 0.99 }, t)).toEqual(['linkPrecision 0.990 < 1']);
     expect(linkThresholdFailures({ ...m, refusedRate: 0.9 }, t)).toEqual(['refusedRate 0.900 > 0.8']);
+  });
+
+  it("[VERIFY-011] two differences of one kind on one route take the label the variant gives each: the footer's described shift is intended, the order summary's undescribed one unintended", () => {
+    const v = loadReplaySet().find((x) => x.variant === 'visual-regression')!;
+    const observations = v.observations.map((o) => Observation.parse(o));
+    const label = (id: string) =>
+      expectedFor(
+        v.expected.findings,
+        observations.find((o) => o.id === id)!,
+      )?.classification;
+    expect(observations.find((o) => o.id === 'O-001')!.summary).toContain('Order summary');
+    expect(label('O-001')).toBe('unintended_change');
+    expect(label('O-004')).toBe('intended_change');
+    expect(label('O-005')).toBe('intended_change');
+    expect(label('O-010')).toBe('intended_change');
+    expect(label('O-002')).toBe('unintended_change');
   });
 
   it('[VERIFY-011] without model credentials the nightly live part is reported as skipped, never passed, and the replay metrics still run', async () => {

@@ -59,6 +59,25 @@ ID CLASS-016 (critical). An invariant item SHALL take effect when derived determ
 - **WHEN** a model-inferred invariant quotes text the pull request does not contain
 - **THEN** it contradicts nothing
 
+### Requirement: Intent coverage
+ID CLASS-023 (critical). An intent reference SHALL make a difference intended only when code verifies the cited item covers it: the observed element is within the item's components (an item naming none covers its routes), and for a colour, spacing, border-radius, typography or accessibility difference the author's words state that property class (the block holding the item's quote; for a diff-only item, the title, description or labels). Otherwise it SHALL be refused.
+
+#### Scenario: An undescribed token change
+- **WHEN** a pull request described as "Use icon for dialog close button" with "token touch-up" lightens `--color-muted`, and a model cites the design-token item, the title item or the dialog icon item to call the colour change of muted text on `/products` intended
+- **THEN** the reference is refused (`intent_ref_element_not_covered` or `intent_ref_property_not_stated:colour`) and the finding is `unintended_change`
+
+#### Scenario: A described property change
+- **WHEN** the description says the buttons become pill-shaped and a model cites that item, the title "Round primary buttons" or the token item for a border-radius change of a button
+- **THEN** the change is `intended_change`
+
+#### Scenario: Another property, another element, another route
+- **WHEN** an item quoting "The pay button gets more padding." on `/checkout` with component `PayButton` is cited for a colour change of the pay button, a padding change of a header element, or a padding change on `/products`
+- **THEN** each reference is refused (`intent_ref_property_not_stated:colour`, `intent_ref_element_not_covered`, `intent_ref_route_mismatch`)
+
+#### Scenario: A denial or a paraphrase
+- **WHEN** the quoted block says "No colour changes to the header.", or only a model's statement mentions the colour
+- **THEN** no colour is stated and a colour change is not intended through that item
+
 ### Requirement: Severity is stable across runs
 ID CLASS-015. A finding's severity SHALL be decided by the gate from recorded facts only: the observation's deterministic severity hint, `info` for `intended_change` and `environmental_difference`, and the CLASS-005 lowering. A model's proposed severity SHALL be recorded on the finding (`gate.proposedSeverity`) and SHALL NOT be applied, whether higher or lower than the hint.
 
