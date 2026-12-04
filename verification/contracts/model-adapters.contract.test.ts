@@ -8,6 +8,9 @@ import {
   openAiCompatibleProvider,
   probeRole,
   providerForRole,
+  RATE_LIMIT_DELAYS_MS,
+  RETRY_AFTER_CAP_MS,
+  retryAfterMs,
   resolveProfile,
   responseSchema,
   ScriptedModel,
@@ -50,7 +53,7 @@ function fakeApi(handlers: { models?: string[] | null; completion?: (body: Recor
 }
 
 const provider = (api: ReturnType<typeof fakeApi>, model = 'deepseek-flash') =>
-  openAiCompatibleProvider({ provider: 'deepseek', model, baseUrl: 'https://api.deepseek.com/', apiKey: 'key-123', fetch: api.fetch });
+  openAiCompatibleProvider({ provider: 'deepseek', model, baseUrl: 'https://api.deepseek.com/', apiKey: 'key-123', fetch: api.fetch, sleep: async () => {} });
 
 describe('OpenAI-compatible adapter', () => {
   it('[MODEL-001] sends the configured model, JSON mode and bearer key, and returns text with token usage', async () => {
@@ -146,6 +149,42 @@ describe('OpenAI-compatible adapter', () => {
     }
     const denied = fakeApi({ completion: () => ({ status: 401 }) });
     await expect(provider(denied).complete({ system: 's', messages: [], json: true, maxOutputTokens: 10 })).rejects.toMatchObject({ code: 'not_authorized', retryable: false });
+  });
+
+  it('[MODEL-016] a rate limit (HTTP 429, or Workers AI 3021 in the body) is waited out with the bounded backoff, honouring a capped Retry-After, then reported as provider_unavailable', async () => {
+    const limited = (status: number, body: string, retryAfter?: string) => new Response(body, { status, headers: retryAfter ? { 'retry-after': retryAfter } : {} });
+    const ok = () => Response.json({ model: 'm', choices: [{ finish_reason: 'stop', message: { content: '{"ok": true}' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+    const run = async (responses: (() => Response)[]) => {
+      const waits: number[] = [];
+      let n = 0;
+      const p = openAiCompatibleProvider({
+        provider: 'workers-ai',
+        model: 'm',
+        baseUrl: 'https://api.example.com/ai/v1',
+        apiKey: 'k-0123456789',
+        fetch: (async () => responses[Math.min(n++, responses.length - 1)]!()) as unknown as typeof fetch,
+        sleep: async (ms) => void waits.push(ms),
+      });
+      const result = await p.complete({ system: 's', messages: [], json: true, maxOutputTokens: 10 }).catch((e: unknown) => e);
+      return { result, waits, calls: n };
+    };
+    // Rate limited twice, then answered: the backoff, or the provider's Retry-After when it says how long.
+    const once = await run([() => limited(429, '{"errors":[{"code":3021,"message":"rate limiting"}]}'), () => limited(429, '', '2'), ok]);
+    expect(once).toMatchObject({ result: { text: '{"ok": true}' }, waits: [RATE_LIMIT_DELAYS_MS[0], 2000], calls: 3 });
+    // Workers AI's 3021 counts as a rate limit whatever the status; a Retry-After beyond the cap is capped.
+    const coded = await run([() => limited(400, '{"success":false,"errors":[{"code": 3021,"message":"rate limiting: inference request per min rate reached"}]}', '3600'), ok]);
+    expect(coded).toMatchObject({ waits: [RETRY_AFTER_CAP_MS], calls: 2 });
+    // Still limited after every wait: provider_unavailable, retryable, without the body.
+    const always = await run([() => limited(429, '{"secret":"echoed request"}')]);
+    expect(always.calls).toBe(RATE_LIMIT_DELAYS_MS.length + 1);
+    expect(always.waits).toEqual([...RATE_LIMIT_DELAYS_MS]);
+    expect(always.result).toMatchObject({ code: 'provider_unavailable', retryable: true });
+    expect((always.result as Error).message).not.toContain('echoed');
+    // Other refusals are not waited out.
+    const refused = await run([() => limited(400, '{"errors":[{"code":8007}]}')]);
+    expect(refused).toMatchObject({ waits: [], calls: 1, result: { code: 'provider_unavailable' } });
+    expect(retryAfterMs('Wed, 21 Oct 2015 07:28:00 GMT', Date.parse('Wed, 21 Oct 2015 07:27:55 GMT'))).toBe(5000);
+    expect(retryAfterMs('soon')).toBeNull();
   });
 
   it('[MODEL-004] an error never echoes the request or the key', async () => {

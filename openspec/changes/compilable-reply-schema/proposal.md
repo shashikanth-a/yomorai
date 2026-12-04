@@ -39,7 +39,10 @@ combinations (#958 to #961, #964, #965) and allOf with more than one branch (#93
    "rate limiting: inference request per min rate reached", under about six parallel calls on one model
    (observed 2026-12-04). 3021 is not in the documented error table, but it is the per-minute limit of the
    limits page, which passes; the binding adapter now tries it again with MODEL-016's bounded backoff, as it
-   does 3040, 3007 and 3008, instead of failing the call at once.
+   does 3040, 3007 and 3008, instead of failing the call at once. The OpenAI-compatible adapter (Workers AI
+   over REST, DeepSeek and any compatible endpoint: what the CLI, MCP server, Action and self-hosters use)
+   does the same for HTTP 429 and a 3021 body, waiting as long as `Retry-After` asks, up to 30 s, and
+   reports `provider_unavailable` after the last attempt.
 
 `@cf/qwen/qwen3.8-27b`, the Free plan's reasoning model, refused the intent schema (24 of 24 calls in
 another agent's run); bisected live, the cause is the same unknown `starts_with` format: the intent schema
@@ -47,8 +50,8 @@ without it compiles on qwen, so the projection covers it.
 
 ## Impact
 
-- **Code:** `packages/ai` (`grammar-schema.ts`, `structured.ts`); `packages/adapters-cloudflare` (`ai.ts`,
-  transient codes).
+- **Code:** `packages/ai` (`grammar-schema.ts`, `structured.ts`, `adapters.ts` rate-limit retry);
+  `packages/adapters-cloudflare` (`ai.ts`, transient codes).
 - **Formal:** none. The projection changes what the provider is asked for, not what is accepted:
   classification, approval, budget and cache logic are unchanged.
 - **Requirements:** adds MODEL-018; MODEL-003 and MODEL-014 are unchanged.

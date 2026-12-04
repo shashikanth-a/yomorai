@@ -15,3 +15,4 @@
 ## 3. Rate limit (MODEL-016)
 
 - [x] 3.1 Workers AI code 3021 (per-minute rate limit, HTTP 429) is a transient code, tried again with the bounded backoff; tested (MODEL-016).
+- [x] 3.2 The OpenAI-compatible adapter (Workers AI over REST, DeepSeek, any compatible endpoint) waits out HTTP 429 and a 3021 body with the same backoff, honouring `Retry-After` up to 30 s, then reports `provider_unavailable`; tested (MODEL-016).

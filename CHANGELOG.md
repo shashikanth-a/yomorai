@@ -14,7 +14,9 @@ All notable changes to this project. The format follows
   linker's 8007 refusals, hidden by the fallback to the reasoning model, were this (MODEL-018). The same unknown format
   made qwen (`@cf/qwen/qwen3.8-27b`, the Free plan's reasoning model) refuse every intent call.
 - Workers AI's per-minute rate limit (code 3021, HTTP 429) is waited out with the bounded backoff, like running out
-  of capacity, instead of failing the call at once (MODEL-016).
+  of capacity, instead of failing the call at once. Over REST (the CLI, the MCP server, the Action, DeepSeek and any
+  OpenAI-compatible endpoint) an HTTP 429 is waited out the same way, for as long as `Retry-After` asks up to 30 s
+  (MODEL-016).
 
 ## [0.0.5]
 

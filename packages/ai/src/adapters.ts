@@ -22,7 +22,29 @@ export interface OpenAiCompatibleOptions {
   extraBody?: Record<string, unknown>;
   /** MODEL-013: requests go through an AI Gateway, which honours the cache headers. */
   gateway?: boolean;
+  /** MODEL-016: how a rate-limit wait is spent (tests pass a recorder). */
+  sleep?: (ms: number) => Promise<void>;
 }
+
+/** MODEL-016: waits before the second, third and fourth attempt at a rate-limited request. */
+export const RATE_LIMIT_DELAYS_MS = [1_000, 4_000, 15_000] as const;
+/** MODEL-016: the longest `Retry-After` honoured; a longer one is capped to this. */
+export const RETRY_AFTER_CAP_MS = 30_000;
+
+/** The wait a `Retry-After` header asks for (seconds or an HTTP date), capped; null when absent or unreadable. */
+export function retryAfterMs(header: string | null, now = Date.now()): number | null {
+  if (!header) return null;
+  const v = header.trim();
+  const ms = /^\d+(\.\d+)?$/.test(v) ? Number(v) * 1000 : Date.parse(v) - now;
+  if (!Number.isFinite(ms)) return null;
+  return Math.min(RETRY_AFTER_CAP_MS, Math.max(0, ms));
+}
+
+/**
+ * MODEL-016: a rate limit passes: HTTP 429, or Workers AI's per-minute limit (code 3021, observed 2026-12-04 as HTTP
+ * 429 "rate limiting: inference request per min rate reached") in the body whatever the status.
+ */
+const rateLimited = (status: number, body: string): boolean => status === 429 || /"code"\s*:\s*3021\b/.test(body);
 
 /**
  * MODEL-014: the request fields a reasoning effort maps to, from the model's documentation. An effort the
@@ -97,18 +119,31 @@ export function openAiCompatibleProvider(o: OpenAiCompatibleOptions): ModelProvi
   const doFetch = o.fetch ?? fetch;
   const base = o.baseUrl.replace(/\/+$/, '');
   const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + o.apiKey };
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 
   async function call(path: string, init: RequestInit, signal?: AbortSignal, extra: { timeoutMs?: number; headers?: Record<string, string> } = {}): Promise<Response> {
-    const timeout = AbortSignal.timeout(extra.timeoutMs ?? o.timeoutMs ?? 120_000);
     let res: Response;
-    try {
-      res = await doFetch(base + path, { ...init, headers: { ...headers, ...(extra.headers ?? {}) }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-    } catch (error) {
-      throw new YomoraiError('provider_unavailable', o.provider + ' request failed: ' + (error instanceof Error ? error.name : 'network error'), { retryable: true });
+    let text = '';
+    for (let attempt = 0; ; attempt++) {
+      const timeout = AbortSignal.timeout(extra.timeoutMs ?? o.timeoutMs ?? 120_000);
+      try {
+        res = await doFetch(base + path, { ...init, headers: { ...headers, ...(extra.headers ?? {}) }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      } catch (error) {
+        throw new YomoraiError('provider_unavailable', o.provider + ' request failed: ' + (error instanceof Error ? error.name : 'network error'), { retryable: true });
+      }
+      if (res.ok) return res;
+      // The body may echo the request; never put it in the error.
+      text = (await res.text().catch(() => '')).slice(0, 2000);
+      if (!rateLimited(res.status, text)) break;
+      // MODEL-016: a rate limit is waited out, as the provider asks when it says how long, then reported.
+      if (attempt >= RATE_LIMIT_DELAYS_MS.length || signal?.aborted) {
+        throw new YomoraiError('provider_unavailable', o.provider + ' is rate limited (HTTP ' + res.status + ') after ' + (attempt + 1) + ' attempts.', {
+          retryable: true,
+          details: { attempts: attempt + 1 },
+        });
+      }
+      await sleep(retryAfterMs(res.headers.get('retry-after')) ?? RATE_LIMIT_DELAYS_MS[attempt]!);
     }
-    if (res.ok) return res;
-    // The body may echo the request; never put it in the error.
-    const text = (await res.text().catch(() => '')).slice(0, 2000);
     if (res.status === 404 || /model[^"]{0,40}(not found|does not exist|not exist|unknown)/i.test(text)) {
       throw new YomoraiError('model_unavailable', 'Model "' + o.model + '" is not available from ' + o.provider + ' (HTTP ' + res.status + ').');
     }

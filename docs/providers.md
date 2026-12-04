@@ -115,7 +115,10 @@ draft call sites send no reply schema.
 inference request per min rate reached", under about six parallel calls on one
 model (2026-12-04). The code is not in Cloudflare's error table; it is the
 per-minute limit of the limits page. The binding adapter tries it again with
-the same bounded waits as 3040 (MODEL-016).
+the same bounded waits as 3040 (1 s, 4 s, 15 s; MODEL-016). The
+OpenAI-compatible adapter waits out HTTP 429 (or a 3021 body) the same way,
+for as long as a `Retry-After` header asks, up to 30 s, and then reports the
+provider unavailable.
 
 Model identifiers and prices change; the names above are those listed by the
 providers on 2026-11-30.
