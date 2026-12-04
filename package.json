@@ -1,0 +1,57 @@
+{
+  "name": "yomorai",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Yomorai, self-hosted on Cloudflare: the deploy package built from github.com/shashikanth-a/yomorai.",
+  "scripts": {
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.169.1"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DB": {
+        "description": "D1 database: reviews, findings, evidence records, the audit log, configuration and the encrypted GitHub App credentials."
+      },
+      "EVIDENCE": {
+        "description": "R2 bucket: screenshots, DOM snapshots and other evidence, content-addressed and written once."
+      },
+      "REPO_AGENT": {
+        "description": "Durable Object, one per repository: the single writer of review state and approvals."
+      },
+      "LEDGER": {
+        "description": "Durable Object, one per GitHub App installation: the spend ledger."
+      },
+      "BATCH_RUNNER": {
+        "description": "Durable Object, one per scenario batch: runs browser work outside the review workflow."
+      },
+      "REVIEW_WORKFLOW": {
+        "description": "Workflow, one instance per review."
+      },
+      "PLACEMENT_PROBE": {
+        "description": "Workflow, one step: the operator placement check (/healthz/placement) starts it to see where Workflow steps run."
+      },
+      "BROWSER": {
+        "description": "Browser Run: the browsers that open production and the preview."
+      },
+      "AI": {
+        "description": "Workers AI: the default models when a repository configures none."
+      },
+      "ASSETS": {
+        "description": "The dashboard."
+      },
+      "SETUP_TOKEN": {
+        "description": "Exactly 64 lower-case hex characters (openssl rand -hex 32). Opens /setup, where you create the GitHub App. Remove it afterwards."
+      },
+      "SESSION_SECRET": {
+        "description": "At least 32 random characters (openssl rand -hex 32). Encrypts the dashboard sign-in cookie."
+      },
+      "YOMORAI_CREDENTIALS_KEY": {
+        "description": "Exactly 64 hex characters (openssl rand -hex 32). Encrypts the GitHub App credentials stored in D1. Keep a copy."
+      }
+    }
+  }
+}
