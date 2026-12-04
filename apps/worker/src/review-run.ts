@@ -501,11 +501,26 @@ export async function runPreparedVision(p: EnginePorts, inputs: BlobStore, input
   return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
 }
 
-/** The scenarios the plan stage chose, read back through the engine (the stage is not run again). */
-export async function plannedScenarios(p: EnginePorts, inputs: BlobStore, inputKey: string): Promise<{ scenarios: Scenario[]; config: RepoConfig }> {
+/**
+ * The scenarios the plan stage chose: the engine runs every stage up to it not recorded yet (intent analysis and the
+ * planning itself the first time, nothing again later) and returns them, with whether the review goes on.
+ */
+export async function plannedScenarios(
+  p: EnginePorts,
+  inputs: BlobStore,
+  inputKey: string,
+  modelSignal?: AbortSignal,
+): Promise<{ scenarios: Scenario[]; config: RepoConfig; status: ReviewOutcome['status']; reason?: string }> {
   const input = withPlan(p, await loadPrepared(inputs, inputKey));
-  const outcome = await runReview(await engineDeps(p, input.config), input, { until: 'plan_scenarios' });
-  return { scenarios: outcome.planned ?? [], config: input.config };
+  const outcome = await runReview(await engineDeps(p, input.config), input, { until: 'plan_scenarios', ...(modelSignal ? { modelSignal } : {}) });
+  return { scenarios: outcome.planned ?? [], config: input.config, status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
+}
+
+/** MODEL-007: the intent model call, from the pull request alone, beside the deployment probes and discovery. */
+export async function runPreparedIntent(p: EnginePorts, inputs: BlobStore, inputKey: string, modelSignal?: AbortSignal): Promise<{ status: ReviewOutcome['status']; reason?: string }> {
+  const input = withPlan(p, await loadPrepared(inputs, inputKey));
+  const outcome = await runReview(await engineDeps(p, input.config), input, { intent: true, ...(modelSignal ? { modelSignal } : {}) });
+  return { status: outcome.status, ...(outcome.reason ? { reason: outcome.reason } : {}) };
 }
 
 /** One batch step: the scenarios' executions and comparisons, recorded; what their visits found. */

@@ -9,6 +9,14 @@ ID MODEL-007. Independent model calls of a review (classification batches, the v
 - **WHEN** a review produces 7 classification batches and the bound is 3
 - **THEN** at most 3 batch calls are in flight at once and every batch is recorded and reserved separately
 
+#### Scenario: Intent while the deployments are polled
+- **WHEN** a Cloudflare review's preview deployment is not ready at the first probe
+- **THEN** the intent model call is already running in a step of its own, and scenario planning starts once both it and deployment discovery are done
+
+#### Scenario: Linking while classification runs
+- **WHEN** one classification batch has answered for every difference of a scenario and another batch is still running
+- **THEN** that scenario's linker call starts, and the findings are the same as when every batch answers at once
+
 ### Requirement: Screenshots redacted before vision calls
 ID MODEL-008 (critical). Before any image is sent to a model, regions covered by configured masks and secret selectors, and regions of text nodes in which the redactor finds a secret or configured sensitive pattern, SHALL be filled with an opaque colour in the image itself; an image whose sensitive regions cannot be determined SHALL NOT be sent, and the call SHALL be skipped with reason `image_not_redactable`.
 

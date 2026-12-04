@@ -130,13 +130,15 @@ describe('browser sessions of a review', () => {
     expect(other.slots.takeSession('rev-a', other.now())).toBe('s1');
   });
 
-  it('[BROWSER-018] when the browser work ends, every session the review acquired is closed, before the stages that need no browser', async () => {
+  it('[BROWSER-018] when the browser work ends, every session the review acquired is closed, beside the stages that need no browser and before test candidates', async () => {
     const w = world();
     const steps = runtime();
     expect((await runReviewSteps(steps, review(w, 'rev-a'))).status).toBe('succeeded');
+    // Names are recorded as steps finish: the release starts once the last batch has finished, and is over before the
+    // step whose test candidates' self-checks may open a browser again.
     const release = steps.names.indexOf('browsers:release');
     expect(release).toBeGreaterThan(steps.names.findLastIndex((n) => n.startsWith('exec:')));
-    expect(release).toBeLessThan(steps.names.indexOf('stage:compare'));
+    expect(release).toBeLessThan(steps.names.indexOf('stage:generate_tests'));
     expect(w.closed).toEqual(['s1']);
     expect(w.open.size).toBe(0);
     expect(w.slots.drainSessions('rev-a')).toEqual([]);

@@ -275,6 +275,11 @@ export async function proposeClassifications(
     concurrency?: number;
     /** Budget hooks for one batch, so each batch is reserved and recorded under its own stable key. */
     hooksFor?: (batch: number) => CallHooks;
+    /**
+     * Each batch's result as soon as it is in, before the others: its observations, the proposals kept for them, and
+     * the reason those without one were not assessed. What is returned at the end is the same.
+     */
+    onBatch?: (batch: { observationIds: string[]; proposals: ClassificationProposal[]; failed: string[]; reason?: FailedReason }) => void;
   } = {},
 ): Promise<{
   proposals: ClassificationProposal[];
@@ -328,7 +333,9 @@ export async function proposeClassifications(
     while (next < batches.length && !failure) {
       const index = next++;
       try {
-        results[index] = await one(batches[index]!, index);
+        const r = await one(batches[index]!, index);
+        results[index] = r;
+        opts.onBatch?.({ observationIds: batches[index]!.map((o) => o.id), proposals: r.proposals, failed: r.failed, ...(r.reason ? { reason: r.reason } : {}) });
       } catch (error) {
         failure ??= { error };
       }
