@@ -67,11 +67,15 @@ ID CLASS-008 (critical). Every observation and evidence reference cited by a rea
 - **THEN** the proposal is discarded and, with no deterministic failure observed, the finding becomes `inconclusive`
 
 ### Requirement: Environmental differences need a recorded cause
-ID CLASS-009. A difference SHALL be `environmental_difference` only when a deterministic cause is recorded: `masked_dynamic` (masked dynamic region), `data_only` (text differs under identical structure) or `self_variance` (also differs between two runs of one environment). A production deployment that does not match the PR base is not such a cause; it limits affected findings to `inconclusive` (DEPLOY-004).
+ID CLASS-009. A difference SHALL be `environmental_difference` only when a deterministic cause is recorded: `masked_dynamic` (masked dynamic region), `data_only` (text differs under identical structure), `self_variance` (also differs between two runs of one environment) or `third_party_resource` (unexplained pixels where both environments loaded one third-party style sheet or font URL with different content). A production that does not match the PR base is no such cause (DEPLOY-004).
 
 #### Scenario: Different seeded user name
 - **WHEN** the only difference on a route is the text of a user-name element whose structure is identical in both environments
 - **THEN** it is classified `environmental_difference` with cause `data_only`
+
+#### Scenario: Font provider serves two versions
+- **WHEN** production is stable, preview differs only in pixels no structural difference explains, and the two environments loaded one font style sheet URL with different content
+- **THEN** the difference is classified `environmental_difference` with cause `third_party_resource`, naming the file by host and path; a changed element on the same page is still reported
 
 #### Scenario: Model suggests environmental without cause
 - **WHEN** a model proposes `environmental_difference` and no deterministic cause is recorded

@@ -23,6 +23,8 @@ The app makes no third-party network requests; its fonts are self-hosted from
 | `/account/mfa` | Six-digit verification code (`POST /api/mfa`) |
 | `/captcha-login` | Sign-in form with a CAPTCHA placeholder frame; submitting is disabled |
 | `/pricing` | Three plan cards, two illustrations and a comparison table |
+| `/journal/index.html` | Static page outside the app: its link leaves through a 300 ms scripted exit transition |
+| `/journal/autumn.html` | Static page: a panel slides in over 700 ms and notes arrive 400 ms after load, then `window.__APP_READY__` |
 | `*` | Not found |
 
 The route table lives in `src/routes.tsx`; every `fetch` call lives in

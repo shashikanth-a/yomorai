@@ -5,7 +5,7 @@ import { Box } from './evidence.ts';
 export const ElementAnchor = z.strictObject({ text: z.string().max(200).nullable(), textEnd: z.string().max(200).nullable(), id: z.string().max(64).nullable() });
 export type ElementAnchor = z.infer<typeof ElementAnchor>;
 
-export const EnvironmentalCause = z.enum(['masked_dynamic', 'data_only', 'self_variance']);
+export const EnvironmentalCause = z.enum(['masked_dynamic', 'data_only', 'self_variance', 'third_party_resource']);
 export type EnvironmentalCause = z.infer<typeof EnvironmentalCause>;
 
 /**

@@ -2,9 +2,21 @@
 import type { Browser, BrowserContext, Locator, Page, Request, Route } from 'playwright';
 import type { BrowserProvider, CapturedCheckpoint, ExecutionRequest, ExecutionResult, ImageDiffRequest, ImageDiffResult, Readiness } from '@yomorai/core';
 import { diffCore, rasteriseMask } from '@yomorai/analysis-visual';
-import { AxTree, DomSnapshot, YomoraiError, type AxeResult, type AxNode, type FocusOrder, type RuntimeEvent, type ScenarioStep, type StepOutcome, type Target } from '@yomorai/schemas';
+import {
+  AxTree,
+  DomSnapshot,
+  YomoraiError,
+  type AxeResult,
+  type ResourceTiming,
+  type AxNode,
+  type FocusOrder,
+  type RuntimeEvent,
+  type ScenarioStep,
+  type StepOutcome,
+  type Target,
+} from '@yomorai/schemas';
 import { decideRequest, isMutating, originOf, requestLabel, restrictStorageState, wouldBeGuardedInProduction } from './guard.ts';
-import { collectDom, collectResources, describeFocus, detectChallenge, dialogOpen, NO_MOTION_CSS } from './page-scripts.ts';
+import { collectDom, collectResources, describeFocus, detectChallenge, dialogOpen, NO_MOTION_CSS, settleRender } from './page-scripts.ts';
 
 /**
  * Runs one scenario in one environment (BROWSER-001..008, SCEN-003, SCEN-008).
@@ -39,6 +51,15 @@ export interface PlaywrightProviderOptions {
 }
 
 const GUARD_PROBE_PATH = '/__yomorai_guard_probe__';
+/** BROWSER-010: the longest wait for web fonts and a layout that holds across frames, after a page is otherwise ready. */
+const RENDER_SETTLE_MS = 1000;
+/** CLASS-009: third-party style sheets and fonts recorded per execution. */
+const MAX_THIRD_PARTY = 50;
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
 const iso = (ms: number) => new Date(ms).toISOString();
 
 function locate(page: Page, t: Target): Locator {
@@ -271,6 +292,35 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       /** Readiness after a step other than a navigation (which `ready()` covers). */
       const afterStep = (): Promise<Readiness> => (legacy ? settle(250, 5000) : networkIdle(readiness.quietMs, Math.min(5000, readiness.maxWaitMs)));
       let lastReadiness: Readiness | undefined;
+      /**
+       * BROWSER-010: navigations of the main frame, counted as they commit: a link, a form, a script or the history
+       * API can lead to another page after a step, not only a navigate step. `settledAt` is the count the last
+       * readiness wait covered; a page shown since then has not been awaited yet.
+       */
+      let navigations = 0;
+      let settledAt = 0;
+      page.on('framenavigated', (f) => {
+        if (f === page.mainFrame()) navigations++;
+      });
+      const unsettled = () => navigations !== settledAt;
+      // CLASS-009: third-party style sheets and fonts are recorded by content, so a capture can tell when the two
+      // environments were served different versions of the same file (a font CDN that varies by region, say).
+      const thirdParty: NonNullable<ResourceTiming['thirdParty']> = [];
+      const hashing: Promise<void>[] = [];
+      const own = new Set([...req.allowedOrigins, originOf(req.baseUrl)].filter((x): x is string => Boolean(x)));
+      page.on('response', (r) => {
+        const type = r.request().resourceType();
+        if (type !== 'stylesheet' && type !== 'font') return;
+        const origin = originOf(r.url());
+        if (!origin || own.has(origin) || r.status() !== 200 || hashing.length >= MAX_THIRD_PARTY) return;
+        hashing.push(
+          r
+            .body()
+            .then(sha256Hex)
+            .then((sha256) => void thirdParty.push({ url: r.url(), kind: type, sha256 }))
+            .catch(() => {}),
+        );
+      });
       page.on('console', (m) => {
         const type = m.type();
         if (type !== 'error' && type !== 'warning') return;
@@ -309,6 +359,7 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       }
 
       const ready = async (): Promise<void> => {
+        settledAt = navigations;
         await page.waitForLoadState('load', { timeout: navTimeout }).catch(() => {});
         if (legacy) {
           lastReadiness = await settle(400, 8000);
@@ -327,6 +378,8 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         }
         // An application may expose its own readiness flag; wait for it if it does.
         await page.waitForFunction(() => (window as unknown as { __APP_READY__?: boolean }).__APP_READY__ !== false, undefined, { timeout: 6000 }).catch(() => {});
+        // Then web fonts, and a layout that holds across animation frames (a scripted entrance still running).
+        await inPage(page, settleRender, Math.min(RENDER_SETTLE_MS, readiness.maxWaitMs)).catch(() => {});
       };
       const variance = req.capture === 'variance';
 
@@ -334,6 +387,11 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         const cp: CapturedCheckpoint = { name, afterStep, screenshot: null, dom: null, axTree: null, focusOrder: null, axe: null, missing: [], ...(lastReadiness ? { readiness: lastReadiness } : {}) };
         const miss = (kind: CapturedCheckpoint['missing'][number]['kind'], error: unknown) =>
           void cp.missing.push({ kind, reason: (error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 200) });
+        // BROWSER-010: a page shown since the last readiness wait (a step that led elsewhere) is awaited before it is captured.
+        if (unsettled()) {
+          await ready();
+          if (lastReadiness) cp.readiness = lastReadiness;
+        }
         await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
         try {
           cp.dom = DomSnapshot.parse(await inPage(page, collectDom, 6000));
@@ -463,7 +521,14 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
         // was already awaited by ready(); it is not awaited a second time (BROWSER-010), except in legacy mode.
         let stepReadiness: Readiness | undefined;
         if (step.action === 'navigate' && !legacy) stepReadiness = lastReadiness;
-        else if (step.action !== 'checkpoint' && step.action !== 'assert' && step.action !== 'waitFor') stepReadiness = lastReadiness = await afterStep();
+        else if (step.action !== 'checkpoint' && step.action !== 'assert' && step.action !== 'waitFor') {
+          // BROWSER-010: a step that led to another page is awaited like a navigation, once.
+          if (!unsettled()) stepReadiness = lastReadiness = await afterStep();
+          if (unsettled()) {
+            await ready();
+            stepReadiness = lastReadiness;
+          }
+        }
         // SCEN-012: telemetry the guard blocked does not stop the step; anything else it blocked does (SCEN-008).
         const stopper = blocked.slice(blockedBefore).find((e) => (e.blockedBy === 'production_guard' || e.blockedBy === 'websocket_guard') && !e.telemetry);
         const guardHit = stopper !== undefined;
@@ -516,7 +581,10 @@ export function createPlaywrightProvider(o: PlaywrightProviderOptions): BrowserP
       }
       currentStep = null;
       if (stoppedBefore === null) await capture('final', steps.length - 1, true);
-      if (!variance) resources = { entries: await inPage(page, collectResources).catch(() => []) };
+      if (!variance) {
+        await Promise.all(hashing);
+        resources = { entries: await inPage(page, collectResources).catch(() => []), ...(thirdParty.length ? { thirdParty } : {}) };
+      }
       const storageState = req.captureStorageState ? await context.storageState() : undefined;
 
       return {

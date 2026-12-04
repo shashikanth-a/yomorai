@@ -14,7 +14,7 @@ import {
 import { compareAxe, compareAxTree, compareDom, compareFocusOrder, matchNodes, pageOf, placeObservation } from '@yomorai/analysis-dom';
 import { comparePerformance } from '@yomorai/analysis-perf';
 import { compareRuntime, compareSteps } from '@yomorai/analysis-runtime';
-import { collectMasks, compareVisual, compareVisualWith, type CompareVisualInput } from '@yomorai/analysis-visual';
+import { collectMasks, compareVisual, compareVisualWith, thirdPartyDiffers, type CompareVisualInput } from '@yomorai/analysis-visual';
 import { createEvidenceSink, persistExecution } from '@yomorai/browser';
 import {
   affectsVerdict,
@@ -50,6 +50,7 @@ import {
   Box as BoxSchema,
   AxeResult,
   AxTree,
+  ResourceTiming,
   DomSnapshot,
   FocusOrder,
   RuntimeEvents,
@@ -1028,6 +1029,11 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
 
     // Checkpoints both environments captured are compared; the rest is preview-only.
     const common = production ? preview.checkpoints.filter((c) => production.checkpoints.includes(c)) : [];
+    // CLASS-009: third-party style sheets and fonts the two environments were served in different versions. A record
+    // that cannot be read (or predates the field) lists none, so nothing is put down to them.
+    const timing = (ref: RunRef) => () => jsonOf(ref.index[final(ref) + ':resource_timing'], (v) => ResourceTiming.parse(v)).catch(() => null);
+    const [prodTiming, prevTiming] = production && common.length && wants('visual') ? await readAll([timing(production), timing(preview)]) : [null, null];
+    const vendor = thirdPartyDiffers(prodTiming?.thirdParty ?? [], prevTiming?.thirdParty ?? []);
     for (const cp of common) {
       const id = (kind: string) => prefix + '-' + cp + '-' + kind;
       // Everything this checkpoint's analyses read, read at once.
@@ -1059,6 +1065,7 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
           production: { png: prodPng, dom: prodDom },
           productionSecondPass: second ? { png: secondPng, dom: secondDom } : null,
           preview: { png: prevPng, dom: prevDom },
+          ...(vendor.length ? { thirdPartyDiffers: vendor } : {}),
           config: config.analysis.visual,
           context,
           evidence: refs(cp, ['screenshot', 'dom_snapshot']),

@@ -298,6 +298,48 @@ export function collectResources(): { url: string; type: string; transferSize: n
   return out;
 }
 
+/**
+ * BROWSER-010: waits (at most `maxMs`) for the document's web fonts, then for a layout that holds for two
+ * consecutive animation frames: the boxes of the page's elements, its size and its element count. A scripted
+ * entrance or a late insertion moves them; a page that keeps moving is captured when the time is up.
+ */
+export async function settleRender(maxMs: number): Promise<boolean> {
+  const deadline = performance.now() + maxMs;
+  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  // A frame, or 50 ms where frames are not produced (a page in the background).
+  const frame = () =>
+    new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+      setTimeout(resolve, 50);
+    });
+  try {
+    if (document.fonts) await Promise.race([document.fonts.ready, wait(maxMs)]);
+  } catch {
+    // A document without a font set is ready as far as fonts go.
+  }
+  const signature = (): string => {
+    const root = document.documentElement;
+    const all = document.body ? document.body.getElementsByTagName('*') : [];
+    let h = (root.scrollWidth * 31 + root.scrollHeight) | 0;
+    for (let i = 0; i < Math.min(all.length, 3000); i++) {
+      const r = all[i]!.getBoundingClientRect();
+      h = (h * 31 + Math.round(r.x) * 7 + Math.round(r.y) * 13 + Math.round(r.width) * 17 + Math.round(r.height)) | 0;
+    }
+    return h + ':' + all.length;
+  };
+  let last = signature();
+  let held = 0;
+  while (performance.now() < deadline) {
+    await frame();
+    const next = signature();
+    if (next !== last) {
+      last = next;
+      held = 0;
+    } else if (++held >= 2) return true;
+  }
+  return false;
+}
+
 /** Signs that a login needs a human (AUTH-003). Detection only; nothing is solved or bypassed. */
 export function detectChallenge(): 'captcha' | 'mfa' | null {
   const frames = Array.from(document.querySelectorAll('iframe'));

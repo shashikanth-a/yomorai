@@ -1,4 +1,4 @@
-import type { Box, DomSnapshot, Observation, RepoConfig } from '@yomorai/schemas';
+import type { Box, DomSnapshot, Observation, RepoConfig, ThirdPartyResource } from '@yomorai/schemas';
 import { finalizeObservations, matchNodes } from '@yomorai/analysis-dom';
 import type { AnalysisContext, AnalysisGap, EvidenceRefs, ObservationDraft } from '@yomorai/analysis-dom';
 import { diffRasters, rasteriseMask, toCss } from './diff.ts';
@@ -25,6 +25,11 @@ export interface CompareVisualInput {
   /** Second production capture of the same checkpoint, to measure same-environment variance (CLASS-010). */
   productionSecondPass?: VisualCapture | null;
   preview: VisualCapture | null;
+  /**
+   * CLASS-009: third-party style sheets and fonts both captures loaded from the same URL with different content
+   * (`host/path`, no query). Pixels no structural difference accounts for are then put down to them.
+   */
+  thirdPartyDiffers?: string[];
   config: VisualConfig;
   context: AnalysisContext;
   evidence: EvidenceRefs;
@@ -313,16 +318,20 @@ function interpret(input: CompareVisualInput, p: Prepared, main: DiffOutcome | n
     });
   }
 
+  // CLASS-009: the environments were served different versions of a third-party style sheet or font. Only pixels no
+  // structural difference accounts for are put down to it; a changed element is still reported as such.
+  const vendor = (input.thirdPartyDiffers ?? []).slice(0, 5);
+  const vendorNote = vendor.length ? `; the two environments were served different versions of ${vendor.join(', ')}` : '';
   const pixelDraft = (box: Box, facts: Record<string, unknown>, noise: boolean): ObservationDraft => ({
     category: 'visual',
     kind: 'pixel_change',
     region: box,
-    severityHint: noise ? 'info' : diff && area(box) * prevScale * prevScale >= 0.02 * diff.width * diff.height ? 'medium' : 'low',
-    environmentalCause: noise ? 'self_variance' : null,
+    severityHint: noise || vendor.length ? 'info' : diff && area(box) * prevScale * prevScale >= 0.02 * diff.width * diff.height ? 'medium' : 'low',
+    environmentalCause: noise ? 'self_variance' : vendor.length ? 'third_party_resource' : null,
     summary: noise
       ? `Pixels differ at ${Math.round(box.x)},${Math.round(box.y)} (${Math.round(box.width)}×${Math.round(box.height)}); the same area also differs between two production captures`
-      : `Pixels differ at ${Math.round(box.x)},${Math.round(box.y)} (${Math.round(box.width)}×${Math.round(box.height)}) with no structural difference accounting for it`,
-    facts: { ...facts, diffRatio: diff?.diffRatio ?? null, selfVariance: noise },
+      : `Pixels differ at ${Math.round(box.x)},${Math.round(box.y)} (${Math.round(box.width)}×${Math.round(box.height)}) with no structural difference accounting for it` + vendorNote,
+    facts: { ...facts, diffRatio: diff?.diffRatio ?? null, selfVariance: noise, ...(vendor.length && !noise ? { thirdPartyDiffers: vendor } : {}) },
     completeness: prodDom && prevDom ? 1 : 0.5,
   });
   const unexplained: { box: Box; diffPixels: number }[] = [];
@@ -340,7 +349,7 @@ function interpret(input: CompareVisualInput, p: Prepared, main: DiffOutcome | n
     const y = Math.min(...rest.map((r) => r.box.y));
     const bounds = { x, y, width: Math.max(...rest.map((r) => r.box.x + r.box.width)) - x, height: Math.max(...rest.map((r) => r.box.y + r.box.height)) - y };
     const draft = pixelDraft(bounds, { aggregated: true, regionCount: rest.length, diffPixels: rest.reduce((n, r) => n + r.diffPixels, 0) }, false);
-    drafts.push({ ...draft, summary: `${rest.length} further small areas differ with no structural difference accounting for them` });
+    drafts.push({ ...draft, summary: `${rest.length} further small areas differ with no structural difference accounting for them` + vendorNote });
   }
 
   return {
@@ -353,6 +362,33 @@ function interpret(input: CompareVisualInput, p: Prepared, main: DiffOutcome | n
     comparable,
     ...(notes.length > 0 ? { note: notes.join('; ') } : {}),
   };
+}
+
+/**
+ * CLASS-009: the third-party style sheets and fonts the two captures loaded from the same URL with different content,
+ * as `host/path` (the query is left out: it can carry a key). A URL only one capture loaded is a change of the page,
+ * not of what the provider served, and is not listed.
+ */
+export function thirdPartyDiffers(production: readonly ThirdPartyResource[], preview: readonly ThirdPartyResource[]): string[] {
+  const byUrl = (list: readonly ThirdPartyResource[]) => {
+    const m = new Map<string, Set<string>>();
+    for (const r of list) m.set(r.url, (m.get(r.url) ?? new Set()).add(r.sha256));
+    return m;
+  };
+  const a = byUrl(production);
+  const b = byUrl(preview);
+  const out = new Set<string>();
+  for (const [url, hashes] of a) {
+    const other = b.get(url);
+    if (!other || (hashes.size === other.size && [...hashes].every((h) => other.has(h)))) continue;
+    try {
+      const u = new URL(url);
+      out.add(u.host + u.pathname);
+    } catch {
+      // Not a URL the browser could have loaded.
+    }
+  }
+  return [...out].sort();
 }
 
 function maskEncoder(diff: PixelDiff): () => Uint8Array {

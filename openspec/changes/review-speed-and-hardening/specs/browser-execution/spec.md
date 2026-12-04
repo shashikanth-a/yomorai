@@ -18,11 +18,15 @@ ID BROWSER-009. Browser executions of one review SHALL run in a bounded pool (co
 - **THEN** those executions are stopped, their contexts destroyed, and the review is reported as partial
 
 ### Requirement: Event-driven readiness
-ID BROWSER-010. Readiness after navigation and after each step SHALL be detected from observable signals (a configured application signal or selector, otherwise network idle from request events) rather than fixed polling windows, SHALL NOT be awaited twice for one navigation, and SHALL fall back to a bounded quiet window (default 150 ms, maximum wait unchanged) only when no signal is observable. The signal used SHALL be recorded in the execution metadata.
+ID BROWSER-010. Readiness after navigation and after each step SHALL be detected from observable signals (an application signal or selector, else network idle from request events, then loaded web fonts and a layout that holds across frames, bounded) rather than fixed polling, awaited once per page, with a bounded quiet window (default 150 ms) only when no signal is observable. A page a step led to (a link, a form, a script) SHALL be awaited like a navigation. The signal used SHALL be recorded.
 
 #### Scenario: Application signals readiness
 - **WHEN** the configured readiness signal becomes true 80 ms after load
 - **THEN** the checkpoint is captured without waiting for a quiet window, and the metadata records `readiness: app_signal`
+
+#### Scenario: A link that leaves through a transition
+- **WHEN** a clicked link opens the next page after a scripted exit transition, and that page finishes a scripted entrance and adds content before raising its readiness flag
+- **THEN** the checkpoint is captured on the next page after its readiness flag, with its entrance finished
 
 #### Scenario: Chatty page
 - **WHEN** a page never becomes network-idle

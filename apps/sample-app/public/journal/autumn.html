@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Autumn notes · Larkspur Goods</title>
+    <style>
+      @font-face { font-family: 'Geist'; src: url('/fonts/geist-var.woff2') format('woff2'); font-weight: 100 900; }
+      body { margin: 0; padding: 48px; font-family: 'Geist', system-ui, sans-serif; background: #f6f3ee; color: #1d2330; }
+      #panel { width: 320px; padding: 16px; background: #2f5d50; color: #fff; border-radius: 8px; }
+    </style>
+    <!-- The page is not ready until its notes are in: the readiness flag the storefront also raises. -->
+    <script>window.__APP_READY__ = false;</script>
+  </head>
+  <body>
+    <h1>Autumn notes</h1>
+    <!-- A scripted entrance: the panel slides 240 px to the right over 700 ms after the page loads. -->
+    <div id="panel">Kiln firing schedule</div>
+    <script>
+      addEventListener('load', () => {
+        const panel = document.getElementById('panel');
+        const start = performance.now();
+        const step = (t) => {
+          const p = Math.min(1, (t - start) / 700);
+          panel.style.marginLeft = Math.round(240 * p) + 'px';
+          if (p < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+        // Content that arrives after load without a request (rendered from data already on the page).
+        setTimeout(() => {
+          document.body.insertAdjacentHTML('beforeend', '<p id="notes">Glazes settle best in cool, dry weather.</p>');
+          window.__APP_READY__ = true;
+        }, 400);
+      });
+    </script>
+  </body>
+</html>

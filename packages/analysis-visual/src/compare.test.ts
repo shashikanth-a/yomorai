@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Observation } from '@yomorai/schemas';
 import type { Box } from '@yomorai/schemas';
-import { compareVisual } from './compare.ts';
+import { compareVisual, thirdPartyDiffers } from './compare.ts';
 import type { CompareVisualInput } from './compare.ts';
 import { rasteriseMask } from './diff.ts';
 import { decodePng } from './png.ts';
@@ -345,6 +345,38 @@ describe('compareVisual: structure and causes', () => {
       ['pixel_change', null, 'medium', change],
     ]);
     expect(r.note).toBeUndefined();
+  });
+
+  it('[CLASS-009] puts pixels no structural difference accounts for down to a third-party file served in two versions; a changed element is still reported', () => {
+    const text: Box = { x: 0, y: 0, width: W, height: 30 };
+    const r = run({
+      production: { png: png(W, H, [{ box: button(100).box as Box, colour: BLUE }]), dom: dom([button(100)]) },
+      productionSecondPass: { png: png(W, H, [{ box: button(100).box as Box, colour: BLUE }]), dom: dom([button(100)]) },
+      preview: {
+        png: png(W, H, [
+          { box: button(124).box as Box, colour: BLUE },
+          { box: text, colour: RED },
+        ]),
+        dom: dom([button(124)]),
+      },
+      thirdPartyDiffers: ['fonts.example-cdn.com/css2'],
+    });
+    const pixel = r.observations.find((o) => o.kind === 'pixel_change')!;
+    expect(pixel).toMatchObject({ environmentalCause: 'third_party_resource', severityHint: 'info', region: text });
+    expect(pixel.summary).toContain('served different versions of fonts.example-cdn.com/css2');
+    expect(pixel.facts.thirdPartyDiffers).toEqual(['fonts.example-cdn.com/css2']);
+    // The button that moved is the pull request's, whatever the font provider served.
+    expect(r.observations.find((o) => o.kind === 'layout_shift')!.environmentalCause).toBeNull();
+  });
+
+  it('[CLASS-009] lists a third-party URL only when both captures loaded it with different content, by host and path', () => {
+    const at = (url: string, sha: string) => ({ url, kind: 'font' as const, sha256: sha.repeat(64) });
+    const v1 = at('https://fonts.example-cdn.com/s/display/v8.woff2?key=k1', 'a');
+    expect(thirdPartyDiffers([v1], [at(v1.url, 'b')])).toEqual(['fonts.example-cdn.com/s/display/v8.woff2']);
+    expect(thirdPartyDiffers([v1], [v1])).toEqual([]);
+    // A file only one environment loaded is a change of the page, not of what the provider served.
+    expect(thirdPartyDiffers([v1], [at('https://fonts.example-cdn.com/s/display/v9.woff2', 'b')])).toEqual([]);
+    expect(thirdPartyDiffers([], [v1])).toEqual([]);
   });
 
   it('[CLASS-010] says so when same-environment variance was not measured', () => {

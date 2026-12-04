@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Journal · Larkspur Goods</title>
+    <style>
+      @font-face { font-family: 'Geist'; src: url('/fonts/geist-var.woff2') format('woff2'); font-weight: 100 900; }
+      body { margin: 0; padding: 48px; font-family: 'Geist', system-ui, sans-serif; background: #f6f3ee; color: #1d2330; }
+      a { color: #2f5d50; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>Journal</h1>
+    <p>Notes from the workshop, one season at a time.</p>
+    <!-- The link leaves after a scripted exit transition, as page-transition libraries do: the next page starts 300 ms after the click. -->
+    <p><a id="next" href="/journal/autumn.html">Read the autumn notes</a></p>
+    <script>
+      document.getElementById('next').addEventListener('click', (event) => {
+        event.preventDefault();
+        const to = event.currentTarget.href;
+        const start = performance.now();
+        const step = (t) => {
+          const p = Math.min(1, (t - start) / 300);
+          document.body.style.opacity = String(1 - p);
+          if (p < 1) requestAnimationFrame(step);
+          else location.href = to;
+        };
+        requestAnimationFrame(step);
+      });
+    </script>
+  </body>
+</html>
