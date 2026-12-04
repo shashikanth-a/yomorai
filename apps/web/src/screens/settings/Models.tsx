@@ -38,7 +38,7 @@ const SITE_LABEL: Record<string, string> = {
 
 const money = (n: number): string => '$' + (n > 0 && n < 0.01 ? n.toFixed(4) : n.toFixed(2));
 const priceText = (p: { inputPerMTok: number; outputPerMTok: number } | null | undefined): string => (p ? money(p.inputPerMTok) + ' in · ' + money(p.outputPerMTok) + ' out per M tokens' : 'no price');
-const imageText = (v: boolean | null): string => (v === true ? 'image input' : v === false ? 'text only' : 'image input undocumented');
+const imageText = (v: boolean | null): string => (v === true ? 'Text and images' : v === false ? 'Text only' : 'Text only (image input not documented)');
 const today = (): string => new Date().toISOString().slice(0, 10);
 
 /** Draft value of a role, without empty strings. */
