@@ -76,10 +76,25 @@ describe('Workers AI errors', () => {
         .catch((e: unknown) => e)) as YomoraiError;
       expect([code, error.retryable, calls.length]).toEqual([code, false, 1]);
     }
-    for (const code of ['3040', '3007', '3008']) {
+    for (const code of ['3040', '3007', '3008', '3021']) {
       const { binding, calls } = failing([named(code + ': try again')]);
       await workersAiProvider(binding, 'm', { sleep: async () => {} }).complete(request);
       expect([code, calls.length]).toEqual([code, 2]);
     }
+  });
+
+  it('[MODEL-016] the per-minute rate limit (3021) is waited out with the bounded backoff, then reported without the message', async () => {
+    const limited = () => named('3021: rate limiting: inference request per min rate reached');
+    const waits: number[] = [];
+    const once = failing([limited(), limited()]);
+    await workersAiProvider(once.binding, 'm', { sleep: async (ms) => void waits.push(ms) }).complete(request);
+    expect(once.calls).toHaveLength(3);
+    expect(waits).toEqual([WORKERS_AI_RETRY_DELAYS_MS[0], WORKERS_AI_RETRY_DELAYS_MS[1]]);
+    const always = failing(Array.from({ length: WORKERS_AI_RETRY_DELAYS_MS.length + 1 }, limited));
+    const error = (await workersAiProvider(always.binding, 'm', { sleep: async () => {} })
+      .complete(request)
+      .catch((e: unknown) => e)) as YomoraiError;
+    expect([error.code, error.retryable, error.message]).toEqual(['provider_unavailable', true, 'Workers AI request failed: AiError (code 3021)']);
+    expect(always.calls).toHaveLength(WORKERS_AI_RETRY_DELAYS_MS.length + 1);
   });
 });

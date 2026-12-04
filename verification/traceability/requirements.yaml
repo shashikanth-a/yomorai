@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 258
+count: 259
 critical: 88
 requirements:
   - id: AUDIT-001
@@ -2770,6 +2770,7 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[MODEL-003]"
     tasks:
+      - "1.3"
       - "7.2"
       - "8.3"
   - id: MODEL-004
@@ -3042,11 +3043,39 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[MODEL-016]"
     tasks:
+      - "3.1"
       - "7.1"
       - "7.2"
       - "8.3"
       - "8.4"
       - "10.1"
+  - id: MODEL-018
+    title: Reply schemas the provider can compile
+    capability: model-adapters
+    critical: false
+    statement: A JSON Schema sent as a `json_schema` response format SHALL contain no keyword combination that the grammar engines in use refuse to compile. The sent schema SHALL only widen the validation schema, and every reply SHALL still be validated against the full validation schema (MODEL-003).
+    spec: openspec/changes/compilable-reply-schema/specs/model-adapters/spec.md
+    acceptance:
+      - Combinations xgrammar refuses
+      - An id with a pattern and a length
+      - Validation is unchanged
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-018]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-018]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "2.1"
+      - "2.2"
+      - "2.3"
   - id: PERF-001
     title: Lighthouse measurement
     capability: performance-analysis

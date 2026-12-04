@@ -6,6 +6,16 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+- Workers AI's gemma (`@cf/google/gemma-4-26b-a4b-it`, the Free plan's visual model and the default intent linker)
+  answers `json_schema` requests again. It refused every reply schema with error 8007: its grammar engine (xgrammar)
+  cannot combine a pattern with a length limit, which every id had, nor compile zod's `starts_with` format. The schema
+  sent to a model is now a projection without the combinations xgrammar refuses, an id's length folded into its
+  pattern; replies are still validated against the full schema, so nothing is accepted that was not before. The
+  linker's 8007 refusals, hidden by the fallback to the reasoning model, were this (MODEL-018). The same unknown format
+  made qwen (`@cf/qwen/qwen3.8-27b`, the Free plan's reasoning model) refuse every intent call.
+- Workers AI's per-minute rate limit (code 3021, HTTP 429) is waited out with the bounded backoff, like running out
+  of capacity, instead of failing the call at once (MODEL-016).
+
 ## [0.0.5]
 
 - A review that reused another review's production capture (production-baseline cache) lists that capture with its

@@ -90,6 +90,33 @@ schema-constrained output is assumed unavailable; output is validated
 client-side and an invalid answer is retried `models.maxRetries` times, then
 discarded.
 
+**Reply schemas (MODEL-018), verified live on 2026-12-04 over Workers AI REST.**
+With `structuredOutput: json_schema` the reply schema is compiled into a
+grammar, and engines differ per model. `@cf/google/gemma-4-26b-a4b-it`
+refused every reply schema Yomorai sent before 0.0.6 with HTTP 400, error 8007:
+"pattern, minLength/maxLength cannot be enforced together" for the ids, and
+"Unknown format: starts_with" for the intent's routes. What is sent is now a
+projection of the validation schema (`compilableSchema`,
+`packages/ai/src/grammar-schema.ts`) without the combinations xgrammar
+refuses (the list vLLM's xgrammar backend checks: pattern or format with a
+length, unknown formats, `multipleOf`, `uniqueItems`/`contains`,
+`propertyNames` and `patternProperties` combinations, multi-branch `allOf`);
+an id's length is folded into its pattern (`^[A-Za-z0-9_.:-]{1,64}$`). Every
+reply is still validated against the full schema. With the projection, the
+intent, visual description, classification and intent link schemas (repair and
+fallback send the same ones) compiled and produced schema-valid replies on
+gemma-4-26b, `@cf/qwen/qwen3.8-27b`, `@cf/zai-org/glm-5.3`,
+`@cf/mistralai/mistral-small-3.1-24b-instruct` and
+`@cf/deepseek-ai/deepseek-v4.1-flash-1017`. Without the projection qwen
+also refused the intent schema ("Unknown format: starts_with"). The judge and
+draft call sites send no reply schema.
+
+**Rate limit.** Workers AI answered HTTP 429 with code 3021, "rate limiting:
+inference request per min rate reached", under about six parallel calls on one
+model (2026-12-04). The code is not in Cloudflare's error table; it is the
+per-minute limit of the limits page. The binding adapter tries it again with
+the same bounded waits as 3040 (MODEL-016).
+
 Model identifiers and prices change; the names above are those listed by the
 providers on 2026-11-30.
 

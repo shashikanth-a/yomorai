@@ -3,10 +3,11 @@ import { YomoraiError, type CallProfileRecord, type SpendStatus } from '@yomorai
 import type { Redactor } from '@yomorai/security';
 import type { Span } from '@yomorai/telemetry';
 import { z } from 'zod';
+import { compilableSchema } from './grammar-schema.ts';
 import { guardRequest } from './privacy.ts';
 
 /**
- * Structured model calls (MODEL-003, MODEL-005, MODEL-009, MODEL-010, MODEL-011, MODEL-013, MODEL-014).
+ * Structured model calls (MODEL-003, MODEL-005, MODEL-009, MODEL-010, MODEL-011, MODEL-013, MODEL-014, MODEL-018).
  *
  * - The reply must parse as JSON and validate against a versioned schema. Invalid output is retried within
  *   the profile's bound, each retry carrying the previous reply and the validation errors (MODEL-010), and
@@ -148,9 +149,13 @@ export function extractJson(text: string): unknown {
   }
 }
 
-/** A JSON Schema for the response format, from the validation schema itself (MODEL-014 `json_schema`). */
+/**
+ * The JSON Schema sent as the response format (MODEL-014 `json_schema`): generated from the validation
+ * schema itself, then projected to what grammar engines compile (MODEL-018). The projection only widens;
+ * the reply is still validated against the full zod schema.
+ */
 export function responseSchema(name: string, schema: z.ZodType): { name: string; schema: Record<string, unknown> } {
-  return { name: name.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 64), schema: z.toJSONSchema(schema, { unrepresentable: 'any' }) as Record<string, unknown> };
+  return { name: name.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 64), schema: compilableSchema(z.toJSONSchema(schema, { unrepresentable: 'any' }) as Record<string, unknown>) };
 }
 
 const UNAVAILABLE = new Set(['provider_unavailable', 'model_unavailable']);

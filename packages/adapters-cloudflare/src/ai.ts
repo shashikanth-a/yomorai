@@ -59,8 +59,11 @@ export function workersAiErrorCode(error: unknown): string | null {
  * code may succeed on another attempt; every other code rejects the request or the account (3006 too large, 3036
  * daily limit, 5xxx input), and a programming error (TypeError, RangeError, SyntaxError) is not the provider's.
  * https://developers.cloudflare.com/workers-ai/platform/errors/
+ * 3021 is not in that table; observed live on 2026-12-04 as HTTP 429 "rate limiting: inference request per min rate
+ * reached" under about six parallel calls on one model: the per-minute limit of
+ * https://developers.cloudflare.com/workers-ai/platform/limits/, which passes, so it is tried again too.
  */
-const TRANSIENT_CODES = new Set(['3040', '3007', '3008']);
+const TRANSIENT_CODES = new Set(['3040', '3007', '3008', '3021']);
 const transient = (error: unknown, code: string | null): boolean =>
   code !== null ? TRANSIENT_CODES.has(code) : !(error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError);
 

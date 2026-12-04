@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { completeJson, inferIntent, openAiCompatibleProvider, probeRole, providerForRole, resolveProfile, ScriptedModel, withPlanDefaults, type TaskContext } from '@yomorai/ai';
-import { RepoConfig } from '@yomorai/schemas';
+import {
+  compilableSchema,
+  completeJson,
+  foldLength,
+  grammarProblems,
+  inferIntent,
+  openAiCompatibleProvider,
+  probeRole,
+  providerForRole,
+  resolveProfile,
+  responseSchema,
+  ScriptedModel,
+  withPlanDefaults,
+  type TaskContext,
+} from '@yomorai/ai';
+import { ClassificationModelOutput, IntentLinkModelOutput, IntentModelOutput, RepoConfig, VisualModelOutput } from '@yomorai/schemas';
 import { createRedactor } from '@yomorai/security';
 import { z } from 'zod';
 import { redPixels, reviewWithToken, TOKEN } from './image-redaction-harness.ts';
@@ -340,5 +354,97 @@ describe('model I/O hardening against the chat-completions protocol', () => {
         expect(r.io.profile.effort).toBe(prof.effort);
       }
     }
+  });
+});
+
+/* --------------------------------------------- reply schemas grammar engines compile (MODEL-018) */
+
+describe('reply schemas sent as json_schema', () => {
+  const SITES = { intent: IntentModelOutput, visual: VisualModelOutput, classify: ClassificationModelOutput, intent_link: IntentLinkModelOutput } as const;
+  const proposal = (observationId: string) => ({
+    observationId,
+    classification: 'confirmed_regression',
+    severity: 'low',
+    confidence: 0.5,
+    intentRef: null,
+    explanation: 'e',
+    recommendedAction: 'r',
+    evidenceRefs: [],
+  });
+  const classify = (model: ScriptedModel) =>
+    completeJson({
+      task: 'classify findings',
+      promptVersion: 'classify-v2',
+      target: { provider: model, profile: profile({ structuredOutput: 'json_schema' }) },
+      request: { system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }], json: true, maxOutputTokens: 100 },
+      schema: ClassificationModelOutput,
+      redactor: createRedactor([]),
+      retention: 'metadata_only',
+    });
+
+  it('[MODEL-018] no call site sends a keyword combination xgrammar refuses; the unprojected schemas did', () => {
+    for (const [site, schema] of Object.entries(SITES)) {
+      const raw = z.toJSONSchema(schema, { unrepresentable: 'any' }) as Record<string, unknown>;
+      expect(grammarProblems(raw).length, site + ' before the projection').toBeGreaterThan(0);
+      expect(grammarProblems(responseSchema(site, schema).schema), site).toEqual([]);
+    }
+    // The ids keep their length, folded into the pattern; the intent's route keeps its pattern without the unknown format.
+    const sent = responseSchema('classify', ClassificationModelOutput).schema as { properties: { proposals: { items: { properties: Record<string, unknown> } } } };
+    expect(sent.properties.proposals.items.properties.observationId).toEqual({ type: 'string', pattern: '^[A-Za-z0-9_.:-]{1,64}$' });
+    const intent = JSON.stringify(responseSchema('intent', IntentModelOutput).schema);
+    expect(intent).not.toContain('starts_with');
+    expect(intent).toContain(JSON.stringify({ type: 'string', pattern: '^\\/.*' }));
+  });
+
+  it('[MODEL-018] the projection only drops or folds what engines refuse, and finds keywords by position, not by property name', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        pattern: { type: 'string', pattern: '^(a|b)+$', minLength: 2, maxLength: 9 },
+        format: { type: 'string', format: 'email', maxLength: 50 },
+        n: { type: 'number', multipleOf: 0.5, minimum: 0 },
+        tags: { type: 'array', items: { type: 'string', format: 'starts_with' }, uniqueItems: true, minItems: 1 },
+        map: { type: 'object', propertyNames: { pattern: '^x', maxLength: 3 }, additionalProperties: { type: 'string' } },
+        plain: { type: 'string', minLength: 1, maxLength: 5 },
+      },
+      required: ['pattern'],
+      additionalProperties: false,
+    };
+    expect(grammarProblems(schema).map((p) => p.path + ' ' + p.problem)).toEqual([
+      '#/properties/pattern pattern with minLength/maxLength',
+      '#/properties/format format with minLength/maxLength',
+      '#/properties/n multipleOf',
+      '#/properties/tags uniqueItems',
+      '#/properties/tags/items format "starts_with"',
+      '#/properties/map propertyNames with a pattern and minLength/maxLength',
+    ]);
+    const out = compilableSchema(schema);
+    expect(grammarProblems(out)).toEqual([]);
+    expect(out.properties).toEqual({
+      pattern: { type: 'string', pattern: '^(a|b)+$' },
+      format: { type: 'string', format: 'email' },
+      n: { type: 'number', minimum: 0 },
+      tags: { type: 'array', items: { type: 'string' }, minItems: 1 },
+      map: { type: 'object', additionalProperties: { type: 'string' } },
+      plain: { type: 'string', minLength: 1, maxLength: 5 },
+    });
+    // The input is not modified.
+    expect(schema.properties.pattern.minLength).toBe(2);
+    expect(foldLength('^[a-z]+$', 3, 8)).toBe('^[a-z]{3,8}$');
+    expect(foldLength('^[a-z]*$', undefined, 8)).toBe('^[a-z]{0,8}$');
+    expect(foldLength('^\\d+$', 1, undefined)).toBe('^\\d{1,}$');
+    expect(foldLength('^a[b-c]+$', 1, 8)).toBeNull();
+  });
+
+  it('[MODEL-018, MODEL-003] the reply is still validated by the full schema: a malformed or over-long id is invalid output', async () => {
+    for (const id of ['O 001', 'O'.repeat(65)]) {
+      const reply = JSON.stringify({ proposals: [proposal(id)] });
+      const model = new ScriptedModel('@cf/google/gemma-4-26b-a4b-it', [reply, reply]);
+      await expect(classify(model)).rejects.toMatchObject({ code: 'invalid_model_output' });
+      expect(model.requests[0]!.jsonSchema!.schema).toEqual(responseSchema('classify findings', ClassificationModelOutput).schema);
+      expect(grammarProblems(model.requests[0]!.jsonSchema!.schema)).toEqual([]);
+    }
+    const r = await classify(new ScriptedModel('m', [JSON.stringify({ proposals: [proposal('O-001')] })]));
+    expect(r.value.proposals[0]!.observationId).toBe('O-001');
   });
 });
