@@ -13,9 +13,9 @@ secrets. Example workflow: [`examples/workflows/yomorai.yml`](../examples/workfl
 > hosted runner.
 
 Use it as `shashikanth-a/yomorai@<tag or commit>`, for example
-`shashikanth-a/yomorai@v0.0.5`: the `action.yml` at the repository root runs
+`shashikanth-a/yomorai@v0.0.6`: the `action.yml` at the repository root runs
 the scripts in `apps/github-action`. It is also at
-`shashikanth-a/yomorai/apps/github-action@v0.0.5`.
+`shashikanth-a/yomorai/apps/github-action@v0.0.6`.
 
 ## Two modes
 

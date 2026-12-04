@@ -15,7 +15,7 @@ not a model, has the final word on that classification. It is open source
 (MIT) and self-hosted: it runs on your machine or in your own Cloudflare
 account, and there is no Yomorai-operated service.
 
-> **Status: 0.0.5, pre-1.0.** The local engine, the CLI and the MCP server are
+> **Status: 0.0.6, pre-1.0.** The local engine, the CLI and the MCP server are
 > covered by tests. The Cloudflare deployment has reviewed a live pull request
 > of a real repository end to end on a Workers Paid account, GitHub side
 > included (webhooks, approval, check runs and their buttons, the comment,
@@ -98,7 +98,7 @@ jobs:
   yomorai:
     runs-on: ubuntu-latest
     steps:
-      - uses: shashikanth-a/yomorai@v0.0.5
+      - uses: shashikanth-a/yomorai@v0.0.6
         with:
           mode: local
           production-url: https://www.example.com
@@ -116,7 +116,7 @@ In GitLab CI, for example:
 
 ```yaml
 yomorai:
-  image: ghcr.io/shashikanth-a/yomorai:0.0.5
+  image: ghcr.io/shashikanth-a/yomorai:0.0.6
   script:
     - yomorai review --production https://www.example.com --preview "https://mr-$CI_MERGE_REQUEST_IID.example.com"
 ```

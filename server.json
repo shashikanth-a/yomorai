@@ -5,13 +5,13 @@
   "description": "Review a frontend change in real browsers: what it changed, what it broke, what was intended.",
   "websiteUrl": "https://yomorai.com",
   "repository": { "url": "https://github.com/shashikanth-a/yomorai", "source": "github" },
-  "version": "0.0.5",
+  "version": "0.0.6",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "yomorai",
-      "version": "0.0.5",
+      "version": "0.0.6",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "mcp" }],

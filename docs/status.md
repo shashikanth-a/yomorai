@@ -251,14 +251,13 @@ From the runs of this repository's workflows up to release 0.0.4:
   model evaluations on recorded replies; their live-model runs are skipped
   (no credentials).
 
-## Known gaps planned for 0.0.5
+## Known gaps
 
 - When a scenario leaves its page, a difference is recorded on the page the
   preview showed (CLASS-022), but production and preview are compared even
   when they ended on different pages.
-- Workers AI sometimes refuses with error 8007, which Cloudflare does not
-  document. It is not retried; the review continues with
-  the rules' decision and an evidence gap naming the code (MODEL-016); the plan's
-  intent linker falls back to the reasoning model. The cause is not understood.
-- The deployment's default models cannot be configured in the dashboard
-  (see Operations).
+
+Fixed in 0.0.6: Workers AI's error 8007 was its grammar engine refusing parts
+of Yomorai's reply schemas; what is sent is now a schema it compiles (MODEL-018).
+The models in effect, and their settings, can be configured and tested in the
+dashboard (DASH-013, DASH-014).
