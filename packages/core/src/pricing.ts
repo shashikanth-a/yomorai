@@ -1,4 +1,4 @@
-import { YomoraiError, type PriceTable, type SpendCategory } from '@yomorai/schemas';
+import { DOCUMENTED_MODELS, YomoraiError, type PriceTable, type SpendCategory } from '@yomorai/schemas';
 
 /**
  * The dated, versioned price table (BUDGET-007). Every amount is an integer number of micro-dollars, and
@@ -35,20 +35,45 @@ export interface PriceBook {
 
 const WORKERS_AI_PRICING = 'https://developers.cloudflare.com/workers-ai/platform/pricing/';
 
-/** Prices read on the date shown. Change them only together with the version and the date. */
+const usdToMicros = (usd: number): number => Math.round(usd * 1_000_000);
+
+/**
+ * The Workers AI prices of the model catalogue (`DOCUMENTED_MODELS[id].price`), so the price shown with a model
+ * and the price the ledger charges are one number. Each was read from the pricing page on its entry's date.
+ */
+const catalogued: Record<string, ModelPrice> = Object.fromEntries(
+  Object.values(DOCUMENTED_MODELS).flatMap((d) =>
+    d.price
+      ? [
+          [
+            d.id,
+            {
+              inputPerMTokMicros: usdToMicros(d.price.inputPerMTok),
+              outputPerMTokMicros: usdToMicros(d.price.outputPerMTok),
+              ...(d.price.cachedInputPerMTok === undefined ? {} : { cachedInputPerMTokMicros: usdToMicros(d.price.cachedInputPerMTok) }),
+              source: WORKERS_AI_PRICING,
+            },
+          ] as const,
+        ]
+      : [],
+  ),
+);
+
+/**
+ * Prices read on the date shown (the newest catalogue entry's). Change them only together with the version and
+ * the date: 2026-12-04.1 adds `mistral-small-3.1-24b-instruct` ($0.351 / $0.555 per million tokens); the other
+ * prices are unchanged from 2026-12-01.1.
+ */
 export const PRICE_TABLE: PriceBook = {
-  version: '2026-12-01.1',
-  date: '2026-12-01',
+  version: '2026-12-04.1',
+  date: '2026-12-04',
   sources: [WORKERS_AI_PRICING, 'https://developers.cloudflare.com/browser-run/pricing/', 'https://developers.cloudflare.com/r2/pricing/', 'https://api-docs.deepseek.com/quick_start/pricing'],
   freeAllocation: 'Workers AI includes 10,000 neurons per day at no charge (Free and Paid plans); Browser Run includes 10 browser hours per month on the Paid plan. Neither is subtracted here.',
   browserHourMicros: 90_000,
   perfRunnerHourMicros: 250_000,
   storageGbMonthMicros: 15_000,
   models: {
-    '@cf/google/gemma-4-26b-a4b-it': { inputPerMTokMicros: 100_000, outputPerMTokMicros: 300_000, source: WORKERS_AI_PRICING },
-    '@cf/qwen/qwen3.8-27b': { inputPerMTokMicros: 450_000, outputPerMTokMicros: 3_200_000, cachedInputPerMTokMicros: 50_000, source: WORKERS_AI_PRICING },
-    '@cf/zai-org/glm-5.3': { inputPerMTokMicros: 1_400_000, outputPerMTokMicros: 4_400_000, cachedInputPerMTokMicros: 260_000, source: WORKERS_AI_PRICING },
-    '@cf/deepseek-ai/deepseek-v4.1-flash-1017': { inputPerMTokMicros: 300_000, outputPerMTokMicros: 1_200_000, cachedInputPerMTokMicros: 6_000, source: WORKERS_AI_PRICING },
+    ...catalogued,
     'deepseek-flash': { inputPerMTokMicros: 300_000, outputPerMTokMicros: 1_200_000, source: 'https://api-docs.deepseek.com/quick_start/pricing' },
     'deepseek-v4-pro': { inputPerMTokMicros: 1_320_000, outputPerMTokMicros: 3_960_000, source: 'https://api-docs.deepseek.com/quick_start/pricing' },
   },
@@ -56,8 +81,6 @@ export const PRICE_TABLE: PriceBook = {
 
 /** Providers that never leave the process (recorded replies in tests and evaluations) cost nothing. */
 const IN_PROCESS_PROVIDERS = new Set(['scripted']);
-
-const usdToMicros = (usd: number): number => Math.round(usd * 1_000_000);
 
 /**
  * The table used for a repository. Prices in the repository's configuration (`budgets.prices`) replace

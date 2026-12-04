@@ -1,7 +1,7 @@
 import {
   describeVisual,
   inferIntent,
-  MEASURED_OUTPUT_TOKENS,
+  measuredLimit,
   PROMPT_VERSIONS,
   proposeClassifications,
   proposeIntentLinks,
@@ -355,13 +355,14 @@ export async function runReview(deps: EngineDeps, input: ReviewInput, opts: RunO
   const taskContext = (provider: NonNullable<EngineDeps['models']['reasoning']>, site: 'intent' | 'visual' | 'classify' | 'intent_link', name: string, stage: StageName, span?: Span): TaskContext => {
     const role = site === 'visual' ? config.models.visual : site === 'intent_link' ? config.models.linker : config.models.reasoning;
     const fallback = site === 'visual' ? deps.models.visualFallback : site === 'intent_link' ? deps.models.linkerFallback : deps.models.reasoningFallback;
+    const profile = resolveProfile(config.models, site, provider.model, role);
     return {
       provider,
       redactor,
       maxRetries: config.models.maxRetries,
       retention: config.models.retention,
-      maxOutputTokens: role?.maxOutputTokens ?? MEASURED_OUTPUT_TOKENS[site].limit,
-      profile: resolveProfile(config.models, site, provider.model, role),
+      maxOutputTokens: role?.maxOutputTokens ?? measuredLimit(site, provider.model, profile.effort),
+      profile,
       repair: resolveProfile(config.models, 'repair', provider.model, role),
       fallback: fallback ? { provider: fallback, profile: resolveProfile(config.models, 'fallback', fallback.model, null) } : null,
       ...(config.models.gateway ? { cacheTtlSeconds: config.models.gateway.cacheTtlSeconds } : {}),

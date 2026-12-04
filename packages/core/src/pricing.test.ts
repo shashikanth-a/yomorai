@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DOCUMENTED_MODELS } from '@yomorai/schemas';
 import { assertPriced, meterMicros, modelCallMicros, modelPrice, PRICE_TABLE, priceBook } from './pricing.ts';
 
 describe('dated price table', () => {
@@ -36,6 +37,23 @@ describe('dated price table', () => {
     const own = priceBook({ date: '2026-12-05', browserHourUsd: 0.1, perfRunnerHourUsd: 0.2, storageGbMonthUsd: 0.02, models: { 'my-model': { inputPerMTok: 0.35, outputPerMTok: 1 } } });
     expect(own.version).toBe(PRICE_TABLE.version + '+config-2026-12-05');
     expect(modelPrice(own, 'openai-compatible', 'my-model')).toMatchObject({ inputPerMTokMicros: 350_000 });
+  });
+
+  it("[BUDGET-007] the Workers AI rows are the model catalogue's prices: mistral-small-3.1 at $0.351 / $0.555 per million tokens", () => {
+    const priced = Object.values(DOCUMENTED_MODELS).filter((d) => d.price);
+    expect(priced.map((d) => d.id)).toContain('@cf/mistralai/mistral-small-3.1-24b-instruct');
+    for (const d of priced) {
+      const p = assertPriced(PRICE_TABLE, 'workers-ai', d.id);
+      expect([p.inputPerMTokMicros, p.outputPerMTokMicros, p.cachedInputPerMTokMicros], d.id).toEqual([
+        Math.round(d.price!.inputPerMTok * 1e6),
+        Math.round(d.price!.outputPerMTok * 1e6),
+        d.price!.cachedInputPerMTok === undefined ? undefined : Math.round(d.price!.cachedInputPerMTok * 1e6),
+      ]);
+      expect(d.verifiedOn <= PRICE_TABLE.date, d.id).toBe(true);
+    }
+    expect(assertPriced(PRICE_TABLE, 'workers-ai', '@cf/mistralai/mistral-small-3.1-24b-instruct')).toMatchObject({ inputPerMTokMicros: 351_000, outputPerMTokMicros: 555_000 });
+    // Every verified catalogue model has a price, so a default can never be an unpriced operation.
+    for (const d of Object.values(DOCUMENTED_MODELS).filter((x) => !x.unverified)) expect(d.price, d.id).toBeDefined();
   });
 
   it('[BUDGET-007] an unpriced model is refused with unpriced_operation; in-process replays cost nothing', () => {

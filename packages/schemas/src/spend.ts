@@ -18,6 +18,9 @@ export const CallProfileRecord = z.strictObject({
   effort: z.string(),
   maxOutputTokens: z.number().int(),
   temperature: z.number(),
+  /** MODEL-017: present only when sent. */
+  topP: z.number().optional(),
+  topK: z.number().int().optional(),
   structuredOutput: z.enum(['json_schema', 'json_object', 'none']),
   timeoutMs: z.number().int(),
   retries: z.number().int(),

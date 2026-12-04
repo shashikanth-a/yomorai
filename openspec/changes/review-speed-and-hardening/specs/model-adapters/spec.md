@@ -56,11 +56,11 @@ ID MODEL-013. On the Cloudflare deployment, model requests routed through the AI
 - **THEN** no proposal is parsed from it and the batch's observations are decided as `inconclusive` with reason `model_output_truncated`
 
 ### Requirement: Per-call model profiles
-ID MODEL-014. Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, temperature, timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95. Each call SHALL record its profile.
+ID MODEL-014. Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, sampling (MODEL-017), timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95. Each call SHALL record its profile.
 
 #### Scenario: Profile recorded
 - **WHEN** a classification batch is sent with the default profile
-- **THEN** its model I/O record names the model, the effort, the output limit, the temperature and the structured-output mode that were used
+- **THEN** its model I/O record names the model, the effort, the output limit, the sampling (temperature, and top-p and top-k when sent) and the structured-output mode that were used
 
 #### Scenario: Unsupported setting
 - **WHEN** a profile sets a reasoning effort for a model whose page documents no reasoning control
@@ -72,6 +72,10 @@ ID MODEL-015. The Cloudflare deployment SHALL ship default model profiles per ac
 #### Scenario: Paid plan defaults
 - **WHEN** an installation on a paid plan has not configured models
 - **THEN** the paid-plan profile's models are used for vision, intent and classification, and judging, and each call records the model id
+
+#### Scenario: One describer on both plans
+- **WHEN** an installation on either plan has not configured models
+- **THEN** visual differences are described by `@cf/mistralai/mistral-small-3.1-24b-instruct`, which is on the Workers AI free tier, accepts images and `json_schema`, has no reasoning control and has a recorded price
 
 #### Scenario: Judge family validated
 - **WHEN** a repository configures a judge of the same model family as its classifier

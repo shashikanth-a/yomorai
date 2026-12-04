@@ -58,7 +58,7 @@ anything the gate cannot decide alone is `inconclusive`. Two roles:
 
 | Role | Does | Typical provider |
 |---|---|---|
-| `visual` | Describes visual differences from screenshots. Its output has no verdict field. | Workers AI: `@cf/qwen/qwen3.8-27b` (Workers Paid default) or `@cf/google/gemma-4-26b-a4b-it` (Free default) |
+| `visual` | Describes visual differences from screenshots. Its output has no verdict field. | Workers AI: `@cf/mistralai/mistral-small-3.1-24b-instruct` (default on both plans) |
 | `reasoning` | Adds intent items and proposes classifications, which the gate checks | Workers AI: `@cf/zai-org/glm-5.3` (Workers Paid default) or `@cf/qwen/qwen3.8-27b` (Free default); or DeepSeek (`deepseek-flash` or `deepseek-v4-pro`) |
 
 All three providers are reached through one OpenAI-compatible
@@ -119,9 +119,19 @@ the same bounded waits as 3040 (1 s, 4 s, 15 s; MODEL-016). The
 OpenAI-compatible adapter waits out HTTP 429 (or a 3021 body) the same way,
 for as long as a `Retry-After` header asks, up to 30 s, and then reports the
 provider unavailable.
+`@cf/mistralai/mistral-small-3.1-24b-instruct`, the vision default since
+2026-12-04, was checked over Workers AI's REST API (image input, `json_schema`,
+the output limit, `top_p` and `top_k`) and benchmarked on real visual
+differences, but has not yet answered in a deployed review.
+
+Each model's default sampling (temperature, and `top_p` / `top_k` where the
+model accepts them) is recorded with its source in the model catalogue,
+`packages/schemas/src/models.ts`, and can be overridden per call site with
+`models.profiles.<site>.temperature`, `topP` and `topK`
+([Configuration](configuration.md)).
 
 Model identifiers and prices change; the names above are those listed by the
-providers on 2026-11-30.
+providers on 2026-11-30 (Mistral Small 3.1 on 2026-12-04).
 
 ## GitHub
 

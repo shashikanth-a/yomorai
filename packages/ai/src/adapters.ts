@@ -1,5 +1,5 @@
 import type { FinishReason, ModelCapabilities, ModelContent, ModelProvider, ModelRequest, ModelResponse, SecretStore } from '@yomorai/core';
-import { DOCUMENTED_MODELS, effortsFor, YomoraiError, type ModelRole, type RepoConfig } from '@yomorai/schemas';
+import { DOCUMENTED_MODELS, effortsFor, samplingParametersFor, YomoraiError, type ModelRole, type RepoConfig } from '@yomorai/schemas';
 
 /**
  * Model adapters (MODEL-001, MODEL-002). All three supported providers speak
@@ -62,6 +62,25 @@ export function effortParameters(model: string, effort: string | undefined): Rec
   if (!control) return {};
   if (control.parameter === 'chat_template_kwargs.enable_thinking') return { chat_template_kwargs: { enable_thinking: e !== 'none' } };
   return { reasoning_effort: e };
+}
+
+/**
+ * MODEL-017: the sampling fields of a request. `temperature` when set; `top_p` and `top_k` only when set, and
+ * a field the model is not recorded to accept is refused before anything is sent, never dropped silently.
+ */
+export function samplingFields(model: string, request: Pick<ModelRequest, 'temperature' | 'topP' | 'topK'>): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (request.temperature !== undefined) out.temperature = request.temperature;
+  for (const [field, parameter] of [
+    ['topP', 'top_p'],
+    ['topK', 'top_k'],
+  ] as const) {
+    const value = request[field];
+    if (value === undefined) continue;
+    if (!samplingParametersFor(model).includes(parameter)) throw new YomoraiError('invalid_config', 'Model "' + model + '" is not documented to accept ' + parameter + '.');
+    out[parameter] = value;
+  }
+  return out;
 }
 
 /** MODEL-014: the response format for a structured-output mode. */
@@ -158,6 +177,7 @@ export function openAiCompatibleProvider(o: OpenAiCompatibleOptions): ModelProvi
       messages: [{ role: 'system', content: request.system }, ...request.messages.map((m) => ({ role: m.role, content: toApiContent(m.content) }))],
       max_tokens: request.maxOutputTokens,
       temperature: request.temperature ?? 0,
+      ...samplingFields(o.model, request),
       ...responseFormat(request),
       ...effortParameters(o.model, request.effort),
       ...(o.extraBody ?? {}),

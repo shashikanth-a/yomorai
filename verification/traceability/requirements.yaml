@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 263
+count: 264
 critical: 88
 requirements:
   - id: AUDIT-001
@@ -3035,7 +3035,7 @@ requirements:
     title: Per-call model profiles
     capability: model-adapters
     critical: false
-    statement: "Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, temperature, timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95. Each call SHALL record its profile."
+    statement: "Every model call site (intent, vision, classification, drafting, judging, repair, fallback) SHALL use an explicit configurable profile: model id, reasoning effort or thinking budget (none where unsupported), output token limit, sampling (MODEL-017), timeout, retries and structured-output mode. Defaults SHALL favour speed: the lowest effort passing the evaluation thresholds, output limits near 1.5 × measured p95. Each call SHALL record its profile."
     spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
     acceptance:
       - Profile recorded
@@ -3051,6 +3051,9 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[MODEL-014]"
     tasks:
+      - "2.2"
+      - "3.1"
+      - "4.1"
       - "4.7"
   - id: MODEL-015
     title: Default Workers AI models per plan
@@ -3060,6 +3063,7 @@ requirements:
     spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
     acceptance:
       - Paid plan defaults
+      - One describer on both plans
       - Judge family validated
     methods:
       - acceptance
@@ -3072,6 +3076,9 @@ requirements:
         where: verification/contracts/, verification/conformance/
         ref: "[MODEL-015]"
     tasks:
+      - "1.2"
+      - "3.1"
+      - "4.1"
       - "4.8"
   - id: MODEL-016
     title: A provider that cannot answer never fails a review
@@ -3102,6 +3109,38 @@ requirements:
       - "8.3"
       - "8.4"
       - "10.1"
+  - id: MODEL-017
+    title: Recommended sampling per model
+    capability: model-adapters
+    critical: false
+    statement: "The model catalogue SHALL record per model the sampling fields its provider accepts, checked live and dated, and its default temperature, top-p and top-k with their source: the vendor's, unless a recorded measurement chose otherwise. Each sampling field of a call profile SHALL come from configuration, else the model's default, else temperature 0 and nothing. A field the model does not accept SHALL be a configuration error, never sent. Each call SHALL record its sampling."
+    spec: openspec/changes/model-defaults-sampling/specs/model-adapters/spec.md
+    acceptance:
+      - A model with a recommendation
+      - Configuration overrides one field
+      - top_k for a model that does not take it
+      - A model without a recommendation
+      - Sampling does not decide
+      - Out of range
+    methods:
+      - acceptance
+      - integration
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[MODEL-017]"
+      - kind: integration
+        where: verification/contracts/, verification/conformance/
+        ref: "[MODEL-017]"
+    tasks:
+      - "1.1"
+      - "2.1"
+      - "2.2"
+      - "2.3"
+      - "2.4"
+      - "3.2"
+      - "3.3"
+      - "4.1"
   - id: MODEL-018
     title: Reply schemas the provider can compile
     capability: model-adapters
@@ -5371,6 +5410,8 @@ requirements:
         where: verification/adversarial/
         ref: "[BUDGET-007]"
     tasks:
+      - "1.3"
+      - "4.1"
       - "8.2"
   - id: BUDGET-008
     title: Spend visibility

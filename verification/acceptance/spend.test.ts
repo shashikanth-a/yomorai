@@ -12,7 +12,7 @@ describe('spend ledger', () => {
     const models = entries.filter((e) => e.category === 'model');
     expect(models.map((e) => e.purpose).sort()).toEqual(['classify', 'intent']);
     for (const e of models) {
-      expect(e).toMatchObject({ provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b', effort: 'low', status: 'ok', cached: false, priceTableVersion: '2026-12-01.1' });
+      expect(e).toMatchObject({ provider: 'workers-ai', model: '@cf/qwen/qwen3.8-27b', effort: 'low', status: 'ok', cached: false, priceTableVersion: '2026-12-04.1' });
       expect(e.tokens!.input).toBeGreaterThan(0);
       expect(e.latencyMs).not.toBeNull();
       expect(e.profile).toMatchObject({ effort: 'low', structuredOutput: 'json_schema' });
@@ -53,7 +53,7 @@ describe('spend visibility', () => {
     expect(view.notice).toBe(SPEND_NOTICE);
     expect(view.notice).toMatch(/estimate/i);
     expect(view.notice).toMatch(/billing is authoritative/);
-    expect(view.priceTable).toEqual({ version: '2026-12-01.1', date: '2026-12-01' });
+    expect(view.priceTable).toEqual({ version: '2026-12-04.1', date: '2026-12-04' });
     expect(view.verified).toBe(true);
     expect(view.modelCalls.map((m) => m.purpose).sort()).toEqual(['classify', 'intent']);
     expect(Object.keys(view.totals.byCategory).sort()).toEqual(['browser', 'model', 'storage']);

@@ -166,6 +166,8 @@ function shaped(request: ModelRequest, profile: CallProfileRecord, maxOutputToke
     ...request,
     maxOutputTokens,
     temperature: profile.temperature,
+    ...(profile.topP === undefined ? {} : { topP: profile.topP }),
+    ...(profile.topK === undefined ? {} : { topK: profile.topK }),
     timeoutMs: profile.timeoutMs,
     effort: profile.effort,
     structuredOutput: request.json ? profile.structuredOutput : 'none',
@@ -233,6 +235,8 @@ export async function completeJson<T>(o: CompleteJsonOptions<T>): Promise<Comple
       modelParameters: {
         maxOutputTokens: request.maxOutputTokens,
         temperature: request.temperature ?? 0,
+        ...(request.topP === undefined ? {} : { topP: request.topP }),
+        ...(request.topK === undefined ? {} : { topK: request.topK }),
         effort: request.effort ?? 'none',
         structuredOutput: request.structuredOutput ?? 'none',
         callSite,

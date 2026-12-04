@@ -1,4 +1,4 @@
-import { effortParameters, finishReasonOf, responseFormat } from '@yomorai/ai';
+import { effortParameters, finishReasonOf, responseFormat, samplingFields } from '@yomorai/ai';
 import type { ModelCapabilities, ModelContent, ModelProvider, ModelRequest, ModelResponse } from '@yomorai/core';
 import { YomoraiError } from '@yomorai/schemas';
 
@@ -105,7 +105,8 @@ export function workersAiProvider(binding: WorkersAiBindingLike, model: string, 
       {
         messages: [{ role: 'system', content: request.system }, ...request.messages.map((m) => ({ role: m.role, content: toContent(m.content) }))],
         max_completion_tokens: request.maxOutputTokens,
-        ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
+        // MODEL-017: temperature, and top_p / top_k only for a model that accepts them.
+        ...samplingFields(model, request),
         // The platform does not guarantee the format; the caller validates the output itself.
         ...responseFormat(request),
         // MODEL-014: the documented reasoning control, or nothing.

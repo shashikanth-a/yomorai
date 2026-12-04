@@ -521,6 +521,9 @@ export interface ModelRequest {
   json: boolean;
   maxOutputTokens: number;
   temperature?: number;
+  /** MODEL-017: sent as `top_p` / `top_k` only when set, and only to a model that accepts them. */
+  topP?: number;
+  topK?: number;
   signal?: AbortSignal;
   /**
    * MODEL-014: reasoning effort, mapped by the adapter to the parameter the model documents. A value the
