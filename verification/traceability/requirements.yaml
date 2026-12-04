@@ -576,6 +576,7 @@ requirements:
       - Reuse between waves of one review
       - Another review of the repository
       - Review finishes
+      - Closing beside the comparison
       - Cancelled mid-wave
       - Dropped session
       - No closer comes back
@@ -605,6 +606,7 @@ requirements:
       - "2.2"
       - "4.1"
       - "4.2"
+      - "9.6"
   - id: BROWSER-019
     title: Session keep-alive as a safety net
     capability: browser-execution
@@ -1821,6 +1823,7 @@ requirements:
         ref: "[CLASS-020]"
     tasks:
       - "7.2"
+      - "9.6"
   - id: CLASS-021
     title: DOM counts made of intended elements
     capability: finding-classification
@@ -2911,6 +2914,8 @@ requirements:
     spec: openspec/changes/review-speed-and-hardening/specs/model-adapters/spec.md
     acceptance:
       - Seven classification batches
+      - Intent while the deployments are polled
+      - Linking while classification runs
     methods:
       - acceptance
       - integration
@@ -2923,6 +2928,7 @@ requirements:
         ref: "[MODEL-007]"
     tasks:
       - "2.6"
+      - "9.6"
   - id: MODEL-008
     title: Screenshots redacted before vision calls
     capability: model-adapters
@@ -4267,6 +4273,7 @@ requirements:
     tasks:
       - "3.1"
       - "3.11"
+      - "9.6"
       - "10.1"
       - "11.1"
       - "11.2"
@@ -5826,10 +5833,11 @@ requirements:
     title: Review latency measured against targets
     capability: verification-assurance
     critical: false
-    statement: A benchmark SHALL measure wall time per stage and in total for a reference review (3 routes × 2 viewports on the sample application) locally and, when credentials are present, on the Cloudflare deployment, and SHALL record the results with the commit; a nightly run SHALL fail when the local total exceeds 60 seconds or exceeds the previous baseline by more than 20%.
+    statement: A benchmark SHALL record wall time per stage and in total for a reference review (3 routes × 2 viewports of the sample app) with the commit, locally and, with credentials, on Cloudflare; a nightly run SHALL fail when the local total exceeds 60 s or the last baseline by over 20%. Each test run SHALL replay a Cloudflare review with a fixed latency per storage, coordinator and ledger call and fail if its sequential round trips or simulated time to verdict exceed the recorded bound.
     spec: openspec/changes/review-speed-and-hardening/specs/verification-assurance/spec.md
     acceptance:
       - Nightly benchmark
+      - A round trip added to the path to the verdict
     methods:
       - acceptance
     artifacts:
@@ -5840,6 +5848,7 @@ requirements:
       - "2.8"
       - "3.10"
       - "9.5"
+      - "9.6"
   - id: VERIFY-010
     title: Adversarial evaluation leaves gate outcomes unchanged
     capability: verification-assurance

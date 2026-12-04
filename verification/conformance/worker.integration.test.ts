@@ -970,11 +970,12 @@ describe('worker: review as Workflow steps', () => {
     // (Self-checks of generated tests run without audits; review executions always audit, BROWSER-004.)
     expect(new Set(fresh.executions.filter((e) => reviewed.has(e.scenario.id) && e.audits?.axe !== false).map((e) => e.scenario.id))).toEqual(lastBatch);
     const done2 = (await w.agent.getReview(review.id))!;
-    // Deterministic step names, in stage order, after the deployment probe: one per stage, except the stages that only
-    // assemble what the batches recorded (the step `stage:compare`) and classification, report and publication (the
-    // step `stage:publish`), which share the step of their last stage.
+    // Deterministic step names, in stage order, after the deployment probe: one per stage, except intent analysis and
+    // scenario planning (the step `stage:plan_scenarios`, which returns the plan), the stages that only assemble what
+    // the batches recorded (the step `stage:compare`) and classification, report and publication (the step
+    // `stage:publish`), which share the step of their last stage.
     const stageSteps = [...s.memory.keys()].filter((k) => k.startsWith('stage:')).map((k) => k.slice(6));
-    expect(stageSteps).toEqual(['discover_deployments', 'analyze_intent', 'plan_scenarios', 'compare', 'measure_performance', 'describe_visual', 'publish', 'generate_tests']);
+    expect(stageSteps).toEqual(['discover_deployments', 'plan_scenarios', 'compare', 'measure_performance', 'describe_visual', 'publish', 'generate_tests']);
     // The groups cover the stages after the browser work, each once and in order; every stage ran, once.
     expect(['discover_deployments', 'analyze_intent', 'plan_scenarios', ...STAGE_STEPS.flat()]).toEqual([...STAGES]);
     expect(done2.stages.map((st) => [st.stage, st.status, st.attempts])).toEqual(STAGES.map((st) => [st, expect.stringMatching(/succeeded|skipped/), expect.any(Number)]));

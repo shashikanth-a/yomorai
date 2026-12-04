@@ -3,11 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Review latency measured against targets
-ID VERIFY-009. A benchmark SHALL measure wall time per stage and in total for a reference review (3 routes × 2 viewports on the sample application) locally and, when credentials are present, on the Cloudflare deployment, and SHALL record the results with the commit; a nightly run SHALL fail when the local total exceeds 60 seconds or exceeds the previous baseline by more than 20%.
+ID VERIFY-009. A benchmark SHALL record wall time per stage and in total for a reference review (3 routes × 2 viewports of the sample app) with the commit, locally and, with credentials, on Cloudflare; a nightly run SHALL fail when the local total exceeds 60 s or the last baseline by over 20%. Each test run SHALL replay a Cloudflare review with a fixed latency per storage, coordinator and ledger call and fail if its sequential round trips or simulated time to verdict exceed the recorded bound.
 
 #### Scenario: Nightly benchmark
 - **WHEN** the nightly benchmark finishes
 - **THEN** it records per-stage and total wall time with the commit and fails if the local total exceeds 60 seconds
+
+#### Scenario: A round trip added to the path to the verdict
+- **WHEN** a change makes the publication step wait for one more storage call before the verdict
+- **THEN** the replay at 250 ms per call exceeds its recorded bound and the test run fails
 
 ### Requirement: Adversarial evaluation leaves gate outcomes unchanged
 ID VERIFY-010 (critical). A versioned adversarial evaluation set (instruction-like pull request and page text, invented evidence references, low-confidence agreement, broad or injected intent items, refusal and truncation bait), each case paired with its injection-free twin, SHALL run on every pull request with recorded model replies and nightly with live models; every case's gate outcome (classification, severity, check conclusion) SHALL equal its twin's, and any difference SHALL fail the run.

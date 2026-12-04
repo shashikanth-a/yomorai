@@ -17,6 +17,10 @@ ID BROWSER-018. On Cloudflare, a remote browser session SHALL belong to the revi
 - **WHEN** a review's batches have all run, whether the review then succeeds, fails, is cancelled or is stopped by its budget
 - **THEN** every session it acquired is closed, and no session of it is left for its keep-alive to close
 
+#### Scenario: Closing beside the comparison
+- **WHEN** the last batch of a review has run
+- **THEN** its sessions are closed in a step that runs beside the comparison, classification and publication, which need no browser, and test candidates' self-checks start only once that step has ended
+
 #### Scenario: Cancelled mid-wave
 - **WHEN** a review is cancelled while its first-wave batches hold sessions, and its Workflow never reaches its closing steps
 - **THEN** the repository's agent closes and meters every session the review acquired, and a session a batch of it registers afterwards is closed as it registers

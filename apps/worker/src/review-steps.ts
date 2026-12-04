@@ -27,8 +27,13 @@ import type { Logger } from '@yomorai/telemetry';
  * - Deployments that are not ready yet are polled between steps with durable sleep: no step stays open
  *   while waiting. The readiness deadline is fixed by the first probe, a step result, so it is the same on
  *   every replay of the Workflow; later probes are given it.
+ * - MODEL-007: intent inference needs only the pull request, so its model call runs in a step of its own,
+ *   `intent:infer`, from the start, beside the deployment probes and discovery. Intent analysis and scenario
+ *   planning then share one step, `stage:plan_scenarios`, which waits for both and returns the plan.
  * - Once every batch has run, `browsers:release` closes the review's browser sessions (BROWSER-018): warm
- *   reuse is between the review's own batches and waves, never across reviews.
+ *   reuse is between the review's own batches and waves, never across reviews. It runs beside the stages
+ *   that follow, which need no browser; the steps that may open a browser again (test candidates' self-checks)
+ *   and the end of the review wait for it.
  * - `finish` cleans up in one step and publishes the final check in another, `finish:check`; they are
  *   independent, and either failing after its retries is logged: the Workflow still ends with its outcome.
  * - Performance measurement runs in its own step beside the browser work (PERF-006). When the other
@@ -76,8 +81,16 @@ export interface ReviewSteps {
    * description runs as an ordinary stage between comparison and classification.
    */
   runVision?(): Promise<StageRun>;
-  /** The scenarios the plan stage chose (after it has run). */
-  planned(): Promise<{ scenarios: Scenario[]; maxScenarios: number; maxDerivedPerRoute: number }>;
+  /**
+   * MODEL-007: make the intent model call from the pull request alone, before the deployments are known, and record
+   * its answer for the intent stage. Without it the stage makes the call itself.
+   */
+  runIntent?(): Promise<StageRun>;
+  /**
+   * Run the engine up to and including scenario planning, and return the scenarios it chose; `status` (when given)
+   * says whether the review goes on (`paused`).
+   */
+  planned(): Promise<{ scenarios: Scenario[]; maxScenarios: number; maxDerivedPerRoute: number; status?: StageRun['status']; reason?: string }>;
   /**
    * Run one batch: previews, production passes and comparisons of `scenarios`; visits report what they found, and
    * `ranDerived` the derived scenarios the batch ran itself (those `sureDerived` gives for one visit alone). A result
@@ -121,8 +134,6 @@ export const BATCH_SIZE = 4;
 const STAGE_RETRIES: StepConfig['retries'] = { limit: 3, delay: '10 seconds', backoff: 'exponential' };
 const BATCH_RETRIES: StepConfig['retries'] = { limit: 3, delay: '15 seconds', backoff: 'exponential' };
 
-/** Engine stages in order; the browser stages are preceded by their batch steps. */
-const BEFORE_BROWSER: StageName[] = ['analyze_intent', 'plan_scenarios'];
 /**
  * The stages after the browser work, as steps: each group is one step, named after its last stage. Execution and
  * comparison only assemble what the batch steps recorded; classification, report and publication follow one another
@@ -131,6 +142,7 @@ const BEFORE_BROWSER: StageName[] = ['analyze_intent', 'plan_scenarios'];
  */
 export const STAGE_STEPS: StageName[][] = [['execute_preview', 'execute_production', 'compare'], ['measure_performance'], ['describe_visual'], ['classify', 'report', 'publish'], ['generate_tests']];
 const VISION_RETRIES: StepConfig['retries'] = STAGE_RETRIES;
+const RELEASE_CONFIG: StepConfig = { retries: { limit: 2, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' };
 
 export const chunk = <T>(list: T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
@@ -177,6 +189,9 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
   const stage = (name: StageName) => step.do('stage:' + name, { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runUntil(name));
   const stopped = (o: StageRun) => o.status === 'stopped' || o.status === 'failed' || o.status === 'succeeded';
 
+  // MODEL-007: the intent model call needs only the pull request; it runs beside the probes and discovery. A failure
+  // past its retries is not the review's: the intent stage then makes the call itself.
+  const intent = r.runIntent ? step.do('intent:infer', { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runIntent!()).catch(() => null) : null;
   // Deployments: poll with durable sleep until ready or the readiness deadline; then the stage decides. The deadline
   // comes from the first probe's recorded result, so a replay after a sleep does not move it.
   let deadlineMs: number | undefined;
@@ -188,18 +203,22 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
     await step.sleep('deployments:wait:' + n, Math.min(probe.retryInMs, Math.max(1000, deadlineMs - r.now())));
   }
   const discovered = await stage('discover_deployments');
-  if (stopped(discovered)) return discovered;
+  if (stopped(discovered)) {
+    await intent;
+    return discovered;
+  }
   // PERF-006: the measurement needs only the deployments; it is awaited after the first publication.
   const perf = r.runPerformance ? step.do('stage:measure_performance', { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.runPerformance!()) : null;
   perf?.catch(() => {});
-  for (const name of BEFORE_BROWSER) {
-    const o = await stage(name);
-    if (stopped(o)) return o;
-  }
+  // Intent analysis and scenario planning, in one step once both the deployments and the intent call are done; it
+  // returns the plan. An instance that recorded this step before it returned the plan reads it in `plan:read`.
+  await intent;
+  let plan = await step.do('stage:plan_scenarios', { retries: STAGE_RETRIES, timeout: STEP_TIMEOUT }, () => r.planned());
+  if (plan.status && stopped({ status: plan.status })) return { status: plan.status, ...(plan.reason ? { reason: plan.reason } : {}) };
+  if (!plan.scenarios) plan = await step.do('plan:read', { retries: STAGE_RETRIES, timeout: '2 minutes' }, () => r.planned());
 
   // Browser work: first wave, the planned scenarios; second wave, what their visits found. Every batch step, of
   // either wave, takes one of `maxParallelBatches` lanes, first come first served.
-  const plan = await step.do('plan:read', { retries: STAGE_RETRIES, timeout: '2 minutes' }, () => r.planned());
   const limit = Math.max(1, r.maxParallelBatches ?? Number.POSITIVE_INFINITY);
   let busy = 0;
   const waiting: (() => void)[] = [];
@@ -258,10 +277,14 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
   const rest = r.chooseDerived(plan.scenarios, found, plan).filter((s) => !started.has(s.id));
   launch('w2:all', rest, rest.length);
   await Promise.all(second);
-  if (r.releaseBrowsers) {
-    // BROWSER-018: the browser work is over; what is left (assembly, classification, publication) needs no browser.
-    await step.do('browsers:release', { retries: { limit: 2, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' }, () => r.releaseBrowsers!()).catch(() => {});
-  }
+  // BROWSER-018: the browser work is over. The sessions close beside assembly, classification and publication, which
+  // need no browser; test candidates (whose self-checks open one) and the end of the review wait for it. A failure is
+  // logged by the step and never fails the review: the keep-alive closes what it missed (BROWSER-019).
+  const released: Promise<unknown> = r.releaseBrowsers ? step.do('browsers:release', RELEASE_CONFIG, () => r.releaseBrowsers!()).catch(() => {}) : Promise.resolve();
+  const ended = async (o: StageRun): Promise<StageRun> => {
+    await released;
+    return o;
+  };
 
   let last: StageRun = { status: 'paused' };
   let vision: Promise<StageRun> | null = null;
@@ -274,12 +297,14 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
       vision.catch(() => {});
       continue;
     }
+    if (name === 'generate_tests') await released;
     last = await stage(name);
     if (stopped(last)) {
       await vision?.catch(() => {});
-      return last;
+      return ended(last);
     }
   }
+  await released;
   if (perf) {
     const measured = await perf;
     if (measured.status === 'stopped' || measured.status === 'failed') return measured;
