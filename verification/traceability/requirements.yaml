@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 258
+count: 262
 critical: 88
 requirements:
   - id: AUDIT-001
@@ -566,6 +566,58 @@ requirements:
         ref: "[BROWSER-017]"
     tasks:
       - "13.1"
+  - id: BROWSER-018
+    title: Browser sessions end with the review's browser work
+    capability: browser-execution
+    critical: false
+    statement: On Cloudflare, a remote browser session SHALL belong to the review that acquired it and SHALL be reused only by that review's later batches and waves. When the review's browser work ends, and again when the review finishes (succeeded, failed, cancelled or stopped by a budget), every session it acquired SHALL be closed, not only disconnected. The browser limit (BROWSER-012), launch staggering (BROWSER-016) and per-execution contexts (BROWSER-006) SHALL be unchanged.
+    spec: openspec/changes/browser-session-cost/specs/browser-execution/spec.md
+    acceptance:
+      - Reuse between waves of one review
+      - Another review of the repository
+      - Review finishes
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-018]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-018]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "1.3"
+      - "2.1"
+      - "2.2"
+      - "4.1"
+      - "4.2"
+  - id: BROWSER-019
+    title: Session keep-alive as a safety net
+    capability: browser-execution
+    critical: false
+    statement: The keep-alive of a remote browser session SHALL be at most 90 seconds, so a session that a crashed step or Worker leaves open closes within that time of its last use, and a warm session SHALL NOT be offered once idle for 80% of its keep-alive.
+    spec: openspec/changes/browser-session-cost/specs/browser-execution/spec.md
+    acceptance:
+      - Crashed step
+      - Stale warm session
+    methods:
+      - acceptance
+      - e2e
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BROWSER-019]"
+      - kind: e2e
+        where: verification/e2e/, apps/web/tests/, apps/landing/tests/, apps/sample-app/e2e/
+        ref: "[BROWSER-019]"
+    tasks:
+      - "1.1"
+      - "1.4"
+      - "4.1"
+      - "4.2"
   - id: CLASS-022
     title: A difference is on the page shown
     capability: classification
@@ -5342,6 +5394,43 @@ requirements:
     tasks:
       - "1.2"
       - "2.3"
+  - id: BUDGET-011
+    title: Browser time metered as billed
+    capability: usage-budget
+    critical: false
+    statement: "Remote browser time SHALL be metered as the browser service bills it: per session, wall time from acquisition to close, idle included. Each closed session SHALL produce one browser-category ledger entry for its wall time not metered by its executions (BUDGET-006), priced from the review's price table (BUDGET-007), so a review's browser entries add up to its sessions' wall time. A session found already closed SHALL be metered until its keep-alive after its last use."
+    spec: openspec/changes/browser-session-cost/specs/usage-budget/spec.md
+    acceptance:
+      - Idle session
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-011]"
+    tasks:
+      - "3.1"
+      - "4.1"
+      - "4.2"
+  - id: BUDGET-012
+    title: Session time reserved before acquisition
+    capability: usage-budget
+    critical: false
+    statement: The session time beyond its executions SHALL be reserved under the review's budgets before a session is acquired and settled with the session's entry when it closes; a session the budget cannot cover SHALL NOT be acquired, and metering a session again SHALL NOT add a second entry.
+    spec: openspec/changes/browser-session-cost/specs/usage-budget/spec.md
+    acceptance:
+      - Budget cannot cover a session
+      - Closed twice
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[BUDGET-012]"
+    tasks:
+      - "1.2"
+      - "3.1"
+      - "4.1"
   - id: VERIFY-001
     title: Requirements registry
     capability: verification-assurance

@@ -78,9 +78,9 @@ binding.
 | D1 schema, R2 write-once evidence, Browser Run with the accessibility engine | `GET /healthz/deep` passes |
 | `RepoAgent`, `LedgerObject` and `BatchRunner` Durable Objects, their RPC, the review state machine and the budget ledger | every review created, approved, run and settled through them; every scenario batch run in its own `BatchRunner` |
 | `ReviewWorkflow`: one step per stage and per batch, batch steps overlapping, retries | 28 steps per typical review, up to 6 batch steps at once; failed batch attempts retried and resumed |
-| Browser Run through `@cloudflare/playwright`, the production guard, in-browser pixel comparison | every review; up to `BROWSERS_PER_REPOSITORY` browsers per repository at once (12 on the measured Workers Paid deployment), launched at most 2.5 per second |
+| Browser Run through `@cloudflare/playwright`, the production guard, in-browser pixel comparison | every review; up to `BROWSERS_PER_REPOSITORY` browsers per repository at once (12 on the measured Workers Paid deployment), launched at most 2.5 per second. Through 0.0.5, sessions were only disconnected and kept warm for 10 minutes: Browser Run billed 11 to 13 minutes per session (245 of 256 sessions closed as `BrowserIdle`, 2026-11-30 to 12-03) for 1 to 3 minutes of work. Sessions are now closed when the review's browser work ends, with a 60 s keep-alive as a safety net; not yet measured on the deployment |
 | Production-baseline cache | a re-push with the same production commit reuses production's captures (40 of 48 production screenshots) |
-| Spend ledger | model, browser and storage cost per review, hash chain verified |
+| Spend ledger | model, browser and storage cost per review, hash chain verified. Through 0.0.5, browser cost covered only the time executions kept a browser busy, not the idle keep-alive Browser Run billed; sessions' idle time is now metered too |
 | Workers AI default models (`glm-5.3`, `qwen3.8-27b`, `deepseek-v4.1-flash-1017`, `gemma-4-26b-a4b-it`) | every documented reasoning effort accepted, `json_schema` valid on the first try, a 32-token limit honoured; image input accepted except by `glm-5.3` |
 | CPU | at most 17 s per Workflow invocation (one or more steps), against the 300 s limit |
 
@@ -199,9 +199,9 @@ want of credentials. Not verified:
 
 - Stage metrics are collected per review but not exported anywhere.
   The CLI and MCP server write no structured logs.
-- Reported cost covers metered browser, runner, storage and model usage at a
-  dated price table; it ignores free allowances, Browser Run concurrency
-  charges and platform fees. It is an estimate; the provider's billing is
+- Reported cost covers metered browser (session time, idle included),
+  runner, storage and model usage at a dated price table; it ignores free
+  allowances, Browser Run concurrency charges and platform fees. It is an estimate; the provider's billing is
   authoritative.
 - A review on Cloudflare (about 70 s for a four-page site) is still slower
   than the targets of 20–40 s. Durable Objects of one class may share an isolate, so separate

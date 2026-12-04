@@ -27,6 +27,8 @@ import type { Logger } from '@yomorai/telemetry';
  * - Deployments that are not ready yet are polled between steps with durable sleep: no step stays open
  *   while waiting. The readiness deadline is fixed by the first probe, a step result, so it is the same on
  *   every replay of the Workflow; later probes are given it.
+ * - Once every batch has run, `browsers:release` closes the review's browser sessions (BROWSER-018): warm
+ *   reuse is between the review's own batches and waves, never across reviews.
  * - `finish` cleans up in one step and publishes the final check in another, `finish:check`; they are
  *   independent, and either failing after its retries is logged: the Workflow still ends with its outcome.
  * - Performance measurement runs in its own step beside the browser work (PERF-006). When the other
@@ -96,6 +98,12 @@ export interface ReviewSteps {
    * Object of its own (`BatchRunner`), because the steps of one Workflow instance share one isolate's memory.
    */
   maxParallelBatches?: number;
+  /**
+   * BROWSER-018: once every batch of both waves has run, close the review's browser sessions (and meter them,
+   * BUDGET-011). Later browser use (test-candidate self-checks) opens a new session, closed when the review
+   * finishes. A failure is logged by the step, never fails the review: the keep-alive closes what it missed.
+   */
+  releaseBrowsers?(): Promise<void>;
 }
 
 /** Steps are bounded well under the platform's guidance of 30 minutes. */
@@ -241,6 +249,10 @@ export async function runReviewSteps(step: StepRuntime, r: ReviewSteps): Promise
   const rest = r.chooseDerived(plan.scenarios, found, plan).filter((s) => !started.has(s.id));
   launch('w2:all', rest, rest.length);
   await Promise.all(second);
+  if (r.releaseBrowsers) {
+    // BROWSER-018: the browser work is over; what is left (assembly, classification, publication) needs no browser.
+    await step.do('browsers:release', { retries: { limit: 2, delay: '5 seconds', backoff: 'exponential' }, timeout: '2 minutes' }, () => r.releaseBrowsers!()).catch(() => {});
+  }
 
   let last: StageRun = { status: 'paused' };
   let vision: Promise<StageRun> | null = null;
