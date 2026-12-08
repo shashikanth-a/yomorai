@@ -35,8 +35,8 @@
     "build:deploy": "tsx scripts/build-deploy.ts"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261129.1",
-    "@playwright/test": "^1.65.1",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@playwright/test": "^1.65.2",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
     "@types/node": "^26.6.11",
@@ -46,12 +46,12 @@
     "fast-check": "^4.11.0",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
-    "playwright": "^1.65.1",
+    "playwright": "^1.65.2",
     "tsx": "^4.23.15",
     "turbo": "^2.11.13",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",
-    "wrangler": "^4.169.1",
+    "wrangler": "^4.171.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
@@ -62,7 +62,7 @@
     "chrome-launcher": "^1.2.3",
     "commander": "^15.1.0",
     "hono": "^4.13.23",
-    "lighthouse": "^13.6.0",
+    "lighthouse": "^13.7.0",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0"
   },
