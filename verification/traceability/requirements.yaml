@@ -3,7 +3,7 @@
 # Do not edit by hand: change the spec, tasks.md or plan.ts and regenerate (pnpm traceability --write).
 # "methods" and "artifacts" state the evidence each requirement NEEDS. They are not a claim that it exists.
 # Status is never stored here: the verification report computes it from CI results (VERIFY-002).
-count: 270
+count: 271
 critical: 89
 requirements:
   - id: AUDIT-001
@@ -5944,7 +5944,7 @@ requirements:
     title: Review latency measured against targets
     capability: verification-assurance
     critical: false
-    statement: A benchmark SHALL record wall time per stage and in total for a reference review (3 routes × 2 viewports of the sample app) with the commit, locally and, with credentials, on Cloudflare; a nightly run SHALL fail when the local total exceeds 60 s or the last baseline by over 20%. Each test run SHALL replay a Cloudflare review with a fixed latency per storage, coordinator and ledger call and fail if its sequential round trips or simulated time to verdict exceed the recorded bound.
+    statement: A benchmark SHALL record wall time per stage and in total for a reference review (3 routes × 2 viewports of the sample app) with the commit, locally and, with credentials, on Cloudflare; a nightly run SHALL fail when the local total exceeds 60 s or regresses as VERIFY-016 defines. Each test run SHALL replay a Cloudflare review with a fixed latency per storage, coordinator and ledger call and fail if its sequential round trips or simulated time to verdict exceed the recorded bound.
     spec: openspec/changes/review-speed-and-hardening/specs/verification-assurance/spec.md
     acceptance:
       - Nightly benchmark
@@ -5956,6 +5956,7 @@ requirements:
         where: packages/**, apps/**, verification/acceptance/**
         ref: "[VERIFY-009]"
     tasks:
+      - "2.2"
       - "2.8"
       - "3.10"
       - "9.5"
@@ -6063,6 +6064,27 @@ requirements:
         ref: "[VERIFY-015]"
     tasks:
       - "5.5"
+  - id: VERIFY-016
+    title: Latency regressions measured on the same runner
+    capability: verification-assurance
+    critical: false
+    statement: The nightly latency benchmark (VERIFY-009) SHALL first measure the last release on the same runner in the same job, and SHALL fail when the commit's total exceeds that release's total by more than 20%, or when that release's total was not measured. A result from another night SHALL NOT be the reference.
+    spec: openspec/changes/latency-same-runner/specs/verification-assurance/spec.md
+    acceptance:
+      - A slower runner
+      - A slower commit
+      - No reference measurement
+    methods:
+      - acceptance
+    artifacts:
+      - kind: acceptance
+        where: packages/**, apps/**, verification/acceptance/**
+        ref: "[VERIFY-016]"
+    tasks:
+      - "1.1"
+      - "1.2"
+      - "2.1"
+      - "2.2"
   - id: VISUAL-001
     title: Deterministic pixel comparison
     capability: visual-analysis
