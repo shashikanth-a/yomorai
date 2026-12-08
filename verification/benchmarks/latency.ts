@@ -3,9 +3,12 @@
  * application (the `visual-regression` variant against the baseline), run locally with the real engine,
  * real browser and the authored fixture model. Records wall time per stage and in total, with the commit.
  *
- *   tsx verification/benchmarks/latency.ts [--runs 3] [--out verification/reports/latency.json] [--baseline <file>]
+ *   tsx verification/benchmarks/latency.ts [--runs 3] [--out verification/reports/latency.json] [--reference <file>]
  *
- * Exits 1 when the median total exceeds 60 seconds, or exceeds the baseline's total by more than 20%.
+ * Exits 1 when the median total exceeds 60 seconds, or (VERIFY-016) exceeds the reference's total by more than 20%. The
+ * reference is the same benchmark of the last release, run on the same machine in the same job: hosted runners
+ * differ by more than 20% from night to night, so a result from another night measures the runner, not the code.
+ * A reference that was asked for and is missing fails the run: an unmeasured comparison is not a pass.
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -36,12 +39,31 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[(s.length - 1) / 2]! : (s[s.length / 2 - 1]! + s[s.length / 2]!) / 2;
 };
 
-/** Pass/fail against the nightly thresholds, with the reason. */
-export function judge(result: Pick<LatencyResult, 'totalMs'>, baseline: Pick<LatencyResult, 'totalMs'> | null): { ok: boolean; reason: string } {
-  if (result.totalMs > LIMIT_MS) return { ok: false, reason: 'total ' + Math.round(result.totalMs) + ' ms exceeds ' + LIMIT_MS + ' ms' };
-  if (baseline && result.totalMs > baseline.totalMs * REGRESSION)
-    return { ok: false, reason: 'total ' + Math.round(result.totalMs) + ' ms exceeds the baseline ' + Math.round(baseline.totalMs) + ' ms by more than 20%' };
-  return { ok: true, reason: 'total ' + Math.round(result.totalMs) + ' ms' + (baseline ? ' (baseline ' + Math.round(baseline.totalMs) + ' ms)' : '') };
+type Reference = Pick<LatencyResult, 'totalMs' | 'commit'>;
+
+/**
+ * Pass/fail against the nightly thresholds, with the reason. `reference` is the last release measured on the same
+ * runner; `undefined` means none was asked for, `null` that one was asked for and not measured.
+ */
+export function judge(result: Pick<LatencyResult, 'totalMs'>, reference?: Reference | null): { ok: boolean; reason: string } {
+  const total = 'total ' + Math.round(result.totalMs) + ' ms';
+  if (result.totalMs > LIMIT_MS) return { ok: false, reason: total + ' exceeds ' + LIMIT_MS + ' ms' };
+  if (reference === null) return { ok: false, reason: total + ', but the reference run on this runner was not measured, so no comparison was made' };
+  if (!reference) return { ok: true, reason: total };
+  const ref = 'the reference ' + reference.commit.slice(0, 7) + ' on this runner (' + Math.round(reference.totalMs) + ' ms)';
+  if (result.totalMs > reference.totalMs * REGRESSION) return { ok: false, reason: total + ' exceeds ' + ref + ' by more than 20%' };
+  return { ok: true, reason: total + ' (' + ref + ')' };
+}
+
+/** Reads a reference result; `null` when the file is missing or is not a measurement. */
+export function readReference(text: string | null): Reference | null {
+  if (text === null) return null;
+  try {
+    const r = JSON.parse(text) as Partial<LatencyResult>;
+    return typeof r.totalMs === 'number' && Number.isFinite(r.totalMs) && r.totalMs > 0 && typeof r.commit === 'string' ? { totalMs: r.totalMs, commit: r.commit } : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function runBenchmark(runs: number): Promise<LatencyResult> {
@@ -103,9 +125,9 @@ if (import.meta.url === 'file://' + process.argv[1]) {
   const out = arg('out') ?? 'verification/reports/latency.json';
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(result, null, 2) + '\n');
-  const baselineFile = arg('baseline');
-  const baseline = baselineFile && existsSync(baselineFile) ? (JSON.parse(readFileSync(baselineFile, 'utf8')) as LatencyResult) : null;
-  const verdict = judge(result, baseline);
+  const referenceFile = arg('reference');
+  const reference = referenceFile === undefined ? undefined : readReference(existsSync(referenceFile) ? readFileSync(referenceFile, 'utf8') : null);
+  const verdict = judge(result, reference);
   console.error((verdict.ok ? 'ok   ' : 'FAIL ') + 'latency: ' + verdict.reason + '; stages ' + JSON.stringify(result.stagesMs));
   process.exit(verdict.ok ? 0 : 1);
 }

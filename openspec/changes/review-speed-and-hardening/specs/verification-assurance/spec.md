@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Review latency measured against targets
-ID VERIFY-009. A benchmark SHALL record wall time per stage and in total for a reference review (3 routes × 2 viewports of the sample app) with the commit, locally and, with credentials, on Cloudflare; a nightly run SHALL fail when the local total exceeds 60 s or the last baseline by over 20%. Each test run SHALL replay a Cloudflare review with a fixed latency per storage, coordinator and ledger call and fail if its sequential round trips or simulated time to verdict exceed the recorded bound.
+ID VERIFY-009. A benchmark SHALL record wall time per stage and in total for a reference review (3 routes × 2 viewports of the sample app) with the commit, locally and, with credentials, on Cloudflare; a nightly run SHALL fail when the local total exceeds 60 s or regresses as VERIFY-016 defines. Each test run SHALL replay a Cloudflare review with a fixed latency per storage, coordinator and ledger call and fail if its sequential round trips or simulated time to verdict exceed the recorded bound.
 
 #### Scenario: Nightly benchmark
 - **WHEN** the nightly benchmark finishes

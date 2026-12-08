@@ -15,9 +15,10 @@ jobs:
   latency:
     name: Review latency benchmark (VERIFY-009)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with: { node-version-file: .nvmrc, cache: pnpm }
@@ -35,28 +36,32 @@ jobs:
         run: |
           pnpm exec playwright install chromium
           pnpm exec playwright install-deps chromium
-      # The previous night's result is the baseline: more than 20% slower fails, as does a total over 60 s.
-      - name: Restore the previous result
-        uses: actions/cache/restore@v6
-        with:
-          path: latency-baseline.json
-          key: latency-baseline-${{ github.run_id }}
-          restore-keys: latency-baseline-
+      # The reference is the last release, measured on this runner in this job: hosted runners differ by more than
+      # 20% from night to night, so only a same-runner comparison measures the code. More than 20% slower than the
+      # reference fails, as does a total over 60 s; a reference that could not be measured fails too.
+      - name: Check out the last release
+        id: reference
+        run: |
+          tag=$(git describe --tags --abbrev=0 --match 'v*' HEAD)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          git worktree add "$RUNNER_TEMP/reference" "$tag"
+      - name: Benchmark the last release (${{ steps.reference.outputs.tag }})
+        working-directory: ${{ runner.temp }}/reference
+        # Its own verdict is not this run's: only its measurement is used, and a missing one fails the next step.
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium
+          pnpm exec tsx verification/benchmarks/latency.ts --runs 3 --out "$RUNNER_TEMP/latency-reference.json" || true
       - name: Run the benchmark
-        run: pnpm exec tsx verification/benchmarks/latency.ts --runs 3 --out verification/reports/latency.json --baseline latency-baseline.json
-      - name: Keep this result as the next baseline
-        if: success()
-        run: cp verification/reports/latency.json latency-baseline.json
-      - uses: actions/cache/save@v6
-        if: success()
-        with:
-          path: latency-baseline.json
-          key: latency-baseline-${{ github.run_id }}
+        run: pnpm exec tsx verification/benchmarks/latency.ts --runs 3 --out verification/reports/latency.json --reference "$RUNNER_TEMP/latency-reference.json"
+      - name: Keep the reference result with the report
+        if: always()
+        run: cp "$RUNNER_TEMP/latency-reference.json" verification/reports/latency-reference.json || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: latency-${{ github.sha }}
-          path: verification/reports/latency.json
+          path: verification/reports/latency*.json
 
   evaluations:
     # VERIFY-010, VERIFY-011, VERIFY-012, VERIFY-013, VERIFY-015: adversarial and replay sets with recorded
