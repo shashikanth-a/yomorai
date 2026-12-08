@@ -6,3 +6,8 @@ onlyBuiltDependencies:
   - workerd
   - sharp
   - bun
+# Security floors for transitive dependencies whose dependents pin vulnerable versions
+# (Dependabot alerts: minimatch ReDoS, qs prototype pollution). Remove once the dependents update.
+overrides:
+  minimatch@<11.0.10: ^11.0.10
+  qs@<6.16.1: ^6.17.1
