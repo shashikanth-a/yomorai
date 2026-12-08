@@ -88,14 +88,14 @@ runs:
         exit 1
 
     - name: Set up Node.js
-      uses: actions/setup-node@v5
+      uses: actions/setup-node@v7
       with:
         node-version: '26'
 
     # Local mode only: the configuration, from the default branch of the base repository. Never the pull request's head.
     - name: Fetch the configuration from the default branch
       if: inputs.mode == 'local'
-      uses: actions/checkout@v5
+      uses: actions/checkout@v7
       with:
         repository: ${{ github.repository }}
         ref: ${{ github.event.repository.default_branch }}
