@@ -24,7 +24,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
-    "@babel/core": "^7.29.16",
+    "@babel/core": "^8.1.5",
     "@types/three": "^0.187.0"
   }
 }
